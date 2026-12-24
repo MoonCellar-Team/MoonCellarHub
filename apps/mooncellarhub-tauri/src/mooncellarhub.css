@@ -4,6 +4,13 @@
   max-width: 1120px;
 }
 
+.mch-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-x2);
+  flex-wrap: wrap;
+}
+
 .mch-list {
   display: flex;
   flex-direction: column;

@@ -134,6 +134,11 @@ export interface LegendGame {
   appTitle: string;
 }
 
+export interface TrayStatus {
+  available: boolean;
+  closeToTray: boolean;
+}
+
 export interface SgdbGame {
   id: number;
   name: string;

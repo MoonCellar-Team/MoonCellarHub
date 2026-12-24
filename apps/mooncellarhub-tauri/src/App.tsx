@@ -3,6 +3,7 @@ import "./mooncellarhub.css";
 import { invokeOrFallback, isTauriRuntime } from "./lib/tauri";
 import {
   BrandLogo,
+  Button,
   GamepadHints,
   Segmented,
   StatusBadge,
@@ -18,7 +19,7 @@ import { LogsPage } from "./pages/LogsPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
-import type { AppState, Launcher, LegendGame, ReleaseAsset } from "./types";
+import type { AppState, Launcher, LegendGame, ReleaseAsset, TrayStatus } from "./types";
 
 const BASE_TABS = ["Лаунчеры", "Редактор", "Пакеты", "Wine", "Legendary", "Steam"];
 
@@ -70,6 +71,7 @@ export function App() {
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
 
   const tabs = [...BASE_TABS, logs.length > 0 ? `Логи (${logs.length})` : "Логи"];
 
@@ -115,6 +117,24 @@ export function App() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    invokeOrFallback<TrayStatus>("tray_status", undefined, () => ({
+      available: false,
+      closeToTray: false,
+    }))
+      .then(setTray)
+      .catch(() => {});
+  }, []);
+
+  const hideToTray = useCallback(async () => {
+    try {
+      await invokeOrFallback<void>("hide_to_tray", undefined, () => undefined);
+    } catch (err) {
+      pushToast("Трей", String(err), "bolt");
+    }
+  }, [pushToast]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -177,9 +197,16 @@ export function App() {
         <div className="mc-brand-bar">
           <BrandLogo variant="text" alt="MoonCellarHub" />
         </div>
-        <StatusBadge tone={busy ? "attention" : "positive"}>
-          {busy ? "Выполняется задача..." : state.dataDir}
-        </StatusBadge>
+        <div className="mch-header-actions">
+          <StatusBadge tone={busy ? "attention" : "positive"}>
+            {busy ? "Выполняется задача..." : state.dataDir}
+          </StatusBadge>
+          {tray.available && (
+            <Button kind="ghost" onClick={hideToTray}>
+              В трей
+            </Button>
+          )}
+        </div>
       </header>
 
       <Segmented items={tabs} current={tab} onChange={setTab} showShoulders ariaLabel="Разделы MoonCellarHub" />

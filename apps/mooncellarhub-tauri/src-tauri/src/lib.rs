@@ -1,4 +1,5 @@
 mod gamepad;
+mod tray;
 
 use mooncellarhub_core::launcher_ops::GenerateKind;
 use mooncellarhub_core::model::{
@@ -134,6 +135,13 @@ struct ReleaseAssetDto {
 struct LegendGameDto {
     app_name: String,
     app_title: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayStatusDto {
+    available: bool,
+    close_to_tray: bool,
 }
 
 fn b64_encode(data: &[u8]) -> String {
@@ -917,13 +925,53 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn tray_status(state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
+    TrayStatusDto {
+        available: state.is_available(),
+        close_to_tray: state.close_to_tray(),
+    }
+}
+
+#[tauri::command]
+fn set_close_to_tray(enabled: bool, state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
+    state.set_close_to_tray(enabled);
+    TrayStatusDto {
+        available: state.is_available(),
+        close_to_tray: state.close_to_tray(),
+    }
+}
+
+#[tauri::command]
+fn hide_to_tray(
+    app: AppHandle,
+    state: tauri::State<'_, tray::TrayState>,
+) -> Result<(), String> {
+    if !state.is_available() {
+        return Err("Системный трей недоступен в текущем окружении".to_string());
+    }
+    if tray::hide_main_window(&app) {
+        Ok(())
+    } else {
+        Err("Не удалось скрыть окно в трей".to_string())
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    tray::request_quit(&app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(tray::TrayState::default())
         .setup(|app| {
+            tray::setup(app);
             gamepad::spawn(app.handle().clone());
             Ok(())
         })
+        .on_window_event(tray::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             load_state,
             copy_to_clipboard,
@@ -953,6 +1001,10 @@ pub fn run() {
             legendary_list,
             legendary_info,
             legendary_action,
+            tray_status,
+            set_close_to_tray,
+            hide_to_tray,
+            quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonCellarHub Tauri application");
