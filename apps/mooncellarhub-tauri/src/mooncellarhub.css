@@ -1,0 +1,174 @@
+/* MoonCellarHub layout extensions built strictly on MoonCellar tokens */
+
+.mc-shell {
+  max-width: 1120px;
+}
+
+.mch-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x2);
+}
+
+.mch-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x3);
+  padding: var(--padding-x3) var(--padding-x4);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-x3);
+  flex-wrap: wrap;
+}
+
+.mch-list-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x05);
+  min-width: 0;
+  flex: 1;
+}
+
+.mch-list-row__title {
+  font-weight: 600;
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.mch-list-row__sub {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  font-family: var(--mc-font-mono);
+  word-break: break-all;
+}
+
+.mch-code-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap-x2);
+  width: 100%;
+}
+
+.mch-code-box {
+  flex: 1;
+  min-width: 0;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-control);
+  padding: var(--padding-x3) var(--padding-x4);
+  font-family: var(--mc-font-mono);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.mch-console {
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-x3);
+  padding: var(--padding-x3);
+  font-family: var(--mc-font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.mch-console--tall {
+  min-height: 360px;
+  max-height: 60vh;
+}
+
+.mch-icon-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-x2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  object-fit: contain;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.mch-icon-thumb--lg {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-x3);
+}
+
+.mch-icon-grid {
+  display: grid;
+  gap: var(--gap-x2);
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
+
+.mch-icon-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-x1);
+  padding: var(--padding-x2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-x3);
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+.mch-icon-pick:hover {
+  border-color: var(--color-accent);
+  background: var(--color-bg-hover);
+}
+.mch-icon-pick img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.mch-grid-2 {
+  display: grid;
+  gap: var(--gap-x3);
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.mch-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x1);
+  flex: 1;
+  min-width: 220px;
+}
+
+.mch-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.mch-cyan {
+  color: var(--color-cyan);
+}
+
+.mch-green {
+  color: var(--color-positive);
+}
+
+.mch-select {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-control);
+  padding: var(--padding-x2) var(--padding-x3);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 14px;
+}

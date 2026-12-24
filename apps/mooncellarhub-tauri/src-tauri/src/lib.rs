@@ -1,0 +1,959 @@
+mod gamepad;
+
+use mooncellarhub_core::launcher_ops::GenerateKind;
+use mooncellarhub_core::model::{
+    Launcher, LauncherSetting, NamedPath, PackagesFile, PrefixLists, ReleaseAsset,
+    SettingGroup,
+};
+use mooncellarhub_core::{
+    command, detect, http, launcher_ops, legendary, packages, sgdb, shell, store, update,
+    wine, HubPaths, Reporter,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::Write;
+use tauri::{AppHandle, Emitter};
+
+struct TauriReporter {
+    app: AppHandle,
+}
+
+#[derive(Clone, Serialize)]
+struct ProgressPayload {
+    fraction: f32,
+    label: String,
+}
+
+impl Reporter for TauriReporter {
+    fn log(&self, line: &str) {
+        let _ = self.app.emit("mooncellarhub-log", line.to_string());
+    }
+
+    fn progress(&self, fraction: f32, label: &str) {
+        let _ = self.app.emit(
+            "mooncellarhub-progress",
+            ProgressPayload {
+                fraction,
+                label: label.to_string(),
+            },
+        );
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolsDto {
+    steam: bool,
+    gamemoderun: bool,
+    mangohud: bool,
+    strangle: bool,
+    winetricks: bool,
+    legendary: bool,
+    retroarch: bool,
+    flatpak: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SteamAppDto {
+    name: String,
+    appid: String,
+    path: String,
+    installdir: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SteamWineAppDto {
+    name: String,
+    appid: String,
+    path: String,
+    prefix: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RetroCoreDto {
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemInfoDto {
+    gpu: String,
+    tools: ToolsDto,
+    steam_wine: Vec<SteamWineAppDto>,
+    steam_native: Vec<SteamAppDto>,
+    proton_builds: Vec<String>,
+    retro_cores: Vec<RetroCoreDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppStateDto {
+    data_dir: String,
+    launchers: Vec<Launcher>,
+    launcher_icons: HashMap<String, String>,
+    settings_catalog: Vec<SettingGroup>,
+    packages: PackagesFile,
+    prefixes: PrefixLists,
+    runners: PrefixLists,
+    system: SystemInfoDto,
+    legendary_signed_in: bool,
+    legendary_account_id: Option<String>,
+    legendary_default_dir: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SgdbGameDto {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SgdbIconDto {
+    id: u64,
+    url: String,
+    thumb: String,
+    width: u64,
+    height: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseAssetDto {
+    name: String,
+    url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LegendGameDto {
+    app_name: String,
+    app_title: String,
+}
+
+fn b64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let mime = if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
+        "image/svg+xml"
+    } else {
+        "image/x-icon"
+    };
+    Some(format!("data:{mime};base64,{}", b64_encode(&bytes)))
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn icon_dest_for_name(paths: &HubPaths, name: &str) -> std::path::PathBuf {
+    paths.icons().join(format!("{name}.ico"))
+}
+
+fn paths_or_err() -> Result<HubPaths, String> {
+    mooncellarhub_core::bootstrap().map_err(|e| e.to_string())
+}
+
+fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), String> {
+    reporter.log(&format!("$ {command_line}"));
+    let out = shell::run_streaming(command_line, &mut |line| reporter.log(line));
+    if out.ok() {
+        Ok(())
+    } else {
+        Err(out.error_line())
+    }
+}
+
+fn list_push(lists: &mut PrefixLists, kind: &str, name: &str, path: &str) {
+    let list = lists.list_mut(kind);
+    list.retain(|item| item.path != path && item.name != name);
+    list.push(NamedPath {
+        name: name.to_string(),
+        path: path.to_string(),
+    });
+}
+
+#[tauri::command]
+async fn load_state() -> Result<AppStateDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let launchers = store::load_launchers(&paths).unwrap_or_default();
+        let settings_catalog = store::load_settings_catalog(&paths).unwrap_or_default();
+        let packages = store::load_packages(&paths).unwrap_or_default();
+        let prefixes = store::load_prefixes(&paths).unwrap_or_default();
+        let runners = store::load_runners(&paths).unwrap_or_default();
+
+        let sys = detect::SystemInfo::scan(&paths);
+        let system = SystemInfoDto {
+            gpu: sys.gpu,
+            tools: ToolsDto {
+                steam: sys.tools.steam,
+                gamemoderun: sys.tools.gamemoderun,
+                mangohud: sys.tools.mangohud,
+                strangle: sys.tools.strangle,
+                winetricks: sys.tools.winetricks,
+                legendary: sys.tools.legendary,
+                retroarch: sys.tools.retroarch,
+                flatpak: sys.tools.flatpak,
+            },
+            steam_wine: sys
+                .steam
+                .wine
+                .into_iter()
+                .map(|w| SteamWineAppDto {
+                    name: w.name,
+                    appid: w.appid,
+                    path: w.path,
+                    prefix: w.prefix,
+                })
+                .collect(),
+            steam_native: sys
+                .steam
+                .native
+                .into_iter()
+                .map(|n| SteamAppDto {
+                    name: n.name,
+                    appid: n.appid,
+                    path: n.path,
+                    installdir: n.installdir,
+                })
+                .collect(),
+            proton_builds: sys.steam.proton_builds,
+            retro_cores: sys
+                .cores
+                .into_iter()
+                .map(|c| RetroCoreDto {
+                    name: c.name,
+                    path: c.path,
+                })
+                .collect(),
+        };
+
+        let mut launcher_icons = HashMap::new();
+        for launcher in &launchers {
+            let p = launcher_ops::icon_path(&paths, launcher);
+            if let Some(url) = read_icon_data_url(&p) {
+                launcher_icons.insert(launcher.name.clone(), url);
+            }
+        }
+
+        Ok(AppStateDto {
+            data_dir: paths.root().display().to_string(),
+            launchers,
+            launcher_icons,
+            settings_catalog,
+            packages,
+            prefixes,
+            runners,
+            system,
+            legendary_signed_in: legendary::signed_in(&paths),
+            legendary_account_id: legendary::account_id(&paths),
+            legendary_default_dir: legendary::default_install_base(&paths),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn preview_command(launcher: Launcher) -> Result<String, String> {
+    let paths = paths_or_err()?;
+    Ok(command::build(&launcher, &paths))
+}
+
+#[tauri::command]
+fn preview_steam_options(selected: Vec<LauncherSetting>) -> Result<String, String> {
+    let paths = paths_or_err()?;
+    Ok(command::steam_launch_options(&selected, &paths))
+}
+
+#[tauri::command]
+async fn save_launcher(
+    launcher: Launcher,
+    previous_name: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        launchers
+            .retain(|l| Some(&l.name) != previous_name.as_ref() && l.name != launcher.name);
+        let name = launcher.name.clone();
+        launchers.push(launcher);
+        store::sort_launchers(&mut launchers);
+        store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
+        Ok(format!("{name} сохранён"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_launcher(
+    name: String,
+    scripts: bool,
+    desktop: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let target = launchers.iter().find(|l| l.name == name).cloned();
+        launchers.retain(|l| l.name != name);
+        store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
+        if let Some(launcher) = target {
+            if scripts || desktop {
+                launcher_ops::remove_generated(&paths, &launcher, scripts, desktop);
+            }
+        }
+        Ok(format!("{name} удалён"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn generate_launchers(
+    app: AppHandle,
+    kind: String,
+    only: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let gen_kind = match kind.as_str() {
+            "scripts" => GenerateKind::Scripts,
+            "desktop" => GenerateKind::Desktop,
+            _ => GenerateKind::All,
+        };
+        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let icons = sgdb::IconFetcher::new();
+        match only {
+            Some(name) => {
+                let launcher = launchers
+                    .iter()
+                    .find(|l| l.name == name)
+                    .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
+                launcher_ops::generate(&paths, launcher, gen_kind, &icons, &reporter)
+                    .map_err(|e| e.to_string())?;
+                Ok(format!("Сгенерировано для {name}"))
+            }
+            None => {
+                let count = launcher_ops::generate_all(&paths, &launchers, gen_kind, &icons, &reporter)
+                    .map_err(|e| e.to_string())?;
+                Ok(format!("Сгенерировано для {count} лаунчеров"))
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn run_launcher(app: AppHandle, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let launcher = launchers
+            .iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
+        let cmd = command::build(launcher, &paths);
+        reporter.log(&format!("$ {cmd}"));
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&cmd)
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить {name}: {e}"))?;
+        Ok(format!("Запущен {name}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_settings_catalog(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        update::update_settings(&paths, &reporter).map_err(|e| e.to_string())?;
+        Ok("settings.json обновлён".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_git_package(app: AppHandle, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        packages::install_named_git(&paths, &pkgs, &name, &reporter).map_err(|e| e.to_string())?;
+        Ok(format!("{name} установлен"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fetch_package_releases(app: AppHandle, name: String) -> Result<Vec<ReleaseAssetDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        let pkg = pkgs
+            .release
+            .get(&name)
+            .ok_or_else(|| format!("Пакет {name} не найден"))?;
+        reporter.log(&format!("Загрузка релизов {}/{}", pkg.author, pkg.git_name));
+        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+            .map_err(|e| e.to_string())?;
+        Ok(assets
+            .into_iter()
+            .map(|a| ReleaseAssetDto {
+                name: a.name,
+                url: a.url,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_release_package(
+    app: AppHandle,
+    name: String,
+    asset: ReleaseAssetDto,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        let rel = ReleaseAsset {
+            name: asset.name,
+            url: asset.url,
+        };
+        packages::install_named_release(&paths, &pkgs, &name, &rel, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("{name} установлен"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_latest_package(app: AppHandle, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        let pkg = pkgs
+            .release
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| format!("Пакет {name} не найден"))?;
+        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+            .map_err(|e| e.to_string())?;
+        let asset = assets
+            .first()
+            .ok_or_else(|| format!("Релизы для {name} не найдены"))?;
+        packages::install_named_release(&paths, &pkgs, &name, asset, &reporter)
+            .map_err(|e| e.to_string())?;
+        if name == "GE-Wine" {
+            if let Some(runner) = wine::ge_wine_runner(&paths) {
+                let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
+                list_push(&mut lists, "proton", &runner.name, &runner.path);
+                store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
+                reporter.log("GE-Wine добавлен в список раннеров");
+            }
+        }
+        Ok(format!("{name} установлен"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn prefix_create(
+    app: AppHandle,
+    kind: String,
+    arch: String,
+    name: String,
+    prefix: String,
+    runner: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let cmd = wine::create_prefix_command(&arch, &prefix, &runner);
+        run_streaming(&cmd, &reporter)?;
+        let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
+        let label = if name.trim().is_empty() {
+            std::path::Path::new(&prefix)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| prefix.clone())
+        } else {
+            name
+        };
+        list_push(&mut lists, &kind, &label, &prefix);
+        store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
+        Ok(format!("Префикс {label} создан"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn prefix_delete(kind: String, index: usize, remove_dir: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
+        let list = lists.list_mut(&kind);
+        if index >= list.len() {
+            return Err(format!("Префикс #{} не существует", index + 1));
+        }
+        let removed = list.remove(index);
+        if remove_dir {
+            let dir = std::path::Path::new(&removed.path);
+            if dir.is_dir() {
+                std::fs::remove_dir_all(dir).ok();
+            }
+        }
+        store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
+        Ok(format!("Префикс {} удалён", removed.name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn prefix_run(
+    app: AppHandle,
+    kind: String,
+    prefix: String,
+    runner: String,
+    command: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let full = wine::prefix_command(&paths, &kind, &prefix, &runner, &command);
+        run_streaming(&full, &reporter)?;
+        Ok(format!("Команда {command} завершена"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn run_winetricks(
+    app: AppHandle,
+    kind: String,
+    prefix: String,
+    runner: String,
+    args: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let full = wine::winetricks_command(&paths, &kind, &prefix, &runner, &args);
+        run_streaming(&full, &reporter)?;
+        Ok("winetricks завершён".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_dxvk(app: AppHandle, prefix: String, runner: String, git: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        let full = if git {
+            packages::install_named_git(&paths, &pkgs, "DXVK", &reporter)
+                .map_err(|e| e.to_string())?;
+            wine::dxvk_git_command(&paths, &prefix, &runner)
+        } else {
+            if !paths.releases().join("dxvk").exists() {
+                if let Some(pkg) = pkgs.release.get("DXVK") {
+                    let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                        .map_err(|e| e.to_string())?;
+                    if let Some(asset) = assets.first() {
+                        packages::install_named_release(&paths, &pkgs, "DXVK", asset, &reporter)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            wine::dxvk_release_command(&paths, &prefix, &runner)
+        };
+        run_streaming(&full, &reporter)?;
+        Ok("DXVK установлен в префикс".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_vkd3d(app: AppHandle, prefix: String, runner: String, git: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
+        let full = if git {
+            packages::install_named_git(&paths, &pkgs, "VKD3D", &reporter)
+                .map_err(|e| e.to_string())?;
+            wine::vkd3d_git_command(&paths, &prefix, &runner)
+        } else {
+            if !paths.releases().join("vkd3d-proton").exists() {
+                if let Some(pkg) = pkgs.release.get("VKD3D") {
+                    let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                        .map_err(|e| e.to_string())?;
+                    if let Some(asset) = assets.first() {
+                        packages::install_named_release(&paths, &pkgs, "VKD3D", asset, &reporter)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            wine::vkd3d_release_command(&paths, &prefix)
+        };
+        run_streaming(&full, &reporter)?;
+        Ok("VKD3D установлен в префикс".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn runner_add(kind: String, name: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
+        list_push(&mut lists, &kind, &name, &path);
+        store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
+        Ok(format!("Раннер {name} добавлен"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn runner_delete(kind: String, index: usize, remove_dir: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
+        let list = lists.list_mut(&kind);
+        if index >= list.len() {
+            return Err(format!("Раннер #{} не существует", index + 1));
+        }
+        let removed = list.remove(index);
+        if remove_dir {
+            let dir = std::path::Path::new(&removed.path);
+            if dir.is_dir() && dir != paths.proton() {
+                std::fs::remove_dir_all(dir).ok();
+            }
+        }
+        store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
+        Ok(format!("Раннер {} удалён", removed.name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_list(installed: bool) -> Result<Vec<LegendGameDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let games = legendary::list_games(installed).map_err(|e| e.to_string())?;
+        Ok(games
+            .into_iter()
+            .map(|g| LegendGameDto {
+                app_name: g.app_name,
+                app_title: g.app_title,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        legendary::info(&app_name).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_action(
+    app: AppHandle,
+    kind: String,
+    app_name: Option<String>,
+    path: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let reporter = TauriReporter { app };
+        let app_id = app_name.unwrap_or_default();
+        let dir = path.unwrap_or_default();
+        let action = match kind.as_str() {
+            "sign_in" => legendary::Action::SignIn,
+            "sign_out" => legendary::Action::SignOut,
+            "install" => legendary::Action::Install {
+                app: app_id,
+                base_path: dir,
+            },
+            "verify" => legendary::Action::Verify { app: app_id },
+            "repair" => legendary::Action::Repair { app: app_id },
+            "update" => legendary::Action::Update { app: app_id },
+            "uninstall" => legendary::Action::Uninstall { app: app_id },
+            "check_updates" => legendary::Action::CheckUpdates,
+            "upload_saves" => legendary::Action::UploadSaves,
+            "fix_saves" => legendary::Action::FixSaves,
+            "eos_update" => legendary::Action::EosUpdate,
+            "eos_remove" => legendary::Action::EosRemove,
+            _ => return Err(format!("Неизвестное действие legendary: {kind}")),
+        };
+        let cmd = action
+            .command()
+            .ok_or_else(|| format!("Не хватает аргументов для {}", action.label()))?;
+        run_streaming(&cmd, &reporter)?;
+        Ok(format!("{} завершено", action.label()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn copy_to_clipboard(text: String) -> Result<(), String> {
+    let candidates: &[(&str, &[&str])] = &[
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ];
+    for (bin, args) in candidates {
+        if let Ok(mut child) = std::process::Command::new(bin)
+            .args(*args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if let Ok(status) = child.wait() {
+                if status.success() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)".to_string())
+}
+
+#[tauri::command]
+async fn sgdb_search(query: String) -> Result<Vec<SgdbGameDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fetcher = sgdb::IconFetcher::new();
+        let auth = format!("Bearer {}", fetcher.token);
+        let url = format!(
+            "https://www.steamgriddb.com/api/v2/search/autocomplete/{}",
+            percent_encode(q)
+        );
+        let json = http::get_json(&url, Some(&auth)).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        if let Some(arr) = json["data"].as_array() {
+            for item in arr.iter().take(12) {
+                if let (Some(id), Some(name)) = (item["id"].as_u64(), item["name"].as_str()) {
+                    out.push(SgdbGameDto {
+                        id,
+                        name: name.to_string(),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sgdb_icons(game_id: u64) -> Result<Vec<SgdbIconDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let fetcher = sgdb::IconFetcher::new();
+        let auth = format!("Bearer {}", fetcher.token);
+        let url = format!("https://www.steamgriddb.com/api/v2/icons/game/{game_id}");
+        let json = http::get_json(&url, Some(&auth)).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        if let Some(arr) = json["data"].as_array() {
+            for item in arr.iter().take(16) {
+                let Some(id) = item["id"].as_u64() else {
+                    continue;
+                };
+                let full = item["url"].as_str().unwrap_or_default();
+                let thumb = item["thumb"].as_str().unwrap_or(full);
+                if full.is_empty() && thumb.is_empty() {
+                    continue;
+                }
+                out.push(SgdbIconDto {
+                    id,
+                    url: if full.is_empty() {
+                        thumb.to_string()
+                    } else {
+                        full.to_string()
+                    },
+                    thumb: thumb.to_string(),
+                    width: item["width"].as_u64().unwrap_or(0),
+                    height: item["height"].as_u64().unwrap_or(0),
+                });
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_launcher_icon_url(name: String, url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Сначала укажите название лаунчера".to_string());
+        }
+        let paths = paths_or_err()?;
+        let dest = icon_dest_for_name(&paths, name);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let out = shell::run(&format!(
+            "curl -sSL --fail --max-time 60 -A \"MoonCellarHub/0.1\" -o \"{}\" \"{}\"",
+            dest.display(),
+            url
+        ));
+        if !out.ok() {
+            return Err(format!("Не удалось скачать иконку: {}", out.error_line()));
+        }
+        read_icon_data_url(&dest).ok_or_else(|| "Иконка скачана, но не читается".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_launcher_icon_file(name: String, file_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Сначала укажите название лаунчера".to_string());
+        }
+        let src = std::path::Path::new(file_path.trim());
+        if !src.is_file() {
+            return Err(format!("Файл не найден: {}", src.display()));
+        }
+        let paths = paths_or_err()?;
+        let dest = icon_dest_for_name(&paths, name);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+        read_icon_data_url(&dest).ok_or_else(|| "Файл скопирован, но не читается".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            gamepad::spawn(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_state,
+            copy_to_clipboard,
+            sgdb_search,
+            sgdb_icons,
+            set_launcher_icon_url,
+            set_launcher_icon_file,
+            preview_command,
+            preview_steam_options,
+            save_launcher,
+            delete_launcher,
+            generate_launchers,
+            run_launcher,
+            update_settings_catalog,
+            install_git_package,
+            fetch_package_releases,
+            install_release_package,
+            install_latest_package,
+            prefix_create,
+            prefix_delete,
+            prefix_run,
+            run_winetricks,
+            install_dxvk,
+            install_vkd3d,
+            runner_add,
+            runner_delete,
+            legendary_list,
+            legendary_info,
+            legendary_action,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running MoonCellarHub Tauri application");
+}

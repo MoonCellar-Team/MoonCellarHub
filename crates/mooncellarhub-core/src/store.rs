@@ -1,0 +1,80 @@
+//! JSON persistence: reading (with defaults) and atomic writing.
+
+use crate::model::*;
+use crate::paths::HubPaths;
+use anyhow::{Context, Result};
+use std::fs;
+use std::path::Path;
+
+pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    if !path.exists() {
+        return Ok(T::default());
+    }
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if raw.trim().is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_str(&raw).with_context(|| format!("cannot parse {}", path.display()))
+}
+
+/// Atomic write: temp file in the same directory, then rename. Keeps the
+/// launchers file valid even if the process is killed mid-write.
+pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    let body = serde_json::to_string_pretty(value)? + "\n";
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, body).with_context(|| format!("cannot write {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))?;
+    Ok(())
+}
+
+pub fn load_prefixes(paths: &HubPaths) -> Result<PrefixLists> {
+    read_json(&paths.prefixes_file())
+}
+
+pub fn save_prefixes(paths: &HubPaths, value: &PrefixLists) -> Result<()> {
+    write_json(&paths.prefixes_file(), value)
+}
+
+pub fn load_runners(paths: &HubPaths) -> Result<PrefixLists> {
+    read_json(&paths.runners_file())
+}
+
+pub fn save_runners(paths: &HubPaths, value: &PrefixLists) -> Result<()> {
+    write_json(&paths.runners_file(), value)
+}
+
+pub fn load_settings_catalog(paths: &HubPaths) -> Result<Vec<SettingGroup>> {
+    read_json(&paths.settings_file())
+}
+
+pub fn load_packages(paths: &HubPaths) -> Result<PackagesFile> {
+    read_json(&paths.packages_file())
+}
+
+pub fn load_launchers(paths: &HubPaths) -> Result<Vec<Launcher>> {
+    let mut launchers: Vec<Launcher> = read_json(&paths.launchers_file())?;
+    launchers.retain(|l| !l.name.trim().is_empty());
+    sort_launchers(&mut launchers);
+    Ok(launchers)
+}
+
+pub fn save_launchers(paths: &HubPaths, value: &[Launcher]) -> Result<()> {
+    write_json(&paths.launchers_file(), value)
+}
+
+pub fn sort_launchers(launchers: &mut [Launcher]) {
+    launchers.sort_by(|a, b| {
+        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        if by_name.is_eq() {
+            let ca = a.info.category.clone().unwrap_or_default();
+            let cb = b.info.category.clone().unwrap_or_default();
+            ca.to_lowercase().cmp(&cb.to_lowercase())
+        } else {
+            by_name
+        }
+    });
+}

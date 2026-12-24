@@ -1,0 +1,31 @@
+[workspace]
+
+[package]
+name = "mooncellarhub-tauri"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "MoonCellarHub on Tauri 2 + MoonCellar UI"
+
+[lib]
+name = "mooncellarhub_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mooncellarhub-core = { path = "../../../crates/mooncellarhub-core" }
+tauri = { version = "2", features = [] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+gilrs = "0.11"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
