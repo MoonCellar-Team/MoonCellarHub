@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -11,11 +14,15 @@ pub const TRAY_ID: &str = "mooncellarhub-tray";
 const MENU_SHOW_ID: &str = "tray-show";
 const MENU_HIDE_ID: &str = "tray-hide";
 const MENU_QUIT_ID: &str = "tray-quit";
+const MENU_LAUNCHERS_HEADER_ID: &str = "tray-launchers-header";
+const MENU_LAUNCHERS_EMPTY_ID: &str = "tray-launchers-empty";
+const MENU_LAUNCHER_PREFIX: &str = "tray-launch:";
 
 pub struct TrayState {
     available: AtomicBool,
     close_to_tray: AtomicBool,
     exiting: AtomicBool,
+    launchers: Mutex<Vec<String>>,
 }
 
 impl Default for TrayState {
@@ -24,6 +31,7 @@ impl Default for TrayState {
             available: AtomicBool::new(false),
             close_to_tray: AtomicBool::new(true),
             exiting: AtomicBool::new(false),
+            launchers: Mutex::new(Vec::new()),
         }
     }
 }
@@ -54,6 +62,27 @@ impl TrayState {
             && self.available.load(Ordering::Acquire)
             && self.close_to_tray.load(Ordering::Acquire)
     }
+
+    pub fn set_launchers(&self, names: Vec<String>) {
+        if let Ok(mut guard) = self.launchers.lock() {
+            *guard = names;
+        }
+    }
+
+    pub fn launcher_at(&self, index: usize) -> Option<String> {
+        self.launchers
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(index).cloned())
+    }
+}
+
+fn menu_id_for_launcher(index: usize) -> String {
+    format!("{MENU_LAUNCHER_PREFIX}{index}")
+}
+
+fn launcher_index_from_menu_id(id: &str) -> Option<usize> {
+    id.strip_prefix(MENU_LAUNCHER_PREFIX)?.parse().ok()
 }
 
 pub fn has_background_flag<I, S>(args: I) -> bool
@@ -107,25 +136,105 @@ pub fn request_quit(app: &AppHandle) {
     app.exit(0);
 }
 
-fn build_tray(app: &App) -> tauri::Result<()> {
+fn build_menu(app: &AppHandle, launchers: &[String]) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+
+    let header = MenuItem::with_id(
+        app,
+        MENU_LAUNCHERS_HEADER_ID,
+        "Лаунчеры",
+        false,
+        None::<&str>,
+    )?;
+    menu.append(&header)?;
+
+    if launchers.is_empty() {
+        let empty = MenuItem::with_id(
+            app,
+            MENU_LAUNCHERS_EMPTY_ID,
+            "Нет лаунчеров",
+            false,
+            None::<&str>,
+        )?;
+        menu.append(&empty)?;
+    } else {
+        for (index, name) in launchers.iter().enumerate() {
+            let item = MenuItem::with_id(
+                app,
+                menu_id_for_launcher(index),
+                name,
+                true,
+                None::<&str>,
+            )?;
+            menu.append(&item)?;
+        }
+    }
+
+    let sep_launchers = PredefinedMenuItem::separator(app)?;
     let show_item = MenuItem::with_id(app, MENU_SHOW_ID, "Показать окно", true, None::<&str>)?;
     let hide_item = MenuItem::with_id(app, MENU_HIDE_ID, "Свернуть в трей", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
+    let sep_quit = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, "Выход", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&show_item, &hide_item, &separator, &quit_item])?;
+    menu.append(&sep_launchers)?;
+    menu.append(&show_item)?;
+    menu.append(&hide_item)?;
+    menu.append(&sep_quit)?;
+    menu.append(&quit_item)?;
+
+    Ok(menu)
+}
+
+pub fn refresh_menu(app: &AppHandle, launchers: Vec<String>) {
+    let state = app.state::<TrayState>();
+    state.set_launchers(launchers.clone());
+    if !state.is_available() {
+        return;
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        match build_menu(app, &launchers) {
+            Ok(menu) => {
+                if let Err(err) = tray.set_menu(Some(menu)) {
+                    eprintln!("MoonCellarHub: failed to update tray menu: {err}");
+                }
+            }
+            Err(err) => {
+                eprintln!("MoonCellarHub: failed to build tray menu: {err}");
+            }
+        }
+    }
+}
+
+fn build_tray(app: &App, launchers: &[String]) -> tauri::Result<()> {
+    let menu = build_menu(app.handle(), launchers)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("MoonCellarHub")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            MENU_SHOW_ID => show_main_window(app),
-            MENU_HIDE_ID => {
-                let _ = hide_main_window(app);
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            match id {
+                MENU_SHOW_ID => show_main_window(app),
+                MENU_HIDE_ID => {
+                    let _ = hide_main_window(app);
+                }
+                MENU_QUIT_ID => request_quit(app),
+                _ => {
+                    if let Some(index) = launcher_index_from_menu_id(id) {
+                        if let Some(name) = app.state::<TrayState>().launcher_at(index) {
+                            let handle = app.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                if let Err(err) = crate::spawn_launcher_by_name(&handle, &name) {
+                                    eprintln!(
+                                        "MoonCellarHub: failed to launch '{name}' from tray: {err}"
+                                    );
+                                }
+                            });
+                        }
+                    }
+                }
             }
-            MENU_QUIT_ID => request_quit(app),
-            _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -151,7 +260,9 @@ fn build_tray(app: &App) -> tauri::Result<()> {
 /// and keeps normal window close behavior instead of panicking.
 pub fn setup(app: &App) -> bool {
     let state = app.state::<TrayState>();
-    match build_tray(app) {
+    let launchers = crate::load_launcher_names();
+    state.set_launchers(launchers.clone());
+    match build_tray(app, &launchers) {
         Ok(()) => {
             state.set_available(true);
             if !start_in_background() {
@@ -214,5 +325,26 @@ mod tests {
         assert!(has_background_flag(["--foo", "--tray"]));
         assert!(!has_background_flag(["--help", "other"]));
         assert!(!has_background_flag(Vec::<&str>::new()));
+    }
+
+    #[test]
+    fn launcher_menu_id_roundtrip() {
+        assert_eq!(menu_id_for_launcher(0), "tray-launch:0");
+        assert_eq!(menu_id_for_launcher(42), "tray-launch:42");
+        assert_eq!(launcher_index_from_menu_id("tray-launch:0"), Some(0));
+        assert_eq!(launcher_index_from_menu_id("tray-launch:42"), Some(42));
+        assert_eq!(launcher_index_from_menu_id(MENU_SHOW_ID), None);
+        assert_eq!(launcher_index_from_menu_id("tray-launch:abc"), None);
+    }
+
+    #[test]
+    fn tray_state_stores_and_looks_up_launchers() {
+        let state = TrayState::default();
+        assert_eq!(state.launcher_at(0), None);
+
+        state.set_launchers(vec!["Cyberpunk 2077".to_string(), "Hades II".to_string()]);
+        assert_eq!(state.launcher_at(0).as_deref(), Some("Cyberpunk 2077"));
+        assert_eq!(state.launcher_at(1).as_deref(), Some("Hades II"));
+        assert_eq!(state.launcher_at(2), None);
     }
 }

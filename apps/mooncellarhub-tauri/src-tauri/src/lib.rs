@@ -208,6 +208,33 @@ fn paths_or_err() -> Result<HubPaths, String> {
     mooncellarhub_core::bootstrap().map_err(|e| e.to_string())
 }
 
+pub(crate) fn load_launcher_names() -> Vec<String> {
+    let Ok(paths) = paths_or_err() else {
+        return Vec::new();
+    };
+    let mut launchers = store::load_launchers(&paths).unwrap_or_default();
+    store::sort_launchers(&mut launchers);
+    launchers.into_iter().map(|l| l.name).collect()
+}
+
+pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<String, String> {
+    let paths = paths_or_err()?;
+    let reporter = TauriReporter { app: app.clone() };
+    let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+    let launcher = launchers
+        .iter()
+        .find(|l| l.name == name)
+        .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
+    let cmd = command::build(launcher, &paths);
+    reporter.log(&format!("$ {cmd}"));
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(&cmd)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить {name}: {e}"))?;
+    Ok(format!("Запущен {name}"))
+}
+
 fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), String> {
     reporter.log(&format!("$ {command_line}"));
     let out = shell::run_streaming(command_line, &mut |line| reporter.log(line));
@@ -228,8 +255,8 @@ fn list_push(lists: &mut PrefixLists, kind: &str, name: &str, path: &str) {
 }
 
 #[tauri::command]
-async fn load_state() -> Result<AppStateDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
+    let state = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let settings_catalog = store::load_settings_catalog(&paths).unwrap_or_default();
@@ -291,7 +318,7 @@ async fn load_state() -> Result<AppStateDto, String> {
             }
         }
 
-        Ok(AppStateDto {
+        Ok::<_, String>(AppStateDto {
             data_dir: paths.root().display().to_string(),
             launchers,
             launcher_icons,
@@ -306,7 +333,12 @@ async fn load_state() -> Result<AppStateDto, String> {
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    let mut names: Vec<String> = state.launchers.iter().map(|l| l.name.clone()).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    tray::refresh_menu(&app, names);
+    Ok(state)
 }
 
 #[tauri::command]
@@ -323,10 +355,11 @@ fn preview_steam_options(selected: Vec<LauncherSetting>) -> Result<String, Strin
 
 #[tauri::command]
 async fn save_launcher(
+    app: AppHandle,
     launcher: Launcher,
     previous_name: Option<String>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let (message, names) = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
         launchers
@@ -335,19 +368,24 @@ async fn save_launcher(
         launchers.push(launcher);
         store::sort_launchers(&mut launchers);
         store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
-        Ok(format!("{name} сохранён"))
+        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
+        Ok::<_, String>((format!("{name} сохранён"), names))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, names);
+    Ok(message)
 }
 
 #[tauri::command]
 async fn delete_launcher(
+    app: AppHandle,
     name: String,
     scripts: bool,
     desktop: bool,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let (message, names) = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
         let target = launchers.iter().find(|l| l.name == name).cloned();
@@ -358,10 +396,15 @@ async fn delete_launcher(
                 launcher_ops::remove_generated(&paths, &launcher, scripts, desktop);
             }
         }
-        Ok(format!("{name} удалён"))
+        store::sort_launchers(&mut launchers);
+        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
+        Ok::<_, String>((format!("{name} удалён"), names))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, names);
+    Ok(message)
 }
 
 #[tauri::command]
@@ -403,25 +446,9 @@ async fn generate_launchers(
 
 #[tauri::command]
 async fn run_launcher(app: AppHandle, name: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let launcher = launchers
-            .iter()
-            .find(|l| l.name == name)
-            .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
-        let cmd = command::build(launcher, &paths);
-        reporter.log(&format!("$ {cmd}"));
-        std::process::Command::new("bash")
-            .arg("-c")
-            .arg(&cmd)
-            .spawn()
-            .map_err(|e| format!("Не удалось запустить {name}: {e}"))?;
-        Ok(format!("Запущен {name}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || spawn_launcher_by_name(&app, &name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
