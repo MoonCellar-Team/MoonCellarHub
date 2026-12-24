@@ -175,8 +175,7 @@ export function App() {
     <main className="mc-shell">
       <header className="mc-header">
         <div className="mc-brand-bar">
-          <BrandLogo variant="text" />
-          <p className="mc-brand-subtitle">MoonCellarHub</p>
+          <BrandLogo variant="text" alt="MoonCellarHub" />
         </div>
         <StatusBadge tone={busy ? "attention" : "positive"}>
           {busy ? "Выполняется задача..." : state.dataDir}
