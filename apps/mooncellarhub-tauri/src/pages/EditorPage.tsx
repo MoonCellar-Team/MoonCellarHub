@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   Modal,
+  Scrollbar,
   SectionTitle,
   Segmented,
   StatusBadge,
@@ -578,7 +579,13 @@ export function EditorPage({
       <Modal
         open={sgdbOpen}
         title="Поиск иконки на SteamGridDB"
+        size="wide"
         onClose={() => setSgdbOpen(false)}
+        footer={
+          <Button kind="ghost" onClick={() => setSgdbOpen(false)}>
+            Закрыть
+          </Button>
+        }
       >
         <div className="mc-row">
           <Input
@@ -592,7 +599,7 @@ export function EditorPage({
         </div>
 
         {sgdbGames.length > 0 && (
-          <div className="mch-list" style={{ maxHeight: 170, overflowY: "auto" }}>
+          <Scrollbar maxHeight={170} contentClassName="mch-list">
             {sgdbGames.map((g) => (
               <div key={g.id} className="mch-list-row">
                 <span className="mch-list-row__title">{g.name}</span>
@@ -605,7 +612,7 @@ export function EditorPage({
                 </Button>
               </div>
             ))}
-          </div>
+          </Scrollbar>
         )}
 
         {sgdbSelectedGame && (
@@ -616,7 +623,7 @@ export function EditorPage({
             {sgdbIcons.length === 0 && !sgdbLoading ? (
               <span className="mc-caption">Иконки не найдены.</span>
             ) : (
-              <div className="mch-icon-grid" style={{ maxHeight: 220, overflowY: "auto" }}>
+              <Scrollbar maxHeight={220} contentClassName="mch-icon-grid">
                 {sgdbIcons.map((icon) => (
                   <button
                     key={icon.id}
@@ -632,16 +639,10 @@ export function EditorPage({
                     </span>
                   </button>
                 ))}
-              </div>
+              </Scrollbar>
             )}
           </>
         )}
-
-        <div className="mc-row">
-          <Button kind="ghost" onClick={() => setSgdbOpen(false)}>
-            Закрыть
-          </Button>
-        </div>
       </Modal>
     </>
   );

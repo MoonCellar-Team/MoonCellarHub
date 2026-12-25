@@ -1,4 +1,4 @@
-import { Box, Button, ProgressBar, SectionTitle } from "../mooncellar-ui";
+import { Box, Button, ProgressBar, Scrollbar, SectionTitle } from "../mooncellar-ui";
 
 export function LogsPage({
   logs,
@@ -33,9 +33,11 @@ export function LogsPage({
       )}
 
       <div className="mch-console mch-console--tall">
-        {logs.length === 0
-          ? "Лог пока пуст. Здесь отображается вывод запускаемых команд, установок и генерации."
-          : logs.join("\n")}
+        <Scrollbar type="absolute" scrollbarRight={8} contentClassName="mch-console__content">
+          {logs.length === 0
+            ? "Лог пока пуст. Здесь отображается вывод запускаемых команд, установок и генерации."
+            : logs.join("\n")}
+        </Scrollbar>
       </div>
     </Box>
   );

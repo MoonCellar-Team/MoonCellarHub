@@ -4,6 +4,7 @@ import {
   Button,
   Input,
   Modal,
+  Scrollbar,
   SectionTitle,
   Segmented,
   StatusBadge,
@@ -159,8 +160,70 @@ export function ImportModal({
     .filter((l) => legacySelected[l.name])
     .map((l) => l.name);
 
+  const footer =
+    mode === 0 && faugusPreview ? (
+      <>
+        <Button
+          kind="accent"
+          disabled={busy || loadingFaugus || selectedFaugusIds.length === 0}
+          onClick={async () => {
+            await onImportFaugus({
+              dataDir: faugusPreview.dataDir,
+              configDir: faugusPreview.configDir,
+              selectedGameids: selectedFaugusIds,
+              overwrite: faugusOverwrite,
+              includeHidden: faugusIncludeHidden,
+              includeSteam: faugusIncludeSteam,
+              importIcons: faugusImportIcons,
+              registerPrefixes: faugusRegisterPrefixes,
+              generateFiles: faugusGenerateFiles,
+            });
+            onClose();
+          }}
+        >
+          Импортировать из Faugus ({selectedFaugusIds.length})
+        </Button>
+        <Button kind="ghost" onClick={onClose}>
+          Закрыть
+        </Button>
+      </>
+    ) : mode === 1 && legacyPreview ? (
+      <>
+        <Button
+          kind="accent"
+          disabled={
+            busy ||
+            loadingLegacy ||
+            (selectedLegacyNames.length === 0 && !legacyPrefixes && !legacyRunners && !legacyCatalog)
+          }
+          onClick={async () => {
+            await onImportLegacy({
+              sourceDir: legacyPreview.source.dataDir,
+              selectedNames: selectedLegacyNames,
+              overwrite: legacyOverwrite,
+              importPrefixes: legacyPrefixes,
+              importRunners: legacyRunners,
+              importIcons: legacyIcons,
+              importCatalog: legacyCatalog,
+              generateFiles: legacyGenerateFiles,
+            });
+            onClose();
+          }}
+        >
+          Импортировать из HLU ({selectedLegacyNames.length})
+        </Button>
+        <Button kind="ghost" onClick={onClose}>
+          Закрыть
+        </Button>
+      </>
+    ) : (
+      <Button kind="ghost" onClick={onClose}>
+        Закрыть
+      </Button>
+    );
+
   return (
-    <Modal open={open} title="Импорт лаунчеров" onClose={onClose}>
+    <Modal open={open} title="Импорт лаунчеров" size="wide" footer={footer} onClose={onClose}>
       <Segmented
         items={["Faugus Launcher", "Старый HLU (hlu-js)"]}
         current={mode}
@@ -233,7 +296,7 @@ export function ImportModal({
                 </div>
               </div>
 
-              <div className="mch-list" style={{ maxHeight: 220, overflowY: "auto" }}>
+              <Scrollbar maxHeight={220} contentClassName="mch-list">
                 {visibleFaugusGames.map((g) => (
                   <div key={g.gameid} className="mch-list-row">
                     <div className="mch-list-row__main">
@@ -255,7 +318,7 @@ export function ImportModal({
                     </div>
                   </div>
                 ))}
-              </div>
+              </Scrollbar>
 
               <div className="mch-grid-2">
                 <ToggleSwitch
@@ -288,32 +351,6 @@ export function ImportModal({
                   checked={faugusIncludeSteam}
                   onChange={setFaugusIncludeSteam}
                 />
-              </div>
-
-              <div className="mc-row">
-                <Button
-                  kind="accent"
-                  disabled={busy || loadingFaugus || selectedFaugusIds.length === 0}
-                  onClick={async () => {
-                    await onImportFaugus({
-                      dataDir: faugusPreview.dataDir,
-                      configDir: faugusPreview.configDir,
-                      selectedGameids: selectedFaugusIds,
-                      overwrite: faugusOverwrite,
-                      includeHidden: faugusIncludeHidden,
-                      includeSteam: faugusIncludeSteam,
-                      importIcons: faugusImportIcons,
-                      registerPrefixes: faugusRegisterPrefixes,
-                      generateFiles: faugusGenerateFiles,
-                    });
-                    onClose();
-                  }}
-                >
-                  Импортировать из Faugus ({selectedFaugusIds.length})
-                </Button>
-                <Button kind="ghost" onClick={onClose}>
-                  Закрыть
-                </Button>
               </div>
             </>
           )}
@@ -378,7 +415,7 @@ export function ImportModal({
                 </div>
               </div>
 
-              <div className="mch-list" style={{ maxHeight: 200, overflowY: "auto" }}>
+              <Scrollbar maxHeight={200} contentClassName="mch-list">
                 {legacyPreview.launchers.map((l) => (
                   <div key={l.name} className="mch-list-row">
                     <div className="mch-list-row__main">
@@ -399,7 +436,7 @@ export function ImportModal({
                     </div>
                   </div>
                 ))}
-              </div>
+              </Scrollbar>
 
               <div className="mch-grid-2">
                 <ToggleSwitch
@@ -432,35 +469,6 @@ export function ImportModal({
                   checked={legacyGenerateFiles}
                   onChange={setLegacyGenerateFiles}
                 />
-              </div>
-
-              <div className="mc-row">
-                <Button
-                  kind="accent"
-                  disabled={
-                    busy ||
-                    loadingLegacy ||
-                    (selectedLegacyNames.length === 0 && !legacyPrefixes && !legacyRunners && !legacyCatalog)
-                  }
-                  onClick={async () => {
-                    await onImportLegacy({
-                      sourceDir: legacyPreview.source.dataDir,
-                      selectedNames: selectedLegacyNames,
-                      overwrite: legacyOverwrite,
-                      importPrefixes: legacyPrefixes,
-                      importRunners: legacyRunners,
-                      importIcons: legacyIcons,
-                      importCatalog: legacyCatalog,
-                      generateFiles: legacyGenerateFiles,
-                    });
-                    onClose();
-                  }}
-                >
-                  Импортировать из HLU ({selectedLegacyNames.length})
-                </Button>
-                <Button kind="ghost" onClick={onClose}>
-                  Закрыть
-                </Button>
               </div>
             </>
           )}

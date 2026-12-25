@@ -211,6 +211,23 @@ export function LaunchersPage({
         open={Boolean(deleteTarget)}
         title={`Удалить «${deleteTarget?.name ?? ""}»?`}
         onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <Button
+              kind="danger"
+              onClick={() => {
+                if (!deleteTarget) return;
+                onDelete(deleteTarget.name, delScripts, delDesktop);
+                setDeleteTarget(null);
+              }}
+            >
+              Удалить
+            </Button>
+            <Button kind="ghost" onClick={() => setDeleteTarget(null)}>
+              Отмена
+            </Button>
+          </>
+        }
       >
         <p className="mc-caption">
           Запись будет удалена из launchers.json. Дополнительно можно очистить сгенерированные файлы:
@@ -225,21 +242,6 @@ export function LaunchersPage({
           checked={delDesktop}
           onChange={setDelDesktop}
         />
-        <div className="mc-row">
-          <Button
-            kind="danger"
-            onClick={() => {
-              if (!deleteTarget) return;
-              onDelete(deleteTarget.name, delScripts, delDesktop);
-              setDeleteTarget(null);
-            }}
-          >
-            Удалить
-          </Button>
-          <Button kind="ghost" onClick={() => setDeleteTarget(null)}>
-            Отмена
-          </Button>
-        </div>
       </Modal>
 
       <ImportModal

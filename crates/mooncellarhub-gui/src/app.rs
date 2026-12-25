@@ -870,6 +870,7 @@ impl App {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
+        mooncellarhub_core::shell::clean_host_command(&mut cmd);
         match cmd.spawn() {
             Ok(child) => self.flash_success(format!("started (pid {})", child.id())),
             Err(err) => self.flash_error(format!("cannot start {}: {}", program, err)),
@@ -877,14 +878,14 @@ impl App {
     }
 
     pub fn launch_command(&mut self, line: &str) {
-        match std::process::Command::new("sh")
-            .arg("-c")
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c")
             .arg(line)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+            .stderr(std::process::Stdio::null());
+        mooncellarhub_core::shell::clean_host_command(&mut cmd);
+        match cmd.spawn() {
             Ok(child) => self.flash_success(format!("started (pid {})", child.id())),
             Err(err) => self.flash_error(format!("cannot start: {}", err)),
         }

@@ -231,9 +231,10 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
         .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
     let cmd = command::build(launcher, &paths);
     reporter.log(&format!("$ {cmd}"));
-    std::process::Command::new("bash")
-        .arg("-c")
-        .arg(&cmd)
+    let mut child_cmd = std::process::Command::new("bash");
+    child_cmd.arg("-c").arg(&cmd);
+    shell::clean_host_command(&mut child_cmd);
+    child_cmd
         .spawn()
         .map_err(|e| format!("Не удалось запустить {name}: {e}"))?;
     Ok(format!("Запущен {name}"))
@@ -828,12 +829,14 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
         ("xsel", &["--clipboard", "--input"]),
     ];
     for (bin, args) in candidates {
-        if let Ok(mut child) = std::process::Command::new(bin)
+        let mut cmd = std::process::Command::new(bin);
+        cmd
             .args(*args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
+            .stderr(std::process::Stdio::null());
+        shell::clean_host_command(&mut cmd);
+        if let Ok(mut child) = cmd.spawn()
         {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
@@ -991,12 +994,19 @@ fn tray_status(state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
 }
 
 #[tauri::command]
-fn set_close_to_tray(enabled: bool, state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
+fn set_close_to_tray(
+    enabled: bool,
+    state: tauri::State<'_, tray::TrayState>,
+) -> Result<TrayStatusDto, String> {
+    let paths = paths_or_err()?;
+    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+    cfg.close_to_tray = enabled;
+    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
     state.set_close_to_tray(enabled);
-    TrayStatusDto {
+    Ok(TrayStatusDto {
         available: state.is_available(),
         close_to_tray: state.close_to_tray(),
-    }
+    })
 }
 
 #[tauri::command]
@@ -1025,7 +1035,7 @@ async fn umu_install(app: AppHandle, force: bool) -> Result<String, String> {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let ver = umu::install_or_update_umu(&paths, force, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         Ok(format!("umu-run {ver} установлен"))
     })
     .await
@@ -1038,7 +1048,7 @@ async fn umu_install_components(app: AppHandle, force: bool) -> Result<String, S
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let ver = umu::install_or_update_components(&paths, force, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         Ok(format!("Компоненты EAC/BattlEye {ver} установлены"))
     })
     .await
@@ -1050,7 +1060,7 @@ async fn umu_setup_all(app: AppHandle, force: bool) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
-        let summary = umu::setup_all(&paths, force, &reporter).map_err(|e| e.to_string())?;
+        let summary = umu::setup_all(&paths, force, &reporter).map_err(|e| format!("{e:#}"))?;
         Ok(format!("UMU готов: {summary}"))
     })
     .await
@@ -1063,7 +1073,7 @@ async fn umu_fetch_proton_releases(source: String) -> Result<Vec<umu::ProtonRele
         let paths = paths_or_err()?;
         let src = umu::ProtonSource::parse(&source)
             .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
-        umu::fetch_proton_releases(&paths, src).map_err(|e| e.to_string())
+        umu::fetch_proton_releases(&paths, src).map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1077,7 +1087,7 @@ async fn umu_install_proton_latest(app: AppHandle, source: String) -> Result<Str
         let src = umu::ProtonSource::parse(&source)
             .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
         let tool = umu::install_proton_latest(&paths, src, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         Ok(format!("{} установлен", tool.name))
     })
     .await
@@ -1097,7 +1107,7 @@ async fn umu_install_proton_release(
         let src = umu::ProtonSource::parse(&source)
             .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
         let tool = umu::install_proton_release(&paths, src, &release, as_latest, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         Ok(format!("{} установлен", tool.name))
     })
     .await
@@ -1108,7 +1118,7 @@ async fn umu_install_proton_release(
 async fn umu_remove_proton(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        let name = umu::remove_proton_tool(&paths, &path).map_err(|e| e.to_string())?;
+        let name = umu::remove_proton_tool(&paths, &path).map_err(|e| format!("{e:#}"))?;
         Ok(format!("{name} удалён"))
     })
     .await
@@ -1127,7 +1137,7 @@ async fn faugus_preview_import(
             std::path::Path::new(&data_dir),
             config_dir.as_deref().map(std::path::Path::new),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1143,7 +1153,7 @@ async fn faugus_import_games(
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app: reporter_app };
         let report = faugus_import::import_faugus(&paths, &options, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = format!(
@@ -1170,7 +1180,7 @@ async fn legacy_preview_import(
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         legacy_import::preview_legacy_import(&paths, std::path::Path::new(&source_dir))
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1186,7 +1196,7 @@ async fn legacy_import_hlu(
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app: reporter_app };
         let report = legacy_import::import_legacy_hlu(&paths, &options, &reporter)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = format!(

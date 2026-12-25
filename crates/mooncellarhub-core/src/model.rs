@@ -280,3 +280,25 @@ pub struct ReleaseAsset {
     pub name: String,
     pub url: String,
 }
+
+fn default_true() -> bool {
+    true
+}
+
+/// Persisted desktop application preferences (`app_config.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    /// When `true` (default), closing the main window hides it to the system tray.
+    /// When `false`, closing the window exits the application completely.
+    #[serde(default = "default_true", alias = "close_to_tray")]
+    pub close_to_tray: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+        }
+    }
+}

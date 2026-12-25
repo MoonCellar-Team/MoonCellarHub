@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, Button, Input, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
+import { Box, Button, Input, Scrollbar, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
 import type { PrefixLists, ProtonRelease, UmuStatus } from "../types";
 
 const PROTON_SOURCES: Array<{ id: string; label: string; latestName: string }> = [
@@ -180,7 +180,7 @@ export function WinePage({
           </div>
 
           {protonReleases[activeProtonSource.id] && (
-            <div className="mch-list" style={{ maxHeight: 200, overflowY: "auto" }}>
+            <Scrollbar maxHeight={200} contentClassName="mch-list">
               {protonReleases[activeProtonSource.id].slice(0, 12).map((rel) => (
                 <div key={rel.url} className="mch-list-row">
                   <div className="mch-list-row__main">
@@ -207,7 +207,7 @@ export function WinePage({
                   </div>
                 </div>
               ))}
-            </div>
+            </Scrollbar>
           )}
 
           {umu.protonTools.length === 0 ? (

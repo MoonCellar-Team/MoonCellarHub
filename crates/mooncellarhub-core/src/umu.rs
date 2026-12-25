@@ -593,6 +593,7 @@ fn extract_tar(
     if let Some(n) = strip_components {
         cmd.arg(format!("--strip-components={}", n));
     }
+    shell::clean_host_command(&mut cmd);
     let output = cmd.output().context("failed to execute tar")?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     for line in stderr.lines().filter(|l| !l.trim().is_empty()) {

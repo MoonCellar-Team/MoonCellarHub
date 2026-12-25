@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   SectionTitle,
+  Select,
   StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
@@ -159,19 +160,17 @@ export function SteamPage({
       {system.steamWine.length > 0 && (
         <div className="mch-field-col">
           <span className="mch-field-label">Выберите Steam-игру (Proton/Wine), чтобы скопировать путь к её префиксу:</span>
-          <select
-            className="mch-select"
-            data-mc-focusable=""
+          <Select
             value={selectedGameId}
-            onChange={(e) => setSelectedGameId(e.target.value)}
-          >
-            <option value="">— Выберите игру —</option>
-            {system.steamWine.map((g) => (
-              <option key={g.appid} value={g.appid}>
-                {g.name} ({g.appid})
-              </option>
-            ))}
-          </select>
+            placeholder="— Выберите игру —"
+            isWithReset
+            onChange={setSelectedGameId}
+            options={system.steamWine.map((g) => ({
+              value: g.appid,
+              label: g.name,
+              sub: g.appid,
+            }))}
+          />
           {selectedWineGame && (
             <CodeBox value={selectedWineGame.prefix} onCopy={onCopy} copyLabel="Копировать префикс" />
           )}

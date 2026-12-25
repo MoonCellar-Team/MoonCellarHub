@@ -67,6 +67,14 @@ pub fn save_launchers(paths: &HubPaths, value: &[Launcher]) -> Result<()> {
     write_json(&paths.launchers_file(), value)
 }
 
+pub fn load_app_config(paths: &HubPaths) -> Result<AppConfig> {
+    read_json(&paths.app_config_file())
+}
+
+pub fn save_app_config(paths: &HubPaths, value: &AppConfig) -> Result<()> {
+    write_json(&paths.app_config_file(), value)
+}
+
 pub fn sort_launchers(launchers: &mut [Launcher]) {
     launchers.sort_by(|a, b| {
         let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
@@ -78,4 +86,30 @@ pub fn sort_launchers(launchers: &mut [Launcher]) {
             by_name
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_config_defaults_to_close_to_tray_and_roundtrips() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-app-config-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = HubPaths::with_root(&root);
+
+        let initial = load_app_config(&paths).unwrap();
+        assert!(initial.close_to_tray);
+
+        let updated = AppConfig {
+            close_to_tray: false,
+        };
+        save_app_config(&paths, &updated).unwrap();
+        assert_eq!(load_app_config(&paths).unwrap(), updated);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

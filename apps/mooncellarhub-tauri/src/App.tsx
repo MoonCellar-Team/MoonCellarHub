@@ -5,6 +5,7 @@ import {
   BrandLogo,
   Button,
   GamepadHints,
+  Icon,
   Segmented,
   StatusBadge,
   ToastHost,
@@ -17,6 +18,7 @@ import { LaunchersPage } from "./pages/LaunchersPage";
 import { LegendaryPage } from "./pages/LegendaryPage";
 import { LogsPage } from "./pages/LogsPage";
 import { PackagesPage } from "./pages/PackagesPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
@@ -84,6 +86,7 @@ function newLauncherDraft(): Launcher {
 
 export function App() {
   const [tab, setTab] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -149,11 +152,34 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  const hideToTray = useCallback(async () => {
+  const setCloseToTray = useCallback(
+    async (enabled: boolean) => {
+      try {
+        const next = await invokeOrFallback<TrayStatus>(
+          "set_close_to_tray",
+          { enabled },
+          () => ({ ...tray, closeToTray: enabled }),
+        );
+        setTray(next);
+        pushToast(
+          "Настройки",
+          next.closeToTray
+            ? "Закрытие окна сворачивает приложение в трей"
+            : "Закрытие окна полностью завершает приложение",
+          "check",
+        );
+      } catch (err) {
+        pushToast("Настройки", String(err), "bolt");
+      }
+    },
+    [pushToast, tray],
+  );
+
+  const quitApp = useCallback(async () => {
     try {
-      await invokeOrFallback<void>("hide_to_tray", undefined, () => undefined);
+      await invokeOrFallback<void>("quit_app", undefined, () => undefined);
     } catch (err) {
-      pushToast("Трей", String(err), "bolt");
+      pushToast("Выход", String(err), "bolt");
     }
   }, [pushToast]);
 
@@ -185,9 +211,21 @@ export function App() {
   }, []);
 
   useGamepadNav({
-    onPrevTab: () => setTab((t) => (t - 1 + tabs.length) % tabs.length),
-    onNextTab: () => setTab((t) => (t + 1) % tabs.length),
-    onBack: () => setTab(0),
+    onPrevTab: () => {
+      setSettingsOpen(false);
+      setTab((t) => (t - 1 + tabs.length) % tabs.length);
+    },
+    onNextTab: () => {
+      setSettingsOpen(false);
+      setTab((t) => (t + 1) % tabs.length);
+    },
+    onBack: () => {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+      } else {
+        setTab(0);
+      }
+    },
     onGamepadChange: (_connected, name) => setGamepadName(name),
   });
 
@@ -222,17 +260,41 @@ export function App() {
           <StatusBadge tone={busy ? "attention" : "positive"}>
             {busy ? "Выполняется задача..." : state.dataDir}
           </StatusBadge>
-          {tray.available && (
-            <Button kind="ghost" onClick={hideToTray}>
-              В трей
-            </Button>
-          )}
+          <Button
+            kind={settingsOpen ? "accent" : "ghost"}
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            <Icon name="sliders" size={16} />
+            Настройки
+          </Button>
         </div>
       </header>
 
-      <Segmented items={tabs} current={tab} onChange={setTab} showShoulders ariaLabel="Разделы MoonCellarHub" />
+      <Segmented
+        items={tabs}
+        current={settingsOpen ? -1 : tab}
+        onChange={(next) => {
+          setSettingsOpen(false);
+          setTab(next);
+        }}
+        showShoulders
+        ariaLabel="Разделы MoonCellarHub"
+      />
 
-      {tab === 0 && (
+      {settingsOpen && (
+        <SettingsPage
+          dataDir={state.dataDir}
+          gpu={state.system.gpu}
+          tray={tray}
+          isTauri={isTauriRuntime()}
+          onSetCloseToTray={setCloseToTray}
+          onQuit={quitApp}
+          onCopy={copyText}
+          onBack={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {!settingsOpen && tab === 0 && (
         <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
@@ -262,7 +324,7 @@ export function App() {
         />
       )}
 
-      {tab === 1 && (
+      {!settingsOpen && tab === 1 && (
         <EditorPage
           draft={draft}
           previousName={editingName}
@@ -293,7 +355,7 @@ export function App() {
         />
       )}
 
-      {tab === 2 && (
+      {!settingsOpen && tab === 2 && (
         <PackagesPage
           packages={state.packages}
           busy={busy}
@@ -309,7 +371,7 @@ export function App() {
         />
       )}
 
-      {tab === 3 && (
+      {!settingsOpen && tab === 3 && (
         <WinePage
           prefixes={state.prefixes}
           runners={state.runners}
@@ -358,7 +420,7 @@ export function App() {
         />
       )}
 
-      {tab === 4 && (
+      {!settingsOpen && tab === 4 && (
         <LegendaryPage
           available={state.system.tools.legendary}
           signedIn={state.legendarySignedIn}
@@ -382,7 +444,7 @@ export function App() {
         />
       )}
 
-      {tab === 5 && (
+      {!settingsOpen && tab === 5 && (
         <SteamPage
           system={state.system}
           catalog={state.settingsCatalog}
@@ -392,7 +454,7 @@ export function App() {
         />
       )}
 
-      {tab === 6 && (
+      {!settingsOpen && tab === 6 && (
         <LogsPage
           logs={logs}
           progress={progress}

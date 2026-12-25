@@ -13,22 +13,35 @@ use std::time::Duration;
 
 const UA: &str = "MoonCellarHub/0.1";
 
-fn curl_base() -> String {
-    format!("curl -sSL --fail --max-time 60 -A \"{}\"", UA)
-}
-
 /// GET returning the body as text. Errors include the curl message.
 pub fn get_text(url: &str, authorization: Option<&str>) -> Result<String> {
-    let mut command = curl_base();
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sSL", "--fail", "--max-time", "60", "-A", UA]);
     if let Some(token) = authorization {
-        command.push_str(&format!(" -H \"Authorization: {}\"", token));
+        cmd.args(["-H", &format!("Authorization: {}", token)]);
     }
-    command.push_str(&format!(" \"{}\"", url));
-    let out = shell::run(&command);
-    if !out.ok() {
-        bail!("request failed for {}: {}", url, out.error_line());
+    cmd.arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+
+    let out = cmd
+        .output()
+        .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr
+            .trim()
+            .lines()
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("exit status {}", out.status));
+        bail!("request failed for {}: {}", url, detail);
     }
-    Ok(out.stdout)
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// GET returning parsed JSON.
@@ -38,10 +51,18 @@ pub fn get_json(url: &str, authorization: Option<&str>) -> Result<serde_json::Va
 }
 
 fn remote_size(url: &str) -> Option<u64> {
-    let command = format!("curl -sIL --max-time 30 -A \"{}\" \"{}\"", UA, url);
-    let out = shell::run(&command);
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sIL", "--max-time", "30", "-A", UA, url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    shell::clean_host_command(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
     let mut size = None;
-    for line in out.stdout.lines() {
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Some((key, value)) = line.split_once(':') {
             if key.trim().eq_ignore_ascii_case("content-length") {
                 if let Ok(parsed) = value.trim().parse::<u64>() {
@@ -59,19 +80,21 @@ pub fn download(url: &str, dest: &Path, reporter: &dyn Reporter) -> Result<()> {
         fs::create_dir_all(dir)?;
     }
     let total = remote_size(url);
-    let mut child = Command::new("curl")
-        .args([
-            "-sSL",
-            "--fail",
-            "-A",
-            UA,
-            "-o",
-            &dest.to_string_lossy(),
-            url,
-        ])
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sSL",
+        "--fail",
+        "-A",
+        UA,
+        "-o",
+        &dest.to_string_lossy(),
+        url,
+    ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+    let mut child = cmd
         .spawn()
         .map_err(|err| anyhow::anyhow!("cannot start curl: {}", err))?;
 

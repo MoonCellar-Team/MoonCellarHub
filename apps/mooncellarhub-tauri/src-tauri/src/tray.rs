@@ -260,6 +260,11 @@ fn build_tray(app: &App, launchers: &[String]) -> tauri::Result<()> {
 /// and keeps normal window close behavior instead of panicking.
 pub fn setup(app: &App) -> bool {
     let state = app.state::<TrayState>();
+    let paths = mooncellarhub_core::HubPaths::detect();
+    match mooncellarhub_core::store::load_app_config(&paths) {
+        Ok(cfg) => state.set_close_to_tray(cfg.close_to_tray),
+        Err(err) => eprintln!("MoonCellarHub: failed to load app_config.json: {err}"),
+    }
     let launchers = crate::load_launcher_names();
     state.set_launchers(launchers.clone());
     match build_tray(app, &launchers) {
@@ -285,12 +290,24 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW_LABEL {
         return;
     }
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        let state = window.app_handle().state::<TrayState>();
-        if state.should_hide_on_close() {
-            api.prevent_close();
-            let _ = window.hide();
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let state = window.app_handle().state::<TrayState>();
+            if state.should_hide_on_close() {
+                api.prevent_close();
+                let _ = window.hide();
+            } else {
+                state.mark_exiting();
+            }
         }
+        WindowEvent::Destroyed => {
+            let state = window.app_handle().state::<TrayState>();
+            if !state.should_hide_on_close() {
+                state.mark_exiting();
+                window.app_handle().exit(0);
+            }
+        }
+        _ => {}
     }
 }
 

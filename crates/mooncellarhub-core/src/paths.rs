@@ -84,6 +84,10 @@ impl HubPaths {
         self.root.join("packages.json")
     }
 
+    pub fn app_config_file(&self) -> PathBuf {
+        self.root.join("app_config.json")
+    }
+
     pub fn scripts(&self) -> PathBuf {
         self.root.join("Scripts")
     }
