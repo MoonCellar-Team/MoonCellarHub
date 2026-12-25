@@ -5,9 +5,11 @@
 
 pub mod command;
 pub mod detect;
+pub mod faugus_import;
 pub mod http;
 pub mod init;
 pub mod launcher_ops;
+pub mod legacy_import;
 pub mod legendary;
 pub mod model;
 pub mod packages;
@@ -16,6 +18,7 @@ pub mod settings;
 pub mod sgdb;
 pub mod shell;
 pub mod store;
+pub mod umu;
 pub mod update;
 pub mod wine;
 

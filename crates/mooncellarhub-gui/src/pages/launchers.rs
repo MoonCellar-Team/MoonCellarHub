@@ -74,6 +74,7 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
                 for (kind, label) in [
                     ("wine", "Wine game"),
                     ("proton", "Proton game"),
+                    ("umu", "UMU game"),
                     ("linux", "Native application"),
                     ("legendary", "Legendary / Epic game"),
                     ("retroarch", "RetroArch game"),
@@ -140,7 +141,7 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, scripts: bool, desktop: bool) {
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&name).size(15.5).color(TEXT).strong());
                     let detail = match launcher.info.kind.as_str() {
-                        "wine" | "proton" => format!(
+                        "wine" | "proton" | "umu" => format!(
                             "{} · {}",
                             launcher.info.kind,
                             launcher.info.exec.clone().unwrap_or_default()

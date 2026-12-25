@@ -102,11 +102,14 @@ pub fn unavailable_reasons(def: &SettingDef, ctx: &AvailabilityCtx) -> Vec<Strin
     }
 
     if !limitation.launcher.is_empty() {
-        let current = [ctx.launcher_type, ctx.runner_type]
+        let mut current = [ctx.launcher_type, ctx.runner_type]
             .into_iter()
             .flatten()
             .map(|s| s.to_string())
             .collect::<Vec<_>>();
+        if current.iter().any(|c| c == "umu") && !current.iter().any(|c| c == "proton") {
+            current.push("proton".to_string());
+        }
         if !limitation
             .launcher
             .iter()
@@ -213,6 +216,87 @@ pub fn count_enabled(groups: &[SettingGroup]) -> usize {
                 .unwrap_or(false)
         })
         .count()
+}
+
+/// Built-in UMU / modern Proton environment toggles matching Faugus Launcher.
+/// Appended to the loaded settings catalog without duplicating existing entries.
+pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGroup> {
+    let existing: std::collections::HashSet<String> = groups
+        .iter()
+        .flat_map(|g| g.settings.iter().map(|s| s.name.clone()))
+        .collect();
+
+    let umu_limitation = || {
+        Some(crate::model::Limitation {
+            file: Vec::new(),
+            launcher: vec!["umu".to_string(), "proton".to_string(), "steam".to_string()],
+            video: Vec::new(),
+        })
+    };
+    let umu_only_limitation = || {
+        Some(crate::model::Limitation {
+            file: Vec::new(),
+            launcher: vec!["umu".to_string()],
+            video: Vec::new(),
+        })
+    };
+
+    let defs = vec![
+        SettingDef {
+            name: "Enable Wayland".to_string(),
+            example_value: Some("PROTON_ENABLE_WAYLAND=1".to_string()),
+            text: "Use native Wayland driver in Proton (cyan_PROTON_ENABLE_WAYLAND=1_end)".to_string(),
+            limitation: umu_limitation(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable HDR".to_string(),
+            example_value: Some("PROTON_ENABLE_HDR=1".to_string()),
+            text: "Enable HDR output in Proton (cyan_PROTON_ENABLE_HDR=1_end)".to_string(),
+            limitation: umu_limitation(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable WoW64".to_string(),
+            example_value: Some("PROTON_USE_WOW64=1".to_string()),
+            text: "Run 32-bit Windows apps through 64-bit WoW64 (cyan_PROTON_USE_WOW64=1_end)".to_string(),
+            limitation: umu_limitation(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Prefer SDL".to_string(),
+            example_value: Some("PROTON_PREFER_SDL=1".to_string()),
+            text: "Prefer SDL controller backend in Proton (cyan_PROTON_PREFER_SDL=1_end)".to_string(),
+            limitation: umu_limitation(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Disable Protonfixes".to_string(),
+            example_value: Some("PROTONFIXES_DISABLE=1".to_string()),
+            text: "Skip automatic umu-protonfixes for this game (cyan_PROTONFIXES_DISABLE=1_end)".to_string(),
+            limitation: umu_only_limitation(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Disable UMU runtime updates".to_string(),
+            example_value: Some("UMU_RUNTIME_UPDATE=0".to_string()),
+            text: "Prevent umu-run from checking for Steam Runtime updates on launch".to_string(),
+            limitation: umu_only_limitation(),
+            ..Default::default()
+        },
+    ];
+
+    let missing: Vec<SettingDef> = defs
+        .into_iter()
+        .filter(|d| !existing.contains(&d.name))
+        .collect();
+    if !missing.is_empty() {
+        groups.push(SettingGroup {
+            name: "UMU & Proton Extras".to_string(),
+            settings: missing,
+        });
+    }
+    groups
 }
 
 #[cfg(test)]

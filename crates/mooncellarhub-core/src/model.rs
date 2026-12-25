@@ -6,28 +6,38 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn de_vec_or_null<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Launcher types understood by the engine. `steam` is not a stored launcher —
 /// it is used for the Steam launch-options builder only.
-pub const LAUNCHER_TYPES: [&str; 5] = ["wine", "proton", "legendary", "retroarch", "linux"];
+pub const LAUNCHER_TYPES: [&str; 6] = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NamedPath {
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub path: String,
 }
 
 /// `prefixes.json` and `runners.json` share this shape.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PrefixLists {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub wine: Vec<NamedPath>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub proton: Vec<NamedPath>,
 }
 
 impl PrefixLists {
     pub fn list(&self, kind: &str) -> &[NamedPath] {
-        if kind == "proton" {
+        if matches!(kind, "proton" | "umu") {
             &self.proton
         } else {
             &self.wine
@@ -35,7 +45,7 @@ impl PrefixLists {
     }
 
     pub fn list_mut(&mut self, kind: &str) -> &mut Vec<NamedPath> {
-        if kind == "proton" {
+        if matches!(kind, "proton" | "umu") {
             &mut self.proton
         } else {
             &mut self.wine
@@ -45,7 +55,7 @@ impl PrefixLists {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LauncherInfo {
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<String>,
@@ -58,12 +68,23 @@ pub struct LauncherInfo {
     #[serde(
         default,
         rename = "runnerType",
+        alias = "runner_type",
         skip_serializing_if = "Option::is_none"
     )]
     pub runner_type: Option<String>,
-    #[serde(default, rename = "userPath", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "userPath",
+        alias = "user_path",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_path: Option<String>,
-    #[serde(default, rename = "savePath", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "savePath",
+        alias = "save_path",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub save_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -73,6 +94,38 @@ pub struct LauncherInfo {
     pub core: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rom: Option<String>,
+    /// `GAMEID` for `umu-run` (used by protonfixes / umu database).
+    #[serde(
+        default,
+        rename = "gameId",
+        alias = "gameid",
+        alias = "game_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub game_id: Option<String>,
+    /// `STORE` for `umu-run` (`none`, `egs`, `gog`, `ea`, `battlenet`, `ubisoft`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+    /// Optional Steam Runtime container for native Linux apps launched via `umu-run`
+    /// (`umu-steamrt4`, `umu-sniper`, `umu-soldier`, `umu-scout`, `umu-host`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// Shell command executed before the game launches.
+    #[serde(
+        default,
+        rename = "preLaunch",
+        alias = "pre_launch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pre_launch: Option<String>,
+    /// Shell command executed after the game exits.
+    #[serde(
+        default,
+        rename = "postLaunch",
+        alias = "post_launch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub post_launch: Option<String>,
 }
 
 impl LauncherInfo {
@@ -85,14 +138,16 @@ impl LauncherInfo {
 
     /// Wine and Proton launchers both run Windows executables inside a prefix.
     pub fn is_wine_like(&self) -> bool {
-        self.kind == "wine" || self.kind == "proton"
+        matches!(self.kind.as_str(), "wine" | "proton" | "umu")
     }
 
     /// Which prefix/runner list a launcher draws from.
     pub fn prefix_kind(&self) -> &'static str {
         match self.kind.as_str() {
-            "proton" => "proton",
-            "legendary" if self.runner_type.as_deref() == Some("proton") => "proton",
+            "proton" | "umu" => "proton",
+            "legendary" if matches!(self.runner_type.as_deref(), Some("proton" | "umu")) => {
+                "proton"
+            }
             _ => "wine",
         }
     }
@@ -107,15 +162,19 @@ impl LauncherInfo {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LauncherSetting {
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub value: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Launcher {
-    pub name: String,
-    pub info: LauncherInfo,
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub info: LauncherInfo,
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub settings: Vec<LauncherSetting>,
 }
 
@@ -135,11 +194,11 @@ impl Launcher {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Limitation {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub file: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub launcher: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub video: Vec<String>,
 }
 
@@ -151,12 +210,14 @@ pub struct SettingDef {
     #[serde(
         default,
         rename = "exampleValue",
+        alias = "example_value",
         skip_serializing_if = "Option::is_none"
     )]
     pub example_value: Option<String>,
     #[serde(
         default,
         rename = "defaultValue",
+        alias = "default_value",
         skip_serializing_if = "Option::is_none"
     )]
     pub default_value: Option<String>,
@@ -165,6 +226,7 @@ pub struct SettingDef {
     #[serde(
         default,
         rename = "additionalText",
+        alias = "additional_text",
         skip_serializing_if = "Option::is_none"
     )]
     pub additional_text: Option<String>,
@@ -174,8 +236,9 @@ pub struct SettingDef {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SettingGroup {
-    pub name: String,
     #[serde(default)]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_vec_or_null")]
     pub settings: Vec<SettingDef>,
 }
 

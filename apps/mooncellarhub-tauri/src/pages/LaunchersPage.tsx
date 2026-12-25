@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ImportModal } from "../components/ImportModal";
 import {
   Box,
   Button,
@@ -9,31 +10,49 @@ import {
   StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
-import type { Launcher } from "../types";
+import type {
+  FaugusImportOptions,
+  FaugusSource,
+  Launcher,
+  LegacyHluSource,
+  LegacyImportOptions,
+} from "../types";
 
 export function LaunchersPage({
   launchers,
   launcherIcons,
+  faugusSources,
+  legacyHlu,
   busy,
   onCreate,
   onEdit,
   onRun,
   onGenerate,
   onDelete,
+  onImportFaugus,
+  onImportLegacy,
+  onNotify,
 }: {
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
+  faugusSources: FaugusSource[];
+  legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onCreate: () => void;
   onEdit: (launcher: Launcher) => void;
   onRun: (name: string) => void;
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
+  onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
+  onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
+  onNotify: (title: string, text: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
   const [delScripts, setDelScripts] = useState(true);
   const [delDesktop, setDelDesktop] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importMode, setImportMode] = useState<0 | 1>(0);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -55,6 +74,15 @@ export function LaunchersPage({
             <Button kind="accent" onClick={onCreate} disabled={busy}>
               Новый лаунчер
             </Button>
+            <Button
+              onClick={() => {
+                setImportMode(faugusSources.length > 0 ? 0 : legacyHlu ? 1 : 0);
+                setImportOpen(true);
+              }}
+              disabled={busy}
+            >
+              Импорт
+            </Button>
             <Button onClick={() => onGenerate("scripts")} disabled={busy}>
               Скрипты (все)
             </Button>
@@ -70,8 +98,48 @@ export function LaunchersPage({
         <Input
           value={query}
           onChange={setQuery}
-          placeholder="Поиск по названию, типу (wine/proton/legendary/retroarch/linux) или категории..."
+          placeholder="Поиск по названию, типу (wine/proton/umu/legendary/retroarch/linux) или категории..."
         />
+
+        {(faugusSources.length > 0 || (legacyHlu && legacyHlu.launchersCount > 0)) && (
+          <div className="mc-row mc-row--between">
+            <span className="mc-caption">
+              Обнаружены внешние библиотеки:
+              {faugusSources.length > 0 &&
+                ` Faugus (${faugusSources.reduce((acc, s) => acc + s.gamesCount, 0)} игр)`}
+              {faugusSources.length > 0 && legacyHlu && legacyHlu.launchersCount > 0 ? " ·" : ""}
+              {legacyHlu &&
+                legacyHlu.launchersCount > 0 &&
+                ` старый HLU (${legacyHlu.launchersCount} лаунчеров)`}
+            </span>
+            <div className="mc-row">
+              {faugusSources.length > 0 && (
+                <Button
+                  kind="ghost"
+                  onClick={() => {
+                    setImportMode(0);
+                    setImportOpen(true);
+                  }}
+                  disabled={busy}
+                >
+                  Импорт из Faugus
+                </Button>
+              )}
+              {legacyHlu && legacyHlu.launchersCount > 0 && (
+                <Button
+                  kind="ghost"
+                  onClick={() => {
+                    setImportMode(1);
+                    setImportOpen(true);
+                  }}
+                  disabled={busy}
+                >
+                  Импорт из HLU
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         {filtered.length === 0 ? (
           <p className="mc-caption">
@@ -173,6 +241,18 @@ export function LaunchersPage({
           </Button>
         </div>
       </Modal>
+
+      <ImportModal
+        open={importOpen}
+        initialMode={importMode}
+        faugusSources={faugusSources}
+        legacyHlu={legacyHlu}
+        busy={busy}
+        onClose={() => setImportOpen(false)}
+        onImportFaugus={onImportFaugus}
+        onImportLegacy={onImportLegacy}
+        onNotify={onNotify}
+      />
     </>
   );
 }

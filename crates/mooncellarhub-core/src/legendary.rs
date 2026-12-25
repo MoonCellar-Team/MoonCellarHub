@@ -110,8 +110,14 @@ pub fn save_path(
                 "{AppData}",
                 &format!("{}{}/AppData/Local", prefix, user_path),
             )
-            .replace("{UserSavedGames}", "/Saved Games")
-            .replace("{UserDir}", "/Documents")
+            .replace(
+                "{UserSavedGames}",
+                &format!("{}{}/Saved Games", prefix, user_path),
+            )
+            .replace(
+                "{UserDir}",
+                &format!("{}{}/Documents", prefix, user_path),
+            )
             .replace("{InstallDir}", install_path)
             .replace("{EpicID}", account_id),
     )
@@ -231,4 +237,22 @@ pub fn run(action: &Action) -> Result<shell::Output> {
 /// Default install location used by legendary itself.
 pub fn default_install_base(paths: &HubPaths) -> String {
     paths.home().join("Games").to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_path_expands_all_placeholders() {
+        let info = serde_json::json!({
+            "game": {
+                "cloud_saves_supported": true,
+                "cloud_save_folder": "{UserSavedGames}/MyGame/{EpicID}"
+            },
+            "install": { "install_path": "/games/MyGame" }
+        });
+        let resolved = save_path(&info, "/prefixes/p", "/drive_c/users/deck", "acc1").unwrap();
+        assert_eq!(resolved, "/prefixes/p/drive_c/users/deck/Saved Games/MyGame/acc1");
+    }
 }

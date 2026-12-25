@@ -11,21 +11,33 @@ use crate::paths::HubPaths;
 /// runner, then the executable and finally the user arguments.
 pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     let info = &launcher.info;
-    let mut pre: Vec<String> = Vec::new();
+    let mut pre_env: Vec<String> = Vec::new();
+    let mut pre_wrappers: Vec<String> = Vec::new();
     let mut mid: Vec<String> = Vec::new();
     let mut post: Vec<String> = Vec::new();
     let mut debug = String::from("&> /dev/null");
+    let mut debug_enabled = false;
     let mut gamescope: Option<String> = None;
     let mut strangle: Option<String> = None;
+    let is_wineland = info.kind == "umu"
+        && info
+            .runner
+            .as_deref()
+            .map(|r| r.to_lowercase().contains("wineland"))
+            .unwrap_or(false);
 
     for setting in &launcher.settings {
         if setting.value.trim().is_empty() {
+            continue;
+        }
+        if is_wineland && setting.name == "Enable Wayland" {
             continue;
         }
         match setting.name.as_str() {
             "Enable virtual desktop" => mid.push(setting.value.clone()),
             "Add arguments" => post.push(setting.value.clone()),
             "Enable debug" => {
+                debug_enabled = true;
                 debug = format!(
                     "&> \"{}/{}.log\"",
                     paths.logs().display(),
@@ -34,9 +46,12 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             }
             "Enable gamescope" => gamescope = Some(setting.value.clone()),
             "Enable libstrangle" => strangle = Some(setting.value.clone()),
-            _ => pre.push(setting.value.clone()),
+            _ => split_env_and_wrappers(&setting.value, &mut pre_env, &mut pre_wrappers),
         }
     }
+    let mut pre: Vec<String> = Vec::with_capacity(pre_env.len() + pre_wrappers.len() + 2);
+    pre.extend(pre_env);
+    pre.extend(pre_wrappers);
     if let Some(value) = strangle {
         pre.push(value);
     }
@@ -46,6 +61,12 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
 
     let mut complete: Vec<String> = Vec::new();
     let steam_path = paths.steam_install_path();
+
+    if info.kind != "steam" {
+        if let Some(pre_cmd) = info.pre_launch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            complete.push(format!("{};", pre_cmd.trim_end_matches(';')));
+        }
+    }
 
     match info.kind.as_str() {
         "wine" => {
@@ -69,6 +90,65 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", opt(&info.prefix)));
             complete.extend(pre.clone());
             complete.push(format!("\"{}\" run \"{}\"", opt(&info.runner), exec));
+            complete.extend(mid.clone());
+            complete.extend(post.clone());
+            complete.push(debug);
+        }
+        "umu" => {
+            let exec = opt(&info.exec);
+            if !exec.is_empty() {
+                complete.push(format!("cd \"{}\";", parent_of(&exec)));
+            }
+            complete.push("UMU_USE_STEAM=1".to_string());
+            complete.push("UMU_CONTAINER_NSENTER=1".to_string());
+            if paths.umu_eac_dir().is_dir() {
+                complete.push(format!(
+                    "PROTON_EAC_RUNTIME=\"{}\"",
+                    paths.umu_eac_dir().display()
+                ));
+            }
+            if paths.umu_be_dir().is_dir() {
+                complete.push(format!(
+                    "PROTON_BATTLEYE_RUNTIME=\"{}\"",
+                    paths.umu_be_dir().display()
+                ));
+            }
+            let runtime = info
+                .runtime
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(rt) = runtime {
+                if let Some(pfx) = info.prefix.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    complete.push(format!("WINEPREFIX=\"{}\"", pfx));
+                }
+                complete.push(format!("PROTONPATH=\"{}\"", rt));
+            } else {
+                let prefix = info
+                    .prefix
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
+                let proton = crate::umu::normalize_proton_path(&opt(&info.runner), paths);
+                complete.push(format!("WINEPREFIX=\"{}\"", prefix));
+                complete.push(format!("PROTONPATH=\"{}\"", proton));
+            }
+            if let Some(game_id) = info.game_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                complete.push(format!("GAMEID=\"{}\"", game_id));
+            }
+            if let Some(store) = info.store.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                complete.push(format!("STORE=\"{}\"", store));
+            }
+            if debug_enabled && runtime != Some("umu-sniper") {
+                complete.push("UMU_LOG=1".to_string());
+                complete.push("PROTON_LOG=1".to_string());
+                complete.push(format!("PROTON_LOG_DIR=\"{}\"", paths.logs().display()));
+            }
+            complete.extend(pre.clone());
+            let umu_bin = crate::umu::umu_run_command_path(paths);
+            complete.push(format!("\"{}\" \"{}\"", umu_bin, exec));
             complete.extend(mid.clone());
             complete.extend(post.clone());
             complete.push(debug);
@@ -105,6 +185,43 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     opt(&info.runner),
                     prefix,
                     id
+                ));
+            } else if runner_type == "umu" {
+                let proton = crate::umu::normalize_proton_path(&opt(&info.runner), paths);
+                let umu_bin = crate::umu::umu_run_command_path(paths);
+                complete.push("UMU_USE_STEAM=1".to_string());
+                complete.push("UMU_CONTAINER_NSENTER=1".to_string());
+                if paths.umu_eac_dir().is_dir() {
+                    complete.push(format!(
+                        "PROTON_EAC_RUNTIME=\"{}\"",
+                        paths.umu_eac_dir().display()
+                    ));
+                }
+                if paths.umu_be_dir().is_dir() {
+                    complete.push(format!(
+                        "PROTON_BATTLEYE_RUNTIME=\"{}\"",
+                        paths.umu_be_dir().display()
+                    ));
+                }
+                complete.push(format!("WINEPREFIX=\"{}\"", opt(&info.prefix)));
+                complete.push(format!("PROTONPATH=\"{}\"", proton));
+                let effective_game_id = info
+                    .game_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        let trimmed = id.trim();
+                        (!trimmed.is_empty()).then_some(trimmed)
+                    });
+                if let Some(game_id) = effective_game_id {
+                    complete.push(format!("GAMEID=\"{}\"", game_id));
+                }
+                complete.push("STORE=\"egs\"".to_string());
+                complete.extend(pre.clone());
+                complete.push(format!(
+                    "legendary launch --no-wine --wrapper \"{}\" {}",
+                    umu_bin, id
                 ));
             } else {
                 complete.push(format!(
@@ -143,6 +260,12 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
     }
 
+    if info.kind != "steam" {
+        if let Some(post_cmd) = info.post_launch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            complete.push(format!("; {}", post_cmd.trim_start_matches(';').trim()));
+        }
+    }
+
     complete.retain(|part| !part.is_empty());
     complete.join(" ")
 }
@@ -168,6 +291,77 @@ pub fn steam_launch_options(
 
 fn opt(value: &Option<String>) -> String {
     value.clone().unwrap_or_default()
+}
+
+fn is_env_assignment_token(tok: &str) -> bool {
+    let Some((name, _)) = tok.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    }
+}
+
+/// Splits a shell prefix fragment into leading `KEY=VALUE` environment assignments
+/// and any trailing wrapper command (`gamemoderun`, `mangohud`, `prime-run`, etc.)
+/// so env assignments always precede wrapper executables in the generated bash line.
+fn split_env_and_wrappers(raw: &str, env_out: &mut Vec<String>, wrapper_out: &mut Vec<String>) {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut env_end = 0usize;
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        let tok_start = i;
+        let mut quote: Option<u8> = None;
+        while i < len {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' && q == b'"' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+            } else if b == b'\'' || b == b'"' {
+                quote = Some(b);
+                i += 1;
+            } else if b == b'\\' && i + 1 < len {
+                i += 2;
+            } else if b.is_ascii_whitespace() {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        let tok = &raw[tok_start..i];
+        if is_env_assignment_token(tok) {
+            env_end = i;
+        } else {
+            break;
+        }
+    }
+
+    let env_part = raw[..env_end].trim();
+    let rest_part = raw[env_end..].trim();
+    if !env_part.is_empty() {
+        env_out.push(env_part.to_string());
+    }
+    if !rest_part.is_empty() {
+        wrapper_out.push(rest_part.to_string());
+    }
 }
 
 /// `path.dirname(exec)` compatibility: a bare file name lives in `"."`.
@@ -270,6 +464,104 @@ mod tests {
             path: "/p".into(),
         });
         assert_eq!(lists.list("proton").len(), 1);
+        assert_eq!(lists.list("umu").len(), 1);
         assert!(lists.list("wine").is_empty());
+    }
+
+    #[test]
+    fn umu_command_sets_env_and_wraps_pre_post_launch() {
+        let mut l = launcher("umu");
+        l.info.runner = Some("/compat/Proton-CachyOS Latest".into());
+        l.info.game_id = Some("umu-12345".into());
+        l.info.store = Some("egs".into());
+        l.info.pre_launch = Some("echo start".into());
+        l.info.post_launch = Some("echo done".into());
+        l.settings = vec![
+            LauncherSetting {
+                name: "Enable MangoHud".into(),
+                value: "mangohud".into(),
+            },
+            LauncherSetting {
+                name: "Enable debug".into(),
+                value: "on".into(),
+            },
+        ];
+        let cmd = build(&l, &paths());
+        assert!(cmd.starts_with("echo start; cd \"/games/Game\";"));
+        assert!(cmd.contains("UMU_USE_STEAM=1"));
+        assert!(cmd.contains("UMU_CONTAINER_NSENTER=1"));
+        assert!(cmd.contains("WINEPREFIX=\"/prefixes/game\""));
+        assert!(cmd.contains("PROTONPATH=\"/compat/Proton-CachyOS Latest\""));
+        assert!(cmd.contains("GAMEID=\"umu-12345\""));
+        assert!(cmd.contains("STORE=\"egs\""));
+        assert!(cmd.contains("UMU_LOG=1 PROTON_LOG=1"));
+        assert!(cmd.contains("mangohud"));
+        assert!(cmd.contains("umu-run\" \"/games/Game/Game.exe\""));
+        assert!(cmd.ends_with("; echo done"));
+    }
+
+    #[test]
+    fn umu_native_runtime_uses_runtime_as_protonpath() {
+        let mut info = LauncherInfo::new("umu");
+        info.exec = Some("/games/native/bin/game".into());
+        info.runtime = Some("umu-sniper".into());
+        info.game_id = Some("native-game".into());
+        let l = Launcher {
+            name: "Native".into(),
+            info,
+            settings: vec![],
+        };
+        let cmd = build(&l, &paths());
+        assert!(cmd.contains("PROTONPATH=\"umu-sniper\""));
+        assert!(!cmd.contains("WINEPREFIX="));
+    }
+
+    #[test]
+    fn env_vars_always_precede_wrapper_commands() {
+        let mut l = launcher("umu");
+        l.info.runner = Some("/compat/Proton-GE Latest".into());
+        l.settings = vec![
+            LauncherSetting {
+                name: "Enable gamemode".into(),
+                value: "gamemoderun".into(),
+            },
+            LauncherSetting {
+                name: "Enable MangoHud".into(),
+                value: "mangohud".into(),
+            },
+            LauncherSetting {
+                name: "Prefer SDL".into(),
+                value: "PROTON_PREFER_SDL=1".into(),
+            },
+            LauncherSetting {
+                name: "Enable Wayland".into(),
+                value: "PROTON_ENABLE_WAYLAND=1".into(),
+            },
+        ];
+        let cmd = build(&l, &paths());
+        let sdl_pos = cmd.find("PROTON_PREFER_SDL=1").unwrap();
+        let wayland_pos = cmd.find("PROTON_ENABLE_WAYLAND=1").unwrap();
+        let gamemode_pos = cmd.find("gamemoderun").unwrap();
+        let mangohud_pos = cmd.find("mangohud").unwrap();
+        assert!(sdl_pos < gamemode_pos);
+        assert!(wayland_pos < gamemode_pos);
+        assert!(gamemode_pos < mangohud_pos);
+    }
+
+    #[test]
+    fn legendary_umu_falls_back_to_epic_id_for_gameid() {
+        let mut info = LauncherInfo::new("legendary");
+        info.id = Some("Sugar".into());
+        info.runner_type = Some("umu".into());
+        info.prefix = Some("/prefixes/sugar".into());
+        info.runner = Some("/compat/Proton-GE Latest".into());
+        let l = Launcher {
+            name: "Rocket League".into(),
+            info,
+            settings: vec![],
+        };
+        let cmd = build(&l, &paths());
+        assert!(cmd.contains("GAMEID=\"Sugar\""));
+        assert!(cmd.contains("STORE=\"egs\""));
     }
 }

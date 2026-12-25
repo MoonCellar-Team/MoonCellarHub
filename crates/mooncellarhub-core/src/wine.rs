@@ -46,6 +46,35 @@ pub fn prefix_command(
             runner,
             command
         )
+    } else if kind == "umu" {
+        let proton = crate::umu::normalize_proton_path(runner, paths);
+        let trimmed = command.trim();
+        if trimmed.starts_with("wineserver") {
+            if let Some(ws) = crate::umu::find_wineserver(&proton) {
+                let rest = trimmed.strip_prefix("wineserver").unwrap_or("").trim();
+                if rest.is_empty() {
+                    return format!("WINEPREFIX=\"{}\" \"{}\"", prefix, ws);
+                }
+                return format!("WINEPREFIX=\"{}\" \"{}\" {}", prefix, ws, rest);
+            }
+        }
+        let umu_bin = crate::umu::umu_run_command_path(paths);
+        let unquoted = trimmed.trim_matches('"').trim_matches('\'');
+        if unquoted.to_lowercase().ends_with(".reg") && !trimmed.starts_with("regedit") {
+            return format!(
+                "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" regedit \"{}\"",
+                prefix, proton, umu_bin, unquoted
+            );
+        }
+        let quoted_cmd = if Path::new(trimmed).is_file() {
+            format!("\"{}\"", trimmed)
+        } else {
+            trimmed.to_string()
+        };
+        format!(
+            "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" {}",
+            prefix, proton, umu_bin, quoted_cmd
+        )
     } else {
         format!("WINEPREFIX=\"{}\" \"{}\" {}", prefix, runner, command)
     }
@@ -60,6 +89,21 @@ pub fn winetricks_command(
     runner: &str,
     args: &str,
 ) -> String {
+    if kind == "umu" {
+        let proton = crate::umu::normalize_proton_path(runner, paths);
+        let umu_bin = crate::umu::umu_run_command_path(paths);
+        let args = args.trim();
+        if args.is_empty() {
+            return format!(
+                "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" GAMEID=\"winetricks-gui\" STORE=\"none\" PROTONPATH=\"{}\" \"{}\" \"\"",
+                prefix, proton, umu_bin
+            );
+        }
+        return format!(
+            "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" winetricks {}",
+            prefix, proton, umu_bin, args
+        );
+    }
     let (real_prefix, real_runner) = if kind == "proton" {
         let wine64 = find_wine64(runner).unwrap_or_else(|| runner.to_string());
         (format!("{}/pfx", prefix), wine64)
@@ -109,6 +153,34 @@ pub fn create_prefix_command(arch: &str, prefix: &str, runner: &str) -> String {
     }
 }
 
+/// Kind-aware prefix initialization (`umu` initializes via `umu-run wineboot -u`).
+pub fn create_prefix_command_for(
+    paths: &HubPaths,
+    kind: &str,
+    arch: &str,
+    prefix: &str,
+    runner: &str,
+) -> String {
+    if kind == "umu" {
+        let proton = crate::umu::normalize_proton_path(runner, paths);
+        let umu_bin = crate::umu::umu_run_command_path(paths);
+        if arch == "32bit" || arch == "win32" {
+            format!(
+                "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEARCH=win32 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" wineboot -u",
+                prefix, proton, umu_bin
+            )
+        } else {
+            format!(
+                "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" wineboot -u",
+                prefix, proton, umu_bin
+            )
+        }
+    } else if arch == "win32" {
+        create_prefix_command("32bit", prefix, runner)
+    } else {
+        create_prefix_command(arch, prefix, runner)
+    }
+}
 pub fn dxvk_git_command(paths: &HubPaths, prefix: &str, runner: &str) -> String {
     let source = paths.packages().join("dxvk/dlls/dxvk-master");
     copy_dlls(&source, prefix, runner)
@@ -254,5 +326,28 @@ mod tests {
     fn create_prefix_uses_arch() {
         assert!(create_prefix_command("32bit", "/p", "/w").starts_with("WINEARCH=win32"));
         assert!(create_prefix_command("64bit", "/p", "/w").starts_with("WINEPREFIX="));
+    }
+
+    #[test]
+    fn umu_prefix_and_winetricks_commands() {
+        let paths = HubPaths::with_root("/tmp/mooncellarhub-test-wine");
+        let cfg = prefix_command(&paths, "umu", "/p", "/compat/GE-Proton", "winecfg");
+        assert!(cfg.contains("WINEPREFIX=\"/p\""));
+        assert!(cfg.contains("PROTONPATH=\"/compat/GE-Proton\""));
+        assert!(cfg.contains("umu-run\" winecfg"));
+
+        let reg = prefix_command(&paths, "umu", "/p", "/compat/GE-Proton", "/tmp/fix.reg");
+        assert!(reg.contains("umu-run\" regedit \"/tmp/fix.reg\""));
+
+        let wt_gui = winetricks_command(&paths, "umu", "/p", "/compat/GE-Proton", "");
+        assert!(wt_gui.contains("GAMEID=\"winetricks-gui\""));
+        assert!(wt_gui.contains("STORE=\"none\""));
+
+        let wt_cli = winetricks_command(&paths, "umu", "/p", "/compat/GE-Proton", "vcrun2022");
+        assert!(wt_cli.ends_with("winetricks vcrun2022"));
+
+        let init = create_prefix_command_for(&paths, "umu", "win32", "/p", "/compat/GE-Proton");
+        assert!(init.contains("WINEARCH=win32"));
+        assert!(init.contains("wineboot -u"));
     }
 }

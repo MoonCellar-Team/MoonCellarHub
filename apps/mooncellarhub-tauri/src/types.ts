@@ -21,6 +21,11 @@ export interface LauncherInfo {
   executable?: string;
   core?: string;
   rom?: string;
+  gameId?: string;
+  store?: string;
+  runtime?: string;
+  preLaunch?: string;
+  postLaunch?: string;
 }
 
 export interface LauncherSetting {
@@ -80,6 +85,7 @@ export interface ToolsInfo {
   legendary: boolean;
   retroarch: boolean;
   flatpak: boolean;
+  umuRun: boolean;
 }
 
 export interface SteamApp {
@@ -110,6 +116,116 @@ export interface SystemInfo {
   retroCores: RetroCore[];
 }
 
+export interface CompatTool {
+  name: string;
+  path: string;
+  source: string;
+  isLatestChannel: boolean;
+  removable: boolean;
+}
+
+export interface ProtonRelease {
+  tag: string;
+  assetName: string;
+  url: string;
+  installed: boolean;
+}
+
+export interface UmuStatus {
+  installed: boolean;
+  managed: boolean;
+  umuPath: string | null;
+  umuVersion: string | null;
+  eacInstalled: boolean;
+  beInstalled: boolean;
+  componentsVersion: string | null;
+  compatibilityDir: string;
+  protonTools: CompatTool[];
+}
+
+export interface FaugusSource {
+  kind: string;
+  label: string;
+  dataDir: string;
+  configDir: string | null;
+  gamesCount: number;
+  defaultRunner: string | null;
+  defaultPrefix: string | null;
+  hasUmuRun: boolean;
+}
+
+export interface FaugusGamePreview {
+  gameid: string;
+  title: string;
+  runner: string;
+  resolvedType: string;
+  exec: string;
+  prefix: string;
+  category: string;
+  hidden: boolean;
+  isSteam: boolean;
+  iconPath: string | null;
+  alreadyExists: boolean;
+}
+
+export interface FaugusImportPreview {
+  dataDir: string;
+  configDir: string | null;
+  defaultRunner: string;
+  defaultPrefix: string;
+  games: FaugusGamePreview[];
+}
+
+export interface FaugusImportOptions {
+  dataDir: string;
+  configDir: string | null;
+  selectedGameids: string[];
+  overwrite: boolean;
+  includeHidden: boolean;
+  includeSteam: boolean;
+  importIcons: boolean;
+  registerPrefixes: boolean;
+  generateFiles: boolean;
+}
+
+export interface LegacyHluSource {
+  dataDir: string;
+  launchersCount: number;
+  winePrefixesCount: number;
+  protonPrefixesCount: number;
+  wineRunnersCount: number;
+  protonRunnersCount: number;
+  iconsCount: number;
+  hasSettings: boolean;
+  hasPackages: boolean;
+}
+
+export interface LegacyLauncherPreview {
+  name: string;
+  kind: string;
+  category: string;
+  exec: string;
+  settingsCount: number;
+  hasIcon: boolean;
+  alreadyExists: boolean;
+}
+
+export interface LegacyImportPreview {
+  source: LegacyHluSource;
+  launchers: LegacyLauncherPreview[];
+}
+
+export interface LegacyImportOptions {
+  sourceDir: string;
+  selectedNames: string[];
+  overwrite: boolean;
+  importPrefixes: boolean;
+  importRunners: boolean;
+  importIcons: boolean;
+  importCatalog: boolean;
+  generateFiles: boolean;
+}
+
 export interface AppState {
   dataDir: string;
   launchers: Launcher[];
@@ -122,6 +238,9 @@ export interface AppState {
   legendarySignedIn: boolean;
   legendaryAccountId: string | null;
   legendaryDefaultDir: string;
+  umu: UmuStatus;
+  faugusSources: FaugusSource[];
+  legacyHlu: LegacyHluSource | null;
 }
 
 export interface ReleaseAsset {
@@ -156,10 +275,18 @@ export function isSettingInputBased(def: SettingDef): boolean {
   return Boolean(def.exampleValue && def.exampleValue.includes("input_value"));
 }
 
-export function isSettingAllowedFor(def: SettingDef, launcherType: string): boolean {
+export function isSettingAllowedFor(
+  def: SettingDef,
+  launcherType: string,
+  runnerType?: string,
+): boolean {
   const allowed = def.limitation?.launcher;
   if (!allowed || allowed.length === 0) return true;
-  return allowed.includes(launcherType);
+  const current = [launcherType, runnerType].filter((x): x is string => Boolean(x));
+  if (current.includes("umu") && !current.includes("proton")) {
+    current.push("proton");
+  }
+  return allowed.some((item) => current.includes(item));
 }
 
 export function buildSettingValue(def: SettingDef, userInput?: string): string {

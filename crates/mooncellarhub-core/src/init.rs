@@ -34,6 +34,8 @@ pub fn ensure_layout(paths: &HubPaths) -> Result<()> {
         paths.history(),
         paths.proton(),
         paths.apps(),
+        paths.umu_dir(),
+        paths.umu_components_dir(),
         paths.desktop_directories(),
         paths.menus(),
     ] {

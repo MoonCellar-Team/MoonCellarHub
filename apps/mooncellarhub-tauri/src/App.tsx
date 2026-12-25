@@ -19,9 +19,16 @@ import { LogsPage } from "./pages/LogsPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
-import type { AppState, Launcher, LegendGame, ReleaseAsset, TrayStatus } from "./types";
+import type {
+  AppState,
+  Launcher,
+  LegendGame,
+  ProtonRelease,
+  ReleaseAsset,
+  TrayStatus,
+} from "./types";
 
-const BASE_TABS = ["Лаунчеры", "Редактор", "Пакеты", "Wine", "Legendary", "Steam"];
+const BASE_TABS = ["Лаунчеры", "Редактор", "Пакеты", "Wine / UMU", "Legendary", "Steam"];
 
 const EMPTY_STATE: AppState = {
   dataDir: "~/.local/share/MoonCellarHub",
@@ -42,6 +49,7 @@ const EMPTY_STATE: AppState = {
       legendary: false,
       retroarch: false,
       flatpak: false,
+      umuRun: false,
     },
     steamWine: [],
     steamNative: [],
@@ -51,6 +59,19 @@ const EMPTY_STATE: AppState = {
   legendarySignedIn: false,
   legendaryAccountId: null,
   legendaryDefaultDir: "~/Games",
+  umu: {
+    installed: false,
+    managed: false,
+    umuPath: null,
+    umuVersion: null,
+    eacInstalled: false,
+    beInstalled: false,
+    componentsVersion: null,
+    compatibilityDir: "~/.local/share/Steam/compatibilitytools.d",
+    protonTools: [],
+  },
+  faugusSources: [],
+  legacyHlu: null,
 };
 
 function newLauncherDraft(): Launcher {
@@ -215,6 +236,8 @@ export function App() {
         <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
+          faugusSources={state.faugusSources}
+          legacyHlu={state.legacyHlu}
           busy={busy}
           onCreate={() => {
             setDraft(newLauncherDraft());
@@ -233,6 +256,9 @@ export function App() {
           onDelete={(name, scripts, desktop) =>
             runTask("Удаление", "delete_launcher", { name, scripts, desktop })
           }
+          onImportFaugus={(options) => runTask("Импорт Faugus", "faugus_import_games", { options })}
+          onImportLegacy={(options) => runTask("Импорт HLU", "legacy_import_hlu", { options })}
+          onNotify={(title, text) => pushToast(title, text)}
         />
       )}
 
@@ -244,6 +270,7 @@ export function App() {
           catalog={state.settingsCatalog}
           prefixes={state.prefixes}
           runners={state.runners}
+          protonTools={state.umu.protonTools}
           cores={state.system.retroCores}
           busy={busy}
           onChange={setDraft}
@@ -286,6 +313,7 @@ export function App() {
         <WinePage
           prefixes={state.prefixes}
           runners={state.runners}
+          umu={state.umu}
           busy={busy}
           onCreatePrefix={(kind, arch, name, prefix, runner) =>
             runTask("Префикс", "prefix_create", { kind, arch, name, prefix, runner })
@@ -311,6 +339,22 @@ export function App() {
           onDeleteRunner={(kind, index, removeDir) =>
             runTask("Раннер", "runner_delete", { kind, index, removeDir })
           }
+          onUmuInstall={(force) => runTask("UMU", "umu_install", { force })}
+          onUmuInstallComponents={(force) =>
+            runTask("UMU Компоненты", "umu_install_components", { force })
+          }
+          onUmuSetupAll={(force) => runTask("UMU Setup", "umu_setup_all", { force })}
+          onUmuFetchProtonReleases={(source) =>
+            invokeOrFallback<ProtonRelease[]>("umu_fetch_proton_releases", { source }, () => [])
+          }
+          onUmuInstallProtonLatest={(source) =>
+            runTask("Proton Latest", "umu_install_proton_latest", { source })
+          }
+          onUmuInstallProtonRelease={(source, release, asLatest) =>
+            runTask("Proton", "umu_install_proton_release", { source, release, asLatest })
+          }
+          onUmuRemoveProton={(path) => runTask("Proton", "umu_remove_proton", { path })}
+          onNotify={(title, text) => pushToast(title, text)}
         />
       )}
 

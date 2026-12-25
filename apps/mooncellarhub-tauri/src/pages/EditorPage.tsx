@@ -17,6 +17,7 @@ import {
   isSettingAllowedFor,
   isSettingInputBased,
   parseMarkup,
+  type CompatTool,
   type Launcher,
   type PrefixLists,
   type RetroCore,
@@ -25,7 +26,9 @@ import {
   type SgdbIcon,
 } from "../types";
 
-const TYPES = ["wine", "proton", "legendary", "retroarch", "linux"];
+const TYPES = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
+const UMU_STORES = ["none", "egs", "gog", "ea", "battlenet", "ubisoft", "amazon"];
+const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scout", "umu-host"];
 
 export function EditorPage({
   draft,
@@ -34,6 +37,7 @@ export function EditorPage({
   catalog,
   prefixes,
   runners,
+  protonTools,
   cores,
   busy,
   onChange,
@@ -49,6 +53,7 @@ export function EditorPage({
   catalog: SettingGroup[];
   prefixes: PrefixLists;
   runners: PrefixLists;
+  protonTools: CompatTool[];
   cores: RetroCore[];
   busy: boolean;
   onChange: (next: Launcher) => void;
@@ -79,11 +84,16 @@ export function EditorPage({
   const typeIdx = Math.max(0, TYPES.indexOf(draft.info.type));
   const prefixKind =
     draft.info.type === "proton" ||
-    (draft.info.type === "legendary" && draft.info.runnerType === "proton")
+    draft.info.type === "umu" ||
+    (draft.info.type === "legendary" &&
+      (draft.info.runnerType === "proton" || draft.info.runnerType === "umu"))
       ? "proton"
       : "wine";
   const prefixList = prefixKind === "proton" ? prefixes.proton : prefixes.wine;
   const runnerList = prefixKind === "proton" ? runners.proton : runners.wine;
+  const isUmuRunner =
+    draft.info.type === "umu" ||
+    (draft.info.type === "legendary" && draft.info.runnerType === "umu");
 
   const getSettingValue = (name: string) =>
     draft.settings.find((s) => s.name === name)?.value ?? "";
@@ -255,7 +265,10 @@ export function EditorPage({
           onChange={(idx) => onChange({ ...draft, info: { ...draft.info, type: TYPES[idx] } })}
         />
 
-        {(draft.info.type === "wine" || draft.info.type === "proton" || draft.info.type === "linux") && (
+        {(draft.info.type === "wine" ||
+          draft.info.type === "proton" ||
+          draft.info.type === "umu" ||
+          draft.info.type === "linux") && (
           <div className="mch-field-col">
             <span className="mch-field-label">Исполняемый файл (exec)</span>
             <Input
@@ -268,6 +281,7 @@ export function EditorPage({
 
         {(draft.info.type === "wine" ||
           draft.info.type === "proton" ||
+          draft.info.type === "umu" ||
           draft.info.type === "legendary") && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
@@ -291,13 +305,28 @@ export function EditorPage({
               )}
             </div>
             <div className="mch-field-col">
-              <span className="mch-field-label">Раннер ({prefixKind})</span>
+              <span className="mch-field-label">
+                {isUmuRunner ? "Proton (PROTONPATH)" : `Раннер (${prefixKind})`}
+              </span>
               <Input
                 value={draft.info.runner ?? ""}
-                placeholder="wine или /path/to/proton"
+                placeholder={isUmuRunner ? "Proton-CachyOS Latest или /path/to/Proton" : "wine или /path/to/proton"}
                 onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
               />
-              {runnerList.length > 0 && (
+              {isUmuRunner && protonTools.length > 0 && (
+                <div className="mc-row">
+                  {protonTools.slice(0, 5).map((tool) => (
+                    <Button
+                      key={tool.path}
+                      kind={draft.info.runner === tool.path ? "accent" : "default"}
+                      onClick={() => onChange({ ...draft, info: { ...draft.info, runner: tool.path } })}
+                    >
+                      {tool.name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {!isUmuRunner && runnerList.length > 0 && (
                 <div className="mc-row">
                   {runnerList.slice(0, 4).map((r) => (
                     <Button
@@ -309,6 +338,98 @@ export function EditorPage({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {draft.info.type === "umu" && (
+          <>
+            <div className="mch-grid-2">
+              <div className="mch-field-col">
+                <span className="mch-field-label">GAMEID (umu / protonfixes)</span>
+                <Input
+                  value={draft.info.gameId ?? ""}
+                  placeholder="umu-default или slug игры"
+                  onChange={(gameId) => onChange({ ...draft, info: { ...draft.info, gameId } })}
+                />
+              </div>
+              <div className="mch-field-col">
+                <span className="mch-field-label">STORE (опционально)</span>
+                <Input
+                  value={draft.info.store ?? ""}
+                  placeholder="none, egs, gog, ea, battlenet, ubisoft"
+                  onChange={(store) => onChange({ ...draft, info: { ...draft.info, store } })}
+                />
+                <div className="mc-row">
+                  {UMU_STORES.map((st) => (
+                    <Button
+                      key={st}
+                      kind={draft.info.store === st ? "accent" : "ghost"}
+                      onClick={() =>
+                        onChange({
+                          ...draft,
+                          info: { ...draft.info, store: draft.info.store === st ? undefined : st },
+                        })
+                      }
+                    >
+                      {st}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mch-field-col">
+              <span className="mch-field-label">
+                Steam Runtime (только для нативных Linux-игр через umu, иначе оставить пустым)
+              </span>
+              <div className="mc-row">
+                {UMU_RUNTIMES.map((rt) => (
+                  <Button
+                    key={rt || "proton"}
+                    kind={(draft.info.runtime ?? "") === rt ? "accent" : "default"}
+                    onClick={() =>
+                      onChange({
+                        ...draft,
+                        info: { ...draft.info, runtime: rt || undefined },
+                      })
+                    }
+                  >
+                    {rt || "Proton (Windows)"}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {(draft.info.type === "umu" ||
+          draft.info.type === "linux" ||
+          draft.info.type === "wine" ||
+          draft.info.type === "proton") && (
+          <div className="mch-grid-2">
+            <div className="mch-field-col">
+              <span className="mch-field-label">Pre-launch команда (опционально)</span>
+              <Input
+                value={draft.info.preLaunch ?? ""}
+                placeholder="Команда перед запуском"
+                onChange={(preLaunch) =>
+                  onChange({ ...draft, info: { ...draft.info, preLaunch: preLaunch || undefined } })
+                }
+              />
+            </div>
+            <div className="mch-field-col">
+              <span className="mch-field-label">Post-launch команда (опционально)</span>
+              <Input
+                value={draft.info.postLaunch ?? ""}
+                placeholder="Команда после завершения"
+                onChange={(postLaunch) =>
+                  onChange({
+                    ...draft,
+                    info: { ...draft.info, postLaunch: postLaunch || undefined },
+                  })
+                }
+              />
             </div>
           </div>
         )}
@@ -326,12 +447,21 @@ export function EditorPage({
             <div className="mch-field-col">
               <span className="mch-field-label">Тип раннера</span>
               <Segmented
-                items={["wine", "proton"]}
-                current={draft.info.runnerType === "proton" ? 1 : 0}
+                items={["wine", "proton", "umu"]}
+                current={
+                  draft.info.runnerType === "proton"
+                    ? 1
+                    : draft.info.runnerType === "umu"
+                      ? 2
+                      : 0
+                }
                 onChange={(i) =>
                   onChange({
                     ...draft,
-                    info: { ...draft.info, runnerType: i === 1 ? "proton" : "wine" },
+                    info: {
+                      ...draft.info,
+                      runnerType: i === 1 ? "proton" : i === 2 ? "umu" : "wine",
+                    },
                   })
                 }
               />
@@ -382,7 +512,7 @@ export function EditorPage({
 
         {catalog.map((group) => {
           const items = group.settings.filter((s) => {
-            if (!isSettingAllowedFor(s, draft.info.type)) return false;
+            if (!isSettingAllowedFor(s, draft.info.type, draft.info.runnerType)) return false;
             const q = filter.trim().toLowerCase();
             if (!q) return true;
             return s.name.toLowerCase().includes(q) || s.text.toLowerCase().includes(q);

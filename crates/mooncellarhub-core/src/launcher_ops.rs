@@ -32,7 +32,10 @@ pub fn category(launcher: &Launcher) -> String {
         .info
         .category
         .clone()
-        .filter(|c| !c.trim().is_empty())
+        .filter(|c| {
+            let t = c.trim();
+            !t.is_empty() && !t.eq_ignore_ascii_case("undefined")
+        })
         .unwrap_or_else(|| "General".to_string())
 }
 
@@ -49,6 +52,32 @@ pub fn desktop_path(paths: &HubPaths, launcher: &Launcher) -> PathBuf {
 
 pub fn icon_path(paths: &HubPaths, launcher: &Launcher) -> PathBuf {
     paths.icons().join(format!("{}.ico", launcher.name))
+}
+
+pub const ICON_EXTENSIONS: [&str; 6] = ["ico", "png", "svg", "jpg", "jpeg", "webp"];
+
+/// Finds an existing cached icon for `launcher_name` regardless of extension
+/// (`.ico` first for backwards compatibility with `hlu-js`, then `.png`, `.svg`, etc.).
+pub fn find_icon(paths: &HubPaths, launcher_name: &str) -> Option<PathBuf> {
+    let icons_dir = paths.icons();
+    for ext in ICON_EXTENSIONS {
+        let candidate = icons_dir.join(format!("{}.{}", launcher_name, ext));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Removes any previously cached icons for `launcher_name` across all known extensions.
+pub fn remove_icons_for(paths: &HubPaths, launcher_name: &str) {
+    let icons_dir = paths.icons();
+    for ext in ICON_EXTENSIONS {
+        let candidate = icons_dir.join(format!("{}.{}", launcher_name, ext));
+        if candidate.is_file() {
+            fs::remove_file(candidate).ok();
+        }
+    }
 }
 
 pub fn script_text(paths: &HubPaths, launcher: &Launcher) -> String {
@@ -73,8 +102,7 @@ fn resolve_icon(paths: &HubPaths, launcher: &Launcher, provided: Option<&str>) -
     if let Some(icon) = provided.filter(|i| !i.trim().is_empty()) {
         return icon.to_string();
     }
-    let cached = icon_path(paths, launcher);
-    if cached.exists() {
+    if let Some(cached) = find_icon(paths, &launcher.name) {
         return cached.to_string_lossy().into_owned();
     }
     paths.image().to_string_lossy().into_owned()

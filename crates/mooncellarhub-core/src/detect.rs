@@ -50,6 +50,7 @@ pub struct Tools {
     pub legendary: bool,
     pub retroarch: bool,
     pub flatpak: bool,
+    pub umu_run: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -62,11 +63,13 @@ pub struct SystemInfo {
 
 impl SystemInfo {
     pub fn scan(paths: &HubPaths) -> Self {
+        let mut tools = scan_tools();
+        tools.umu_run = crate::umu::resolve_umu_run(paths).is_some();
         Self {
             steam: scan_steam(paths),
             cores: scan_cores(),
             gpu: gpu_info(),
-            tools: scan_tools(),
+            tools,
         }
     }
 }
@@ -359,6 +362,7 @@ pub fn scan_tools() -> Tools {
         legendary: shell::which("legendary").is_some(),
         retroarch: shell::which("retroarch").is_some(),
         flatpak: shell::which("flatpak").is_some(),
+        umu_run: shell::which("umu-run").is_some(),
     }
 }
 

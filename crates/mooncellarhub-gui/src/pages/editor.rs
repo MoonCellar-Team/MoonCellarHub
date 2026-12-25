@@ -84,7 +84,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
 
         widgets::card(ui, |ui| match editor.launcher.info.kind.as_str() {
-            "wine" | "proton" => wine_fields(&mut editor, ui, &prefixes, &runners, &mut rescan),
+            "wine" | "proton" | "umu" => wine_fields(&mut editor, ui, &prefixes, &runners, &mut rescan),
             "linux" => linux_fields(&mut editor, ui, &mut rescan),
             "legendary" => legendary_fields(
                 &mut editor,
@@ -204,7 +204,7 @@ fn save(app: &App, editor: &mut Editor, pending: &mut Vec<Task>, finished: &mut 
     launcher.settings = settings::collect(&editor.groups);
     let kind = launcher.info.kind.clone();
     let problem = match kind.as_str() {
-        "wine" | "proton" => launcher
+        "wine" | "proton" | "umu" => launcher
             .info
             .exec
             .as_deref()
@@ -259,12 +259,13 @@ fn wine_fields(
     rescan: &mut bool,
 ) {
     let kind = editor.launcher.info.kind.clone();
-    let prefix_items = if kind == "proton" {
+    let is_proton = matches!(kind.as_str(), "proton" | "umu");
+    let prefix_items = if is_proton {
         &prefixes.proton
     } else {
         &prefixes.wine
     };
-    let runner_items = if kind == "proton" {
+    let runner_items = if is_proton {
         &runners.proton
     } else {
         &runners.wine
@@ -281,7 +282,7 @@ fn wine_fields(
     path_picker(
         ui,
         "runner",
-        if kind == "proton" {
+        if is_proton {
             "Proton build"
         } else {
             "Wine runner"
@@ -290,6 +291,18 @@ fn wine_fields(
         runner_items,
         "/usr/bin/wine",
     );
+    if kind == "umu" {
+        let mut game_id = editor.launcher.info.game_id.clone().unwrap_or_default();
+        ui.label(RichText::new("GAMEID (optional)").size(12.5).color(TEXT_MUTED));
+        if widgets::input(ui, &mut game_id, "umu-default").changed() {
+            editor.launcher.info.game_id = (!game_id.trim().is_empty()).then_some(game_id);
+        }
+        let mut store = editor.launcher.info.store.clone().unwrap_or_default();
+        ui.label(RichText::new("STORE (optional)").size(12.5).color(TEXT_MUTED));
+        if widgets::input(ui, &mut store, "none / egs / gog / ea / battlenet").changed() {
+            editor.launcher.info.store = (!store.trim().is_empty()).then_some(store);
+        }
+    }
     executable_row(editor, ui, rescan, "Executable");
 }
 

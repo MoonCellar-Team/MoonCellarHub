@@ -7,8 +7,8 @@ use mooncellarhub_core::model::{
     SettingGroup,
 };
 use mooncellarhub_core::{
-    command, detect, http, launcher_ops, legendary, packages, sgdb, shell, store, update,
-    wine, HubPaths, Reporter,
+    command, detect, faugus_import, http, launcher_ops, legacy_import, legendary, packages,
+    sgdb, shell, store, umu, update, wine, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -52,6 +52,7 @@ struct ToolsDto {
     legendary: bool,
     retroarch: bool,
     flatpak: bool,
+    umu_run: bool,
 }
 
 #[derive(Serialize)]
@@ -104,6 +105,9 @@ struct AppStateDto {
     legendary_signed_in: bool,
     legendary_account_id: Option<String>,
     legendary_default_dir: String,
+    umu: umu::UmuStatus,
+    faugus_sources: Vec<faugus_import::FaugusSource>,
+    legacy_hlu: Option<legacy_import::LegacyHluSource>,
 }
 
 #[derive(Serialize)]
@@ -276,6 +280,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
                 legendary: sys.tools.legendary,
                 retroarch: sys.tools.retroarch,
                 flatpak: sys.tools.flatpak,
+                umu_run: sys.tools.umu_run,
             },
             steam_wine: sys
                 .steam
@@ -312,11 +317,16 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
 
         let mut launcher_icons = HashMap::new();
         for launcher in &launchers {
-            let p = launcher_ops::icon_path(&paths, launcher);
-            if let Some(url) = read_icon_data_url(&p) {
-                launcher_icons.insert(launcher.name.clone(), url);
+            if let Some(p) = launcher_ops::find_icon(&paths, &launcher.name) {
+                if let Some(url) = read_icon_data_url(&p) {
+                    launcher_icons.insert(launcher.name.clone(), url);
+                }
             }
         }
+
+        let umu_status = umu::status(&paths);
+        let faugus_sources = faugus_import::detect_installations(&paths);
+        let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
 
         Ok::<_, String>(AppStateDto {
             data_dir: paths.root().display().to_string(),
@@ -330,6 +340,9 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             legendary_signed_in: legendary::signed_in(&paths),
             legendary_account_id: legendary::account_id(&paths),
             legendary_default_dir: legendary::default_install_base(&paths),
+            umu: umu_status,
+            faugus_sources,
+            legacy_hlu,
         })
     })
     .await
@@ -567,7 +580,7 @@ async fn prefix_create(
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
-        let cmd = wine::create_prefix_command(&arch, &prefix, &runner);
+        let cmd = wine::create_prefix_command_for(&paths, &kind, &arch, &prefix, &runner);
         run_streaming(&cmd, &reporter)?;
         let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
         let label = if name.trim().is_empty() {
@@ -911,6 +924,7 @@ async fn set_launcher_icon_url(name: String, url: String) -> Result<String, Stri
             return Err("Сначала укажите название лаунчера".to_string());
         }
         let paths = paths_or_err()?;
+        launcher_ops::remove_icons_for(&paths, name);
         let dest = icon_dest_for_name(&paths, name);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -941,11 +955,27 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
             return Err(format!("Файл не найден: {}", src.display()));
         }
         let paths = paths_or_err()?;
-        let dest = icon_dest_for_name(&paths, name);
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .filter(|e| launcher_ops::ICON_EXTENSIONS.contains(&e.as_str()))
+            .unwrap_or_else(|| "ico".to_string());
+        let dest = paths.icons().join(format!("{name}.{ext}"));
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+        let same_file = dest.exists()
+            && std::fs::canonicalize(src).ok() == std::fs::canonicalize(&dest).ok();
+        if !same_file {
+            let tmp = paths.icons().join(format!(".{name}.{ext}.tmp"));
+            std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
+            launcher_ops::remove_icons_for(&paths, name);
+            if let Err(err) = std::fs::rename(&tmp, &dest) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err.to_string());
+            }
+        }
         read_icon_data_url(&dest).ok_or_else(|| "Файл скопирован, но не читается".to_string())
     })
     .await
@@ -987,6 +1017,194 @@ fn hide_to_tray(
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     tray::request_quit(&app);
+}
+
+#[tauri::command]
+async fn umu_install(app: AppHandle, force: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let ver = umu::install_or_update_umu(&paths, force, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("umu-run {ver} установлен"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_install_components(app: AppHandle, force: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let ver = umu::install_or_update_components(&paths, force, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Компоненты EAC/BattlEye {ver} установлены"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_setup_all(app: AppHandle, force: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let summary = umu::setup_all(&paths, force, &reporter).map_err(|e| e.to_string())?;
+        Ok(format!("UMU готов: {summary}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_fetch_proton_releases(source: String) -> Result<Vec<umu::ProtonRelease>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let src = umu::ProtonSource::parse(&source)
+            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+        umu::fetch_proton_releases(&paths, src).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_install_proton_latest(app: AppHandle, source: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let src = umu::ProtonSource::parse(&source)
+            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+        let tool = umu::install_proton_latest(&paths, src, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("{} установлен", tool.name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_install_proton_release(
+    app: AppHandle,
+    source: String,
+    release: umu::ProtonRelease,
+    as_latest: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let src = umu::ProtonSource::parse(&source)
+            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+        let tool = umu::install_proton_release(&paths, src, &release, as_latest, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("{} установлен", tool.name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn umu_remove_proton(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let name = umu::remove_proton_tool(&paths, &path).map_err(|e| e.to_string())?;
+        Ok(format!("{name} удалён"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn faugus_preview_import(
+    data_dir: String,
+    config_dir: Option<String>,
+) -> Result<faugus_import::FaugusImportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        faugus_import::preview_import(
+            &paths,
+            std::path::Path::new(&data_dir),
+            config_dir.as_deref().map(std::path::Path::new),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn faugus_import_games(
+    app: AppHandle,
+    options: faugus_import::FaugusImportOptions,
+) -> Result<String, String> {
+    let reporter_app = app.clone();
+    let (summary, names) = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app: reporter_app };
+        let report = faugus_import::import_faugus(&paths, &options, &reporter)
+            .map_err(|e| e.to_string())?;
+        let launchers = store::load_launchers(&paths).unwrap_or_default();
+        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
+        let summary = format!(
+            "Faugus импорт: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
+            report.imported,
+            report.updated,
+            report.skipped,
+            report.icons_copied,
+            report.prefixes_added
+        );
+        Ok::<_, String>((summary, names))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, names);
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn legacy_preview_import(
+    source_dir: String,
+) -> Result<legacy_import::LegacyImportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        legacy_import::preview_legacy_import(&paths, std::path::Path::new(&source_dir))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legacy_import_hlu(
+    app: AppHandle,
+    options: legacy_import::LegacyImportOptions,
+) -> Result<String, String> {
+    let reporter_app = app.clone();
+    let (summary, names) = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app: reporter_app };
+        let report = legacy_import::import_legacy_hlu(&paths, &options, &reporter)
+            .map_err(|e| e.to_string())?;
+        let launchers = store::load_launchers(&paths).unwrap_or_default();
+        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
+        let summary = format!(
+            "HLU (hlu-js) импорт: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
+            report.imported,
+            report.updated,
+            report.skipped,
+            report.icons_copied,
+            report.prefixes_added,
+            report.runners_added
+        );
+        Ok::<_, String>((summary, names))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, names);
+    Ok(summary)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1032,6 +1250,17 @@ pub fn run() {
             set_close_to_tray,
             hide_to_tray,
             quit_app,
+            umu_install,
+            umu_install_components,
+            umu_setup_all,
+            umu_fetch_proton_releases,
+            umu_install_proton_latest,
+            umu_install_proton_release,
+            umu_remove_proton,
+            faugus_preview_import,
+            faugus_import_games,
+            legacy_preview_import,
+            legacy_import_hlu,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonCellarHub Tauri application");

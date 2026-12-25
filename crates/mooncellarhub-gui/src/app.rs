@@ -324,7 +324,7 @@ impl Task {
                     });
                     store::save_prefixes(paths, &lists)?;
                 }
-                let command = wine::create_prefix_command(&arch, &prefix, &runner);
+                let command = wine::create_prefix_command_for(paths, &kind, &arch, &prefix, &runner);
                 run_streaming(&command, reporter)?;
                 Ok(Outcome::Message(format!("prefix {} created", prefix)))
             }
@@ -1257,7 +1257,7 @@ impl App {
     pub fn start_new_launcher(&mut self, kind: &str) {
         let mut info = mooncellarhub_core::model::LauncherInfo::new(kind);
         match kind {
-            "wine" | "proton" => {
+            "wine" | "proton" | "umu" => {
                 let prefix = self.prefixes.list(kind).first().map(|p| p.path.clone());
                 let runner = self.runners.list(kind).first().map(|r| r.path.clone());
                 info.prefix = prefix;

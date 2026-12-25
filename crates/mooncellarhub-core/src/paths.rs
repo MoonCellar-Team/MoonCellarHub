@@ -59,6 +59,11 @@ impl HubPaths {
         &self.root
     }
 
+    /// True when data is redirected to an isolated directory (tests or portable runs).
+    pub fn is_sandboxed(&self) -> bool {
+        self.menu_root != self.home
+    }
+
     pub fn prefixes_file(&self) -> PathBuf {
         self.root.join("prefixes.json")
     }
@@ -105,6 +110,105 @@ impl HubPaths {
 
     pub fn proton(&self) -> PathBuf {
         self.root.join(".proton")
+    }
+
+    /// Managed `umu-launcher` directory (`<root>/umu`).
+    pub fn umu_dir(&self) -> PathBuf {
+        self.root.join("umu")
+    }
+
+    /// Managed `umu-run` executable (`<root>/umu/umu-run`).
+    pub fn umu_run(&self) -> PathBuf {
+        self.umu_dir().join("umu-run")
+    }
+
+    pub fn umu_version_file(&self) -> PathBuf {
+        self.umu_dir().join("version.txt")
+    }
+
+    pub fn umu_components_dir(&self) -> PathBuf {
+        self.umu_dir().join("components")
+    }
+
+    pub fn umu_eac_dir(&self) -> PathBuf {
+        self.umu_components_dir().join("eac")
+    }
+
+    pub fn umu_be_dir(&self) -> PathBuf {
+        self.umu_components_dir().join("be")
+    }
+
+    pub fn umu_components_version_file(&self) -> PathBuf {
+        self.umu_components_dir().join("version.txt")
+    }
+
+    /// Default base directory for new UMU / Wine prefixes created inside MoonCellarHub.
+    pub fn prefixes_dir(&self) -> PathBuf {
+        self.root.join("prefixes")
+    }
+
+    /// Legacy `hlu-js` data directory (`~/.local/share/Hist`).
+    pub fn legacy_hlu_dir(&self) -> PathBuf {
+        self.home.join(".local/share/Hist")
+    }
+
+    /// Legacy `hlu-js` `.desktop` directory (`~/.local/share/applications/HLU`).
+    pub fn legacy_hlu_apps(&self) -> PathBuf {
+        self.home.join(".local/share/applications/HLU")
+    }
+
+    /// Steam `compatibilitytools.d` directories used for discovering Proton builds
+    /// (native Steam, Flatpak Steam, system-wide). Sandboxed runs stay inside `<root>/umu`.
+    pub fn steam_compatibility_dirs(&self) -> Vec<PathBuf> {
+        if self.is_sandboxed() {
+            return vec![self.umu_dir().join("compatibilitytools.d")];
+        }
+        let mut candidates = Vec::new();
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(xdg).join("Steam/compatibilitytools.d"));
+        }
+        candidates.push(self.home.join(".local/share/Steam/compatibilitytools.d"));
+        candidates.push(self.home.join(".steam/root/compatibilitytools.d"));
+        candidates.push(
+            self.home
+                .join(".var/app/com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d"),
+        );
+        candidates.push(
+            self.home
+                .join(".var/app/com.valvesoftware.Steam/.steam/root/compatibilitytools.d"),
+        );
+        candidates.push(PathBuf::from("/usr/share/steam/compatibilitytools.d"));
+
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for dir in candidates {
+            let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if seen.insert(key) {
+                out.push(dir);
+            }
+        }
+        out
+    }
+
+    /// Writable Steam `compatibilitytools.d` where downloaded Proton builds are installed,
+    /// matching Faugus Launcher's `COMPATIBILITY_DIR` resolution.
+    pub fn primary_compatibility_dir(&self) -> PathBuf {
+        if self.is_sandboxed() {
+            return self.umu_dir().join("compatibilitytools.d");
+        }
+        let native_base = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.home.join(".local/share"))
+            .join("Steam");
+        let flatpak_base = self
+            .home
+            .join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
+        if !native_base.exists() && flatpak_base.exists() {
+            flatpak_base.join("compatibilitytools.d")
+        } else {
+            native_base.join("compatibilitytools.d")
+        }
     }
 
     /// Where the `.desktop` files are installed.

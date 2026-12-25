@@ -48,7 +48,8 @@ pub fn save_runners(paths: &HubPaths, value: &PrefixLists) -> Result<()> {
 }
 
 pub fn load_settings_catalog(paths: &HubPaths) -> Result<Vec<SettingGroup>> {
-    read_json(&paths.settings_file())
+    let groups: Vec<SettingGroup> = read_json(&paths.settings_file())?;
+    Ok(crate::settings::augment_with_umu_defaults(groups))
 }
 
 pub fn load_packages(paths: &HubPaths) -> Result<PackagesFile> {
