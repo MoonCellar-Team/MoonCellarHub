@@ -108,10 +108,26 @@ mod tests {
         let updated = AppConfig {
             close_to_tray: false,
             language: "ru".to_string(),
+            recent_launchers: vec!["Hades II".to_string(), "Ghostrunner".to_string()],
         };
         save_app_config(&paths, &updated).unwrap();
         assert_eq!(load_app_config(&paths).unwrap(), updated);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recent_launchers_keeps_five_most_recent_unique_entries() {
+        let mut cfg = AppConfig::default();
+        for name in ["A", "B", "C", "D", "E", "F", "C"] {
+            cfg.record_recent_launcher(name);
+        }
+        assert_eq!(cfg.recent_launchers, vec!["C", "F", "E", "D", "B"]);
+
+        cfg.rename_recent_launcher("E", "E2");
+        assert_eq!(cfg.recent_launchers, vec!["C", "F", "E2", "D", "B"]);
+
+        let existing: Vec<String> = ["B", "C", "E2"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(cfg.recent_existing_launchers(&existing), vec!["C", "E2", "B"]);
     }
 }

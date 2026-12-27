@@ -297,6 +297,9 @@ pub fn normalize_language(raw: &str) -> &'static str {
     }
 }
 
+/// Maximum number of recently launched entries shown in the system tray menu.
+pub const MAX_RECENT_LAUNCHERS: usize = 5;
+
 /// Persisted desktop application preferences (`app_config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -308,6 +311,9 @@ pub struct AppConfig {
     /// UI language code (`"en"` by default, or `"ru"`).
     #[serde(default = "default_language")]
     pub language: String,
+    /// Most recently launched launcher names (most recent first, max `MAX_RECENT_LAUNCHERS`).
+    #[serde(default)]
+    pub recent_launchers: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -315,6 +321,51 @@ impl Default for AppConfig {
         Self {
             close_to_tray: true,
             language: default_language(),
+            recent_launchers: Vec::new(),
         }
+    }
+}
+
+impl AppConfig {
+    pub fn record_recent_launcher(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.recent_launchers.retain(|item| item != trimmed);
+        self.recent_launchers.insert(0, trimmed.to_string());
+        self.recent_launchers.truncate(MAX_RECENT_LAUNCHERS);
+    }
+
+    pub fn rename_recent_launcher(&mut self, previous: &str, current: &str) {
+        if previous == current {
+            return;
+        }
+        let mut updated = false;
+        for item in &mut self.recent_launchers {
+            if item == previous {
+                *item = current.to_string();
+                updated = true;
+            }
+        }
+        if updated {
+            let mut deduped = Vec::with_capacity(self.recent_launchers.len());
+            for item in self.recent_launchers.drain(..) {
+                if !deduped.contains(&item) {
+                    deduped.push(item);
+                }
+            }
+            deduped.truncate(MAX_RECENT_LAUNCHERS);
+            self.recent_launchers = deduped;
+        }
+    }
+
+    pub fn recent_existing_launchers(&self, existing_names: &[String]) -> Vec<String> {
+        self.recent_launchers
+            .iter()
+            .filter(|name| existing_names.iter().any(|existing| existing == *name))
+            .take(MAX_RECENT_LAUNCHERS)
+            .cloned()
+            .collect()
     }
 }

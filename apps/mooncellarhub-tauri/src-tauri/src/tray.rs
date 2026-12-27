@@ -91,7 +91,8 @@ impl TrayState {
             && self.close_to_tray.load(Ordering::Acquire)
     }
 
-    pub fn set_launchers(&self, names: Vec<String>) {
+    pub fn set_launchers(&self, mut names: Vec<String>) {
+        names.truncate(mooncellarhub_core::model::MAX_RECENT_LAUNCHERS);
         if let Ok(mut guard) = self.launchers.lock() {
             *guard = names;
         }
@@ -177,7 +178,11 @@ fn build_menu(app: &AppHandle, launchers: &[String], ru: bool) -> tauri::Result<
     let header = MenuItem::with_id(
         app,
         MENU_LAUNCHERS_HEADER_ID,
-        if ru { "Лаунчеры" } else { "Launchers" },
+        if ru {
+            "Недавние лаунчеры"
+        } else {
+            "Recent launchers"
+        },
         false,
         None::<&str>,
     )?;
@@ -187,7 +192,11 @@ fn build_menu(app: &AppHandle, launchers: &[String], ru: bool) -> tauri::Result<
         let empty = MenuItem::with_id(
             app,
             MENU_LAUNCHERS_EMPTY_ID,
-            if ru { "Нет лаунчеров" } else { "No launchers" },
+            if ru {
+                "Нет недавних лаунчеров"
+            } else {
+                "No recent launchers"
+            },
             false,
             None::<&str>,
         )?;
@@ -238,7 +247,8 @@ fn build_menu(app: &AppHandle, launchers: &[String], ru: bool) -> tauri::Result<
     Ok(menu)
 }
 
-pub fn refresh_menu(app: &AppHandle, launchers: Vec<String>) {
+pub fn refresh_menu(app: &AppHandle, mut launchers: Vec<String>) {
+    launchers.truncate(mooncellarhub_core::model::MAX_RECENT_LAUNCHERS);
     let state = app.state::<TrayState>();
     state.set_launchers(launchers.clone());
     if !state.is_available() {

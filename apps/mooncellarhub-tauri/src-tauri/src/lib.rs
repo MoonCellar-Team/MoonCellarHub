@@ -229,9 +229,10 @@ pub(crate) fn load_launcher_names() -> Vec<String> {
     let Ok(paths) = paths_or_err() else {
         return Vec::new();
     };
-    let mut launchers = store::load_launchers(&paths).unwrap_or_default();
-    store::sort_launchers(&mut launchers);
-    launchers.into_iter().map(|l| l.name).collect()
+    let launchers = store::load_launchers(&paths).unwrap_or_default();
+    let existing: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
+    let cfg = store::load_app_config(&paths).unwrap_or_default();
+    cfg.recent_existing_launchers(&existing)
 }
 
 pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<String, String> {
@@ -262,6 +263,13 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
                 format!("Failed to launch {name}: {e}")
             }
         })?;
+    let existing: Vec<String> = launchers.iter().map(|l| l.name.clone()).collect();
+    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+    cfg.record_recent_launcher(name);
+    if let Err(err) = store::save_app_config(&paths, &cfg) {
+        eprintln!("MoonCellarHub: failed to save recent launchers: {err}");
+    }
+    tray::refresh_menu(app, cfg.recent_existing_launchers(&existing));
     Ok(if tray::is_ru() {
         format!("Запущен {name}")
     } else {
@@ -385,9 +393,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
     .await
     .map_err(|e| e.to_string())??;
 
-    let mut names: Vec<String> = state.launchers.iter().map(|l| l.name.clone()).collect();
-    names.sort_by_key(|name| name.to_lowercase());
-    tray::refresh_menu(&app, names);
+    tray::refresh_menu(&app, load_launcher_names());
     Ok(state)
 }
 
@@ -409,27 +415,33 @@ async fn save_launcher(
     launcher: Launcher,
     previous_name: Option<String>,
 ) -> Result<String, String> {
-    let (message, names) = tauri::async_runtime::spawn_blocking(move || {
+    let message = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
         launchers
             .retain(|l| Some(&l.name) != previous_name.as_ref() && l.name != launcher.name);
         let name = launcher.name.clone();
+        if let Some(prev) = previous_name.as_deref() {
+            if prev != name {
+                let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+                cfg.rename_recent_launcher(prev, &name);
+                let _ = store::save_app_config(&paths, &cfg);
+            }
+        }
         launchers.push(launcher);
         store::sort_launchers(&mut launchers);
         store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
-        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let msg = if tray::is_ru() {
             format!("{name} сохранён")
         } else {
             format!("{name} saved")
         };
-        Ok::<_, String>((msg, names))
+        Ok::<_, String>(msg)
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    tray::refresh_menu(&app, names);
+    tray::refresh_menu(&app, load_launcher_names());
     Ok(message)
 }
 
@@ -440,7 +452,7 @@ async fn delete_launcher(
     scripts: bool,
     desktop: bool,
 ) -> Result<String, String> {
-    let (message, names) = tauri::async_runtime::spawn_blocking(move || {
+    let message = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
         let target = launchers.iter().find(|l| l.name == name).cloned();
@@ -451,19 +463,17 @@ async fn delete_launcher(
                 launcher_ops::remove_generated(&paths, &launcher, scripts, desktop);
             }
         }
-        store::sort_launchers(&mut launchers);
-        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let msg = if tray::is_ru() {
             format!("{name} удалён")
         } else {
             format!("{name} deleted")
         };
-        Ok::<_, String>((msg, names))
+        Ok::<_, String>(msg)
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    tray::refresh_menu(&app, names);
+    tray::refresh_menu(&app, load_launcher_names());
     Ok(message)
 }
 
@@ -1520,13 +1530,11 @@ async fn faugus_import_games(
     options: faugus_import::FaugusImportOptions,
 ) -> Result<String, String> {
     let reporter_app = app.clone();
-    let (summary, names) = tauri::async_runtime::spawn_blocking(move || {
+    let summary = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app: reporter_app };
         let report = faugus_import::import_faugus(&paths, &options, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        let launchers = store::load_launchers(&paths).unwrap_or_default();
-        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = if tray::is_ru() {
             format!(
                 "Импорт из Faugus: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
@@ -1546,12 +1554,12 @@ async fn faugus_import_games(
                 report.prefixes_added
             )
         };
-        Ok::<_, String>((summary, names))
+        Ok::<_, String>(summary)
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    tray::refresh_menu(&app, names);
+    tray::refresh_menu(&app, load_launcher_names());
     Ok(summary)
 }
 
@@ -1574,13 +1582,11 @@ async fn legacy_import_hlu(
     options: legacy_import::LegacyImportOptions,
 ) -> Result<String, String> {
     let reporter_app = app.clone();
-    let (summary, names) = tauri::async_runtime::spawn_blocking(move || {
+    let summary = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app: reporter_app };
         let report = legacy_import::import_legacy_hlu(&paths, &options, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        let launchers = store::load_launchers(&paths).unwrap_or_default();
-        let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = if tray::is_ru() {
             format!(
                 "Импорт из HLU: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
@@ -1602,12 +1608,12 @@ async fn legacy_import_hlu(
                 report.runners_added
             )
         };
-        Ok::<_, String>((summary, names))
+        Ok::<_, String>(summary)
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    tray::refresh_menu(&app, names);
+    tray::refresh_menu(&app, load_launcher_names());
     Ok(summary)
 }
 
