@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import "./mooncellarhub.css";
+import {
+  LOCALE_OPTIONS,
+  normalizeLocale,
+  translate,
+  useI18n,
+  type Locale,
+} from "./lib/i18n";
 import { invokeOrFallback, isTauriRuntime } from "./lib/tauri";
 import {
   BrandLogo,
@@ -30,10 +37,9 @@ import type {
   TrayStatus,
 } from "./types";
 
-const BASE_TABS = ["Лаунчеры", "Редактор", "Пакеты", "Wine / UMU", "Legendary", "Steam"];
-
 const EMPTY_STATE: AppState = {
   dataDir: "~/.local/share/MoonCellarHub",
+  language: "en",
   launchers: [],
   launcherIcons: {},
   settingsCatalog: [],
@@ -85,6 +91,7 @@ function newLauncherDraft(): Launcher {
 }
 
 export function App() {
+  const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
@@ -97,7 +104,15 @@ export function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
 
-  const tabs = [...BASE_TABS, logs.length > 0 ? `Логи (${logs.length})` : "Логи"];
+  const tabs = [
+    t("tab.launchers"),
+    t("tab.editor"),
+    t("tab.packages"),
+    t("tab.wineUmu"),
+    t("tab.legendary"),
+    t("tab.steam"),
+    logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs"),
+  ];
 
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
     const id = Date.now() + Math.random();
@@ -114,29 +129,32 @@ export function App() {
         if (isTauriRuntime()) {
           try {
             await invokeOrFallback<void>("copy_to_clipboard", { text }, () => undefined);
-            pushToast("Буфер обмена", "Скопировано в буфер обмена", "check");
+            pushToast(t("toast.clipboard"), t("toast.copied"), "check");
             return;
           } catch {
             // fall through to browser clipboard API
           }
         }
         await navigator.clipboard.writeText(text);
-        pushToast("Буфер обмена", "Скопировано в буфер обмена", "check");
+        pushToast(t("toast.clipboard"), t("toast.copied"), "check");
       } catch (err) {
-        pushToast("Ошибка копирования", String(err), "bolt");
+        pushToast(t("toast.copyError"), String(err), "bolt");
       }
     },
-    [pushToast],
+    [pushToast, t],
   );
 
   const reload = useCallback(async () => {
     try {
       const next = await invokeOrFallback<AppState>("load_state", undefined, () => EMPTY_STATE);
       setState(next);
+      if (isTauriRuntime() && next.language) {
+        setLocale(normalizeLocale(next.language));
+      }
     } catch (err) {
-      pushToast("Ошибка загрузки", String(err));
+      pushToast(t("toast.loadError"), String(err));
     }
-  }, [pushToast]);
+  }, [pushToast, setLocale, t]);
 
   useEffect(() => {
     reload();
@@ -162,26 +180,51 @@ export function App() {
         );
         setTray(next);
         pushToast(
-          "Настройки",
+          t("toast.settings"),
           next.closeToTray
-            ? "Закрытие окна сворачивает приложение в трей"
-            : "Закрытие окна полностью завершает приложение",
+            ? t("toast.closeToTrayOn")
+            : t("toast.closeToTrayOff"),
           "check",
         );
       } catch (err) {
-        pushToast("Настройки", String(err), "bolt");
+        pushToast(t("toast.settings"), String(err), "bolt");
       }
     },
-    [pushToast, tray],
+    [pushToast, t, tray],
+  );
+
+  const changeLanguage = useCallback(
+    async (next: Locale) => {
+      const normalized = normalizeLocale(next);
+      try {
+        const saved = await invokeOrFallback<string>(
+          "set_language",
+          { language: normalized },
+          () => normalized,
+        );
+        const finalLocale = normalizeLocale(saved);
+        setLocale(finalLocale);
+        const label =
+          LOCALE_OPTIONS.find((opt) => opt.value === finalLocale)?.label ?? finalLocale;
+        pushToast(
+          translate(finalLocale, "toast.settings"),
+          translate(finalLocale, "toast.languageUpdated", { language: label }),
+          "check",
+        );
+      } catch (err) {
+        pushToast(t("toast.settings"), String(err), "bolt");
+      }
+    },
+    [pushToast, setLocale, t],
   );
 
   const quitApp = useCallback(async () => {
     try {
       await invokeOrFallback<void>("quit_app", undefined, () => undefined);
     } catch (err) {
-      pushToast("Выход", String(err), "bolt");
+      pushToast(t("toast.quit"), String(err), "bolt");
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -243,7 +286,7 @@ export function App() {
       await reload();
     } catch (err) {
       setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
-      pushToast("Ошибка", String(err), "bolt");
+      pushToast(t("common.error"), String(err), "bolt");
     } finally {
       setBusy(false);
       setProgress(null);
@@ -258,14 +301,14 @@ export function App() {
         </div>
         <div className="mch-header-actions">
           <StatusBadge tone={busy ? "attention" : "positive"}>
-            {busy ? "Выполняется задача..." : state.dataDir}
+            {busy ? t("shell.busy") : state.dataDir}
           </StatusBadge>
           <Button
             kind={settingsOpen ? "accent" : "ghost"}
             onClick={() => setSettingsOpen((open) => !open)}
           >
             <Icon name="sliders" size={16} />
-            Настройки
+            {t("shell.settings")}
           </Button>
         </div>
       </header>
@@ -278,15 +321,17 @@ export function App() {
           setTab(next);
         }}
         showShoulders
-        ariaLabel="Разделы MoonCellarHub"
+        ariaLabel={t("shell.sectionsAria")}
       />
 
       {settingsOpen && (
         <SettingsPage
+          locale={locale}
           dataDir={state.dataDir}
           gpu={state.system.gpu}
           tray={tray}
           isTauri={isTauriRuntime()}
+          onChangeLocale={changeLanguage}
           onSetCloseToTray={setCloseToTray}
           onQuit={quitApp}
           onCopy={copyText}
@@ -311,15 +356,19 @@ export function App() {
             setEditingName(launcher.name);
             setTab(1);
           }}
-          onRun={(name) => runTask("Запуск", "run_launcher", { name }, "play")}
+          onRun={(name) => runTask(t("task.launch"), "run_launcher", { name }, "play")}
           onGenerate={(kind, only) =>
-            runTask("Генерация", "generate_launchers", { kind, only: only ?? null })
+            runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })
           }
           onDelete={(name, scripts, desktop) =>
-            runTask("Удаление", "delete_launcher", { name, scripts, desktop })
+            runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
           }
-          onImportFaugus={(options) => runTask("Импорт Faugus", "faugus_import_games", { options })}
-          onImportLegacy={(options) => runTask("Импорт HLU", "legacy_import_hlu", { options })}
+          onImportFaugus={(options) =>
+            runTask(t("task.importFaugus"), "faugus_import_games", { options })
+          }
+          onImportLegacy={(options) =>
+            runTask(t("task.importLegacy"), "legacy_import_hlu", { options })
+          }
           onNotify={(title, text) => pushToast(title, text)}
         />
       )}
@@ -337,7 +386,7 @@ export function App() {
           busy={busy}
           onChange={setDraft}
           onSave={async () => {
-            await runTask("Сохранение", "save_launcher", {
+            await runTask(t("task.save"), "save_launcher", {
               launcher: draft,
               previousName: editingName,
             });
@@ -359,14 +408,14 @@ export function App() {
         <PackagesPage
           packages={state.packages}
           busy={busy}
-          onUpdateSettings={() => runTask("Каталог", "update_settings_catalog")}
-          onInstallGit={(name) => runTask("Git-пакет", "install_git_package", { name })}
-          onInstallLatest={(name) => runTask("Релиз", "install_latest_package", { name })}
+          onUpdateSettings={() => runTask(t("task.catalog"), "update_settings_catalog")}
+          onInstallGit={(name) => runTask(t("task.gitPackage"), "install_git_package", { name })}
+          onInstallLatest={(name) => runTask(t("task.release"), "install_latest_package", { name })}
           onFetchReleases={(name) =>
             invokeOrFallback<ReleaseAsset[]>("fetch_package_releases", { name }, () => [])
           }
           onInstallRelease={(name, asset) =>
-            runTask("Релиз", "install_release_package", { name, asset })
+            runTask(t("task.release"), "install_release_package", { name, asset })
           }
         />
       )}
@@ -378,13 +427,13 @@ export function App() {
           umu={state.umu}
           busy={busy}
           onCreatePrefix={(kind, arch, name, prefix, runner) =>
-            runTask("Префикс", "prefix_create", { kind, arch, name, prefix, runner })
+            runTask(t("task.prefix"), "prefix_create", { kind, arch, name, prefix, runner })
           }
           onDeletePrefix={(kind, index, removeDir) =>
-            runTask("Префикс", "prefix_delete", { kind, index, removeDir })
+            runTask(t("task.prefix"), "prefix_delete", { kind, index, removeDir })
           }
           onPrefixRun={(kind, prefix, runner, command) =>
-            runTask("Команда префикса", "prefix_run", { kind, prefix, runner, command })
+            runTask(t("task.prefixCommand"), "prefix_run", { kind, prefix, runner, command })
           }
           onWinetricks={(kind, prefix, runner, args) =>
             runTask("Winetricks", "run_winetricks", { kind, prefix, runner, args })
@@ -396,14 +445,14 @@ export function App() {
             runTask("VKD3D", "install_vkd3d", { prefix, runner, git })
           }
           onAddRunner={(kind, name, path) =>
-            runTask("Раннер", "runner_add", { kind, name, path })
+            runTask(t("task.runner"), "runner_add", { kind, name, path })
           }
           onDeleteRunner={(kind, index, removeDir) =>
-            runTask("Раннер", "runner_delete", { kind, index, removeDir })
+            runTask(t("task.runner"), "runner_delete", { kind, index, removeDir })
           }
           onUmuInstall={(force) => runTask("UMU", "umu_install", { force })}
           onUmuInstallComponents={(force) =>
-            runTask("UMU Компоненты", "umu_install_components", { force })
+            runTask(t("task.umuComponents"), "umu_install_components", { force })
           }
           onUmuSetupAll={(force) => runTask("UMU Setup", "umu_setup_all", { force })}
           onUmuFetchProtonReleases={(source) =>
@@ -466,7 +515,16 @@ export function App() {
       <ToastHost items={toasts} />
       <GamepadHints
         gamepadName={gamepadName}
-        runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : "Web режим"}
+        runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : t("shell.webMode")}
+        labels={{
+          navKeys: t("gamepad.navKeys"),
+          navAction: t("gamepad.navAction"),
+          selectKeys: t("gamepad.selectKeys"),
+          selectAction: t("gamepad.selectAction"),
+          tabsKeys: t("gamepad.tabsKeys"),
+          tabsAction: t("gamepad.tabsAction"),
+          connected: (name) => t("gamepad.connected", { name }),
+        }}
       />
     </main>
   );

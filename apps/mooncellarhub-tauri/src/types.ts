@@ -228,6 +228,7 @@ export interface LegacyImportOptions {
 
 export interface AppState {
   dataDir: string;
+  language?: string;
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
   settingsCatalog: SettingGroup[];

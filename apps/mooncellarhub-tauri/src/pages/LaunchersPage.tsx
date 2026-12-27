@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
+import { useI18n } from "../lib/i18n";
 import {
   Box,
   Button,
@@ -47,6 +48,7 @@ export function LaunchersPage({
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onNotify: (title: string, text: string) => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
   const [delScripts, setDelScripts] = useState(true);
@@ -69,10 +71,10 @@ export function LaunchersPage({
     <>
       <Box>
         <div className="mc-row mc-row--between">
-          <SectionTitle>Лаунчеры ({launchers.length})</SectionTitle>
+          <SectionTitle>{t("launchers.title", { count: launchers.length })}</SectionTitle>
           <div className="mc-row">
             <Button kind="accent" onClick={onCreate} disabled={busy}>
-              Новый лаунчер
+              {t("launchers.new")}
             </Button>
             <Button
               onClick={() => {
@@ -81,16 +83,16 @@ export function LaunchersPage({
               }}
               disabled={busy}
             >
-              Импорт
+              {t("launchers.import")}
             </Button>
             <Button onClick={() => onGenerate("scripts")} disabled={busy}>
-              Скрипты (все)
+              {t("launchers.scriptsAll")}
             </Button>
             <Button onClick={() => onGenerate("desktop")} disabled={busy}>
-              .desktop (все)
+              {t("launchers.desktopAll")}
             </Button>
             <Button onClick={() => onGenerate("all")} disabled={busy}>
-              Собрать всё
+              {t("launchers.buildAll")}
             </Button>
           </div>
         </div>
@@ -98,19 +100,21 @@ export function LaunchersPage({
         <Input
           value={query}
           onChange={setQuery}
-          placeholder="Поиск по названию, типу (wine/proton/umu/legendary/retroarch/linux) или категории..."
+          placeholder={t("launchers.searchPlaceholder")}
         />
 
         {(faugusSources.length > 0 || (legacyHlu && legacyHlu.launchersCount > 0)) && (
           <div className="mc-row mc-row--between">
             <span className="mc-caption">
-              Обнаружены внешние библиотеки:
+              {t("launchers.externalDetected")}
               {faugusSources.length > 0 &&
-                ` Faugus (${faugusSources.reduce((acc, s) => acc + s.gamesCount, 0)} игр)`}
+                t("launchers.faugusCount", {
+                  count: faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
+                })}
               {faugusSources.length > 0 && legacyHlu && legacyHlu.launchersCount > 0 ? " ·" : ""}
               {legacyHlu &&
                 legacyHlu.launchersCount > 0 &&
-                ` старый HLU (${legacyHlu.launchersCount} лаунчеров)`}
+                t("launchers.legacyHluCount", { count: legacyHlu.launchersCount })}
             </span>
             <div className="mc-row">
               {faugusSources.length > 0 && (
@@ -122,7 +126,7 @@ export function LaunchersPage({
                   }}
                   disabled={busy}
                 >
-                  Импорт из Faugus
+                  {t("launchers.importFromFaugus")}
                 </Button>
               )}
               {legacyHlu && legacyHlu.launchersCount > 0 && (
@@ -134,7 +138,7 @@ export function LaunchersPage({
                   }}
                   disabled={busy}
                 >
-                  Импорт из HLU
+                  {t("launchers.importFromHlu")}
                 </Button>
               )}
             </div>
@@ -144,8 +148,8 @@ export function LaunchersPage({
         {filtered.length === 0 ? (
           <p className="mc-caption">
             {launchers.length === 0
-              ? "Лаунчеров пока нет. Нажмите «Новый лаунчер», чтобы добавить первую игру."
-              : "Ничего не найдено по текущему фильтру."}
+              ? t("launchers.empty")
+              : t("launchers.emptyFilter")}
           </p>
         ) : (
           <div className="mch-list">
@@ -165,7 +169,7 @@ export function LaunchersPage({
                       {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
                       {launcher.settings.length > 0 && (
                         <StatusBadge tone="positive">
-                          {launcher.settings.length} настр.
+                          {t("launchers.settingsCount", { count: launcher.settings.length })}
                         </StatusBadge>
                       )}
                     </div>
@@ -180,13 +184,13 @@ export function LaunchersPage({
                   <div className="mc-row">
                     <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
                       <Icon name="play" size={14} />
-                      Запуск
+                      {t("launchers.run")}
                     </Button>
                     <Button onClick={() => onEdit(launcher)} disabled={busy}>
-                      Изменить
+                      {t("launchers.edit")}
                     </Button>
                     <Button onClick={() => onGenerate("all", launcher.name)} disabled={busy}>
-                      Собрать
+                      {t("launchers.build")}
                     </Button>
                     <Button
                       kind="danger"
@@ -197,7 +201,7 @@ export function LaunchersPage({
                       }}
                       disabled={busy}
                     >
-                      Удалить
+                      {t("common.delete")}
                     </Button>
                   </div>
                 </div>
@@ -209,7 +213,7 @@ export function LaunchersPage({
 
       <Modal
         open={Boolean(deleteTarget)}
-        title={`Удалить «${deleteTarget?.name ?? ""}»?`}
+        title={t("launchers.deleteTitle", { name: deleteTarget?.name ?? "" })}
         onClose={() => setDeleteTarget(null)}
         footer={
           <>
@@ -221,24 +225,24 @@ export function LaunchersPage({
                 setDeleteTarget(null);
               }}
             >
-              Удалить
+              {t("common.delete")}
             </Button>
             <Button kind="ghost" onClick={() => setDeleteTarget(null)}>
-              Отмена
+              {t("common.cancel")}
             </Button>
           </>
         }
       >
         <p className="mc-caption">
-          Лаунчер будет удалён из списка. Дополнительно можно удалить связанные файлы:
+          {t("launchers.deleteDesc")}
         </p>
         <ToggleSwitch
-          label="Удалить сгенерированный .sh скрипт"
+          label={t("launchers.deleteScript")}
           checked={delScripts}
           onChange={setDelScripts}
         />
         <ToggleSwitch
-          label="Удалить ярлык .desktop"
+          label={t("launchers.deleteDesktop")}
           checked={delDesktop}
           onChange={setDelDesktop}
         />

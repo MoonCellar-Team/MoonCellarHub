@@ -103,9 +103,11 @@ mod tests {
 
         let initial = load_app_config(&paths).unwrap();
         assert!(initial.close_to_tray);
+        assert_eq!(initial.language, "en");
 
         let updated = AppConfig {
             close_to_tray: false,
+            language: "ru".to_string(),
         };
         save_app_config(&paths, &updated).unwrap();
         assert_eq!(load_app_config(&paths).unwrap(), updated);

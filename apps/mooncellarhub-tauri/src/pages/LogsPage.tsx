@@ -1,3 +1,4 @@
+import { useI18n } from "../lib/i18n";
 import { Box, Button, ProgressBar, Scrollbar, SectionTitle } from "../mooncellar-ui";
 
 export function LogsPage({
@@ -11,16 +12,17 @@ export function LogsPage({
   onCopy: (text: string) => void;
   onClear: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Box>
       <div className="mc-row mc-row--between">
-        <SectionTitle>Журнал выполнения ({logs.length})</SectionTitle>
+        <SectionTitle>{t("logs.title", { count: logs.length })}</SectionTitle>
         <div className="mc-row">
           <Button onClick={() => onCopy(logs.join("\n"))} disabled={logs.length === 0}>
-            Копировать лог
+            {t("logs.copyLog")}
           </Button>
           <Button kind="ghost" onClick={onClear} disabled={logs.length === 0}>
-            Очистить
+            {t("logs.clear")}
           </Button>
         </div>
       </div>
@@ -35,7 +37,7 @@ export function LogsPage({
       <div className="mch-console mch-console--tall">
         <Scrollbar type="absolute" scrollbarRight={8} contentClassName="mch-console__content">
           {logs.length === 0
-            ? "Лог пока пуст. Здесь отображается вывод запускаемых команд, установок и генерации."
+            ? t("logs.empty")
             : logs.join("\n")}
         </Scrollbar>
       </div>

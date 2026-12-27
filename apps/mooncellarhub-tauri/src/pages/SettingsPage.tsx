@@ -1,82 +1,106 @@
-import { Box, Button, SectionTitle, StatusBadge, ToggleSwitch } from "../mooncellar-ui";
+import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
+import { Box, Button, SectionTitle, Select, StatusBadge, ToggleSwitch } from "../mooncellar-ui";
 import type { TrayStatus } from "../types";
 
 export function SettingsPage({
+  locale,
   dataDir,
   gpu,
   tray,
   isTauri,
+  onChangeLocale,
   onSetCloseToTray,
   onQuit,
   onCopy,
   onBack,
 }: {
+  locale: Locale;
   dataDir: string;
   gpu: string;
   tray: TrayStatus;
   isTauri: boolean;
+  onChangeLocale: (next: Locale) => void;
   onSetCloseToTray: (closeToTray: boolean) => void;
   onQuit: () => void;
   onCopy: (text: string) => void;
   onBack: () => void;
 }) {
+  const { t } = useI18n();
   const exitOnClose = !tray.closeToTray;
 
   return (
     <>
       <Box>
         <div className="mc-row mc-row--between">
-          <SectionTitle>Настройки программы</SectionTitle>
+          <SectionTitle>{t("settings.title")}</SectionTitle>
           <Button kind="ghost" onClick={onBack}>
-            Назад
+            {t("common.back")}
           </Button>
         </div>
 
+        <div className="mch-field-col">
+          <span className="mch-list-row__title">{t("settings.languageTitle")}</span>
+          <Select
+            value={locale}
+            options={LOCALE_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+              sub: opt.sub,
+            }))}
+            placeholder={t("common.selectPlaceholder")}
+            searchPlaceholder={t("common.search")}
+            resetLabel={t("common.reset")}
+            emptyLabel={t("common.nothingFound")}
+            onChange={(value) => onChangeLocale(value as Locale)}
+          />
+          <p className="mc-caption">{t("settings.languageCaption")}</p>
+        </div>
+
         <div className="mc-row mc-row--between">
-          <span className="mch-list-row__title">Закрытие окна и системный трей</span>
+          <span className="mch-list-row__title">{t("settings.trayTitle")}</span>
           <StatusBadge tone={tray.available ? "positive" : "attention"}>
-            {tray.available ? "Системный трей активен" : "Системный трей недоступен"}
+            {tray.available ? t("settings.trayAvailable") : t("settings.trayUnavailable")}
           </StatusBadge>
         </div>
 
         <ToggleSwitch
-          label="Полностью закрывать приложение при нажатии на крестик (вместо сворачивания в трей)"
+          label={t("settings.exitOnCloseLabel")}
           checked={exitOnClose}
           onChange={(nextExitOnClose) => onSetCloseToTray(!nextExitOnClose)}
         />
 
         <p className="mc-caption">
           {!tray.available
-            ? "Системный трей недоступен в текущем окружении, поэтому закрытие окна всегда завершает программу. Выбранный режим сохранится для сессий с треем."
+            ? t("settings.trayUnavailableHint")
             : exitOnClose
-              ? "Сейчас нажатие на крестик полностью завершает работу MoonCellarHub и убирает иконку из трея."
-              : "Сейчас нажатие на крестик закрывает окно, а иконка MoonCellarHub остаётся в системном трее. Полностью выйти можно через пункт «Выход» в меню трея или кнопку ниже."}
+              ? t("settings.exitOnCloseHint")
+              : t("settings.minimizeToTrayHint")}
         </p>
 
         {isTauri && (
           <div className="mc-row">
             <Button kind="danger" onClick={onQuit}>
-              Выйти из программы
+              {t("settings.quitApp")}
             </Button>
           </div>
         )}
       </Box>
 
       <Box>
-        <SectionTitle>Данные и система</SectionTitle>
+        <SectionTitle>{t("settings.dataAndSystem")}</SectionTitle>
         <div className="mch-list">
           <div className="mch-list-row">
             <div className="mch-list-row__main">
-              <span className="mch-list-row__title">Каталог данных</span>
+              <span className="mch-list-row__title">{t("settings.dataDir")}</span>
               <span className="mch-list-row__sub">{dataDir}</span>
             </div>
             <Button kind="ghost" onClick={() => onCopy(dataDir)}>
-              Копировать путь
+              {t("settings.copyPath")}
             </Button>
           </div>
           <div className="mch-list-row">
             <div className="mch-list-row__main">
-              <span className="mch-list-row__title">Видеокарта</span>
+              <span className="mch-list-row__title">{t("settings.gpu")}</span>
               <span className="mch-list-row__sub">{gpu}</span>
             </div>
           </div>

@@ -18,11 +18,18 @@ const MENU_LAUNCHERS_HEADER_ID: &str = "tray-launchers-header";
 const MENU_LAUNCHERS_EMPTY_ID: &str = "tray-launchers-empty";
 const MENU_LAUNCHER_PREFIX: &str = "tray-launch:";
 
+static CURRENT_LANG_IS_RU: AtomicBool = AtomicBool::new(false);
+
+pub fn is_ru() -> bool {
+    CURRENT_LANG_IS_RU.load(Ordering::Acquire)
+}
+
 pub struct TrayState {
     available: AtomicBool,
     close_to_tray: AtomicBool,
     exiting: AtomicBool,
     launchers: Mutex<Vec<String>>,
+    language: Mutex<String>,
 }
 
 impl Default for TrayState {
@@ -32,6 +39,7 @@ impl Default for TrayState {
             close_to_tray: AtomicBool::new(true),
             exiting: AtomicBool::new(false),
             launchers: Mutex::new(Vec::new()),
+            language: Mutex::new("en".to_string()),
         }
     }
 }
@@ -51,6 +59,26 @@ impl TrayState {
 
     pub fn set_close_to_tray(&self, value: bool) {
         self.close_to_tray.store(value, Ordering::Release);
+    }
+
+    pub fn language(&self) -> String {
+        self.language
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| "en".to_string())
+    }
+
+    pub fn set_language(&self, raw: &str) -> &'static str {
+        let normalized = mooncellarhub_core::model::normalize_language(raw);
+        if let Ok(mut guard) = self.language.lock() {
+            *guard = normalized.to_string();
+        }
+        CURRENT_LANG_IS_RU.store(normalized == "ru", Ordering::Release);
+        normalized
+    }
+
+    pub fn is_ru(&self) -> bool {
+        self.language() == "ru"
     }
 
     pub fn mark_exiting(&self) {
@@ -74,6 +102,13 @@ impl TrayState {
             .lock()
             .ok()
             .and_then(|guard| guard.get(index).cloned())
+    }
+
+    pub fn launchers_snapshot(&self) -> Vec<String> {
+        self.launchers
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -136,13 +171,13 @@ pub fn request_quit(app: &AppHandle) {
     app.exit(0);
 }
 
-fn build_menu(app: &AppHandle, launchers: &[String]) -> tauri::Result<Menu<tauri::Wry>> {
+fn build_menu(app: &AppHandle, launchers: &[String], ru: bool) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
 
     let header = MenuItem::with_id(
         app,
         MENU_LAUNCHERS_HEADER_ID,
-        "Лаунчеры",
+        if ru { "Лаунчеры" } else { "Launchers" },
         false,
         None::<&str>,
     )?;
@@ -152,7 +187,7 @@ fn build_menu(app: &AppHandle, launchers: &[String]) -> tauri::Result<Menu<tauri
         let empty = MenuItem::with_id(
             app,
             MENU_LAUNCHERS_EMPTY_ID,
-            "Нет лаунчеров",
+            if ru { "Нет лаунчеров" } else { "No launchers" },
             false,
             None::<&str>,
         )?;
@@ -171,10 +206,28 @@ fn build_menu(app: &AppHandle, launchers: &[String]) -> tauri::Result<Menu<tauri
     }
 
     let sep_launchers = PredefinedMenuItem::separator(app)?;
-    let show_item = MenuItem::with_id(app, MENU_SHOW_ID, "Показать окно", true, None::<&str>)?;
-    let hide_item = MenuItem::with_id(app, MENU_HIDE_ID, "Свернуть в трей", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(
+        app,
+        MENU_SHOW_ID,
+        if ru { "Показать окно" } else { "Show window" },
+        true,
+        None::<&str>,
+    )?;
+    let hide_item = MenuItem::with_id(
+        app,
+        MENU_HIDE_ID,
+        if ru { "Свернуть в трей" } else { "Hide to tray" },
+        true,
+        None::<&str>,
+    )?;
     let sep_quit = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, "Выход", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(
+        app,
+        MENU_QUIT_ID,
+        if ru { "Выход" } else { "Quit" },
+        true,
+        None::<&str>,
+    )?;
 
     menu.append(&sep_launchers)?;
     menu.append(&show_item)?;
@@ -192,7 +245,7 @@ pub fn refresh_menu(app: &AppHandle, launchers: Vec<String>) {
         return;
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        match build_menu(app, &launchers) {
+        match build_menu(app, &launchers, state.is_ru()) {
             Ok(menu) => {
                 if let Err(err) = tray.set_menu(Some(menu)) {
                     eprintln!("MoonCellarHub: failed to update tray menu: {err}");
@@ -205,8 +258,16 @@ pub fn refresh_menu(app: &AppHandle, launchers: Vec<String>) {
     }
 }
 
-fn build_tray(app: &App, launchers: &[String]) -> tauri::Result<()> {
-    let menu = build_menu(app.handle(), launchers)?;
+pub fn refresh_language(app: &AppHandle, raw_lang: &str) -> &'static str {
+    let state = app.state::<TrayState>();
+    let normalized = state.set_language(raw_lang);
+    let launchers = state.launchers_snapshot();
+    refresh_menu(app, launchers);
+    normalized
+}
+
+fn build_tray(app: &App, launchers: &[String], ru: bool) -> tauri::Result<()> {
+    let menu = build_menu(app.handle(), launchers, ru)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("MoonCellarHub")
@@ -262,12 +323,15 @@ pub fn setup(app: &App) -> bool {
     let state = app.state::<TrayState>();
     let paths = mooncellarhub_core::HubPaths::detect();
     match mooncellarhub_core::store::load_app_config(&paths) {
-        Ok(cfg) => state.set_close_to_tray(cfg.close_to_tray),
+        Ok(cfg) => {
+            state.set_close_to_tray(cfg.close_to_tray);
+            state.set_language(&cfg.language);
+        }
         Err(err) => eprintln!("MoonCellarHub: failed to load app_config.json: {err}"),
     }
     let launchers = crate::load_launcher_names();
     state.set_launchers(launchers.clone());
-    match build_tray(app, &launchers) {
+    match build_tray(app, &launchers, state.is_ru()) {
         Ok(()) => {
             state.set_available(true);
             if !start_in_background() {
@@ -363,5 +427,20 @@ mod tests {
         assert_eq!(state.launcher_at(0).as_deref(), Some("Cyberpunk 2077"));
         assert_eq!(state.launcher_at(1).as_deref(), Some("Hades II"));
         assert_eq!(state.launcher_at(2), None);
+    }
+
+    #[test]
+    fn tray_state_language_defaults_to_en_and_normalizes() {
+        let state = TrayState::default();
+        assert_eq!(state.language(), "en");
+        assert!(!state.is_ru());
+
+        assert_eq!(state.set_language("ru"), "ru");
+        assert_eq!(state.language(), "ru");
+        assert!(state.is_ru());
+
+        assert_eq!(state.set_language("de"), "en");
+        assert_eq!(state.language(), "en");
+        assert!(!state.is_ru());
     }
 }

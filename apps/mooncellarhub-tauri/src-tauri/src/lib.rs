@@ -95,6 +95,7 @@ struct SystemInfoDto {
 #[serde(rename_all = "camelCase")]
 struct AppStateDto {
     data_dir: String,
+    language: String,
     launchers: Vec<Launcher>,
     launcher_icons: HashMap<String, String>,
     settings_catalog: Vec<SettingGroup>,
@@ -212,6 +213,14 @@ fn paths_or_err() -> Result<HubPaths, String> {
     mooncellarhub_core::bootstrap().map_err(|e| e.to_string())
 }
 
+fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
+    if tray::is_ru() {
+        ru
+    } else {
+        en
+    }
+}
+
 pub(crate) fn load_launcher_names() -> Vec<String> {
     let Ok(paths) = paths_or_err() else {
         return Vec::new();
@@ -228,7 +237,13 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
     let launcher = launchers
         .iter()
         .find(|l| l.name == name)
-        .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
+        .ok_or_else(|| {
+            if tray::is_ru() {
+                format!("Лаунчер {name} не найден")
+            } else {
+                format!("Launcher {name} not found")
+            }
+        })?;
     let cmd = command::build(launcher, &paths);
     reporter.log(&format!("$ {cmd}"));
     let mut child_cmd = std::process::Command::new("bash");
@@ -236,8 +251,18 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
     shell::clean_host_command(&mut child_cmd);
     child_cmd
         .spawn()
-        .map_err(|e| format!("Не удалось запустить {name}: {e}"))?;
-    Ok(format!("Запущен {name}"))
+        .map_err(|e| {
+            if tray::is_ru() {
+                format!("Не удалось запустить {name}: {e}")
+            } else {
+                format!("Failed to launch {name}: {e}")
+            }
+        })?;
+    Ok(if tray::is_ru() {
+        format!("Запущен {name}")
+    } else {
+        format!("Launched {name}")
+    })
 }
 
 fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), String> {
@@ -328,9 +353,12 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let umu_status = umu::status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
+        let cfg = store::load_app_config(&paths).unwrap_or_default();
+        let language = mooncellarhub_core::model::normalize_language(&cfg.language).to_string();
 
         Ok::<_, String>(AppStateDto {
             data_dir: paths.root().display().to_string(),
+            language,
             launchers,
             launcher_icons,
             settings_catalog,
@@ -383,7 +411,12 @@ async fn save_launcher(
         store::sort_launchers(&mut launchers);
         store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
-        Ok::<_, String>((format!("{name} сохранён"), names))
+        let msg = if tray::is_ru() {
+            format!("{name} сохранён")
+        } else {
+            format!("{name} saved")
+        };
+        Ok::<_, String>((msg, names))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -412,7 +445,12 @@ async fn delete_launcher(
         }
         store::sort_launchers(&mut launchers);
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
-        Ok::<_, String>((format!("{name} удалён"), names))
+        let msg = if tray::is_ru() {
+            format!("{name} удалён")
+        } else {
+            format!("{name} deleted")
+        };
+        Ok::<_, String>((msg, names))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -442,15 +480,29 @@ async fn generate_launchers(
                 let launcher = launchers
                     .iter()
                     .find(|l| l.name == name)
-                    .ok_or_else(|| format!("Лаунчер {name} не найден"))?;
+                    .ok_or_else(|| {
+                        if tray::is_ru() {
+                            format!("Лаунчер {name} не найден")
+                        } else {
+                            format!("Launcher {name} not found")
+                        }
+                    })?;
                 launcher_ops::generate(&paths, launcher, gen_kind, &icons, &reporter)
                     .map_err(|e| e.to_string())?;
-                Ok(format!("Сгенерировано для {name}"))
+                Ok(if tray::is_ru() {
+                    format!("Сгенерировано для {name}")
+                } else {
+                    format!("Generated for {name}")
+                })
             }
             None => {
                 let count = launcher_ops::generate_all(&paths, &launchers, gen_kind, &icons, &reporter)
                     .map_err(|e| e.to_string())?;
-                Ok(format!("Сгенерировано для {count} лаунчеров"))
+                Ok(if tray::is_ru() {
+                    format!("Сгенерировано для {count} лаунчеров")
+                } else {
+                    format!("Generated for {count} launchers")
+                })
             }
         }
     })
@@ -471,7 +523,7 @@ async fn update_settings_catalog(app: AppHandle) -> Result<String, String> {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         update::update_settings(&paths, &reporter).map_err(|e| e.to_string())?;
-        Ok("Каталог настроек обновлён".to_string())
+        Ok(tr("Settings catalog updated", "Каталог настроек обновлён").to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -484,7 +536,11 @@ async fn install_git_package(app: AppHandle, name: String) -> Result<String, Str
         let reporter = TauriReporter { app };
         let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
         packages::install_named_git(&paths, &pkgs, &name, &reporter).map_err(|e| e.to_string())?;
-        Ok(format!("{name} установлен"))
+        Ok(if tray::is_ru() {
+            format!("{name} установлен")
+        } else {
+            format!("{name} installed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -499,8 +555,18 @@ async fn fetch_package_releases(app: AppHandle, name: String) -> Result<Vec<Rele
         let pkg = pkgs
             .release
             .get(&name)
-            .ok_or_else(|| format!("Пакет {name} не найден"))?;
-        reporter.log(&format!("Загрузка релизов {}/{}", pkg.author, pkg.git_name));
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Пакет {name} не найден")
+                } else {
+                    format!("Package {name} not found")
+                }
+            })?;
+        reporter.log(&if tray::is_ru() {
+            format!("Загрузка релизов {}/{}", pkg.author, pkg.git_name)
+        } else {
+            format!("Fetching releases {}/{}", pkg.author, pkg.git_name)
+        });
         let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
             .map_err(|e| e.to_string())?;
         Ok(assets
@@ -531,7 +597,11 @@ async fn install_release_package(
         };
         packages::install_named_release(&paths, &pkgs, &name, &rel, &reporter)
             .map_err(|e| e.to_string())?;
-        Ok(format!("{name} установлен"))
+        Ok(if tray::is_ru() {
+            format!("{name} установлен")
+        } else {
+            format!("{name} installed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -547,12 +617,24 @@ async fn install_latest_package(app: AppHandle, name: String) -> Result<String, 
             .release
             .get(&name)
             .cloned()
-            .ok_or_else(|| format!("Пакет {name} не найден"))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Пакет {name} не найден")
+                } else {
+                    format!("Package {name} not found")
+                }
+            })?;
         let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
             .map_err(|e| e.to_string())?;
         let asset = assets
             .first()
-            .ok_or_else(|| format!("Релизы для {name} не найдены"))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Релизы для {name} не найдены")
+                } else {
+                    format!("No releases found for {name}")
+                }
+            })?;
         packages::install_named_release(&paths, &pkgs, &name, asset, &reporter)
             .map_err(|e| e.to_string())?;
         if name == "GE-Wine" {
@@ -560,10 +642,17 @@ async fn install_latest_package(app: AppHandle, name: String) -> Result<String, 
                 let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
                 list_push(&mut lists, "proton", &runner.name, &runner.path);
                 store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-                reporter.log("GE-Wine добавлен в список раннеров");
+                reporter.log(tr(
+                    "GE-Wine added to runners list",
+                    "GE-Wine добавлен в список раннеров",
+                ));
             }
         }
-        Ok(format!("{name} установлен"))
+        Ok(if tray::is_ru() {
+            format!("{name} установлен")
+        } else {
+            format!("{name} installed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -594,7 +683,11 @@ async fn prefix_create(
         };
         list_push(&mut lists, &kind, &label, &prefix);
         store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(format!("Префикс {label} создан"))
+        Ok(if tray::is_ru() {
+            format!("Префикс {label} создан")
+        } else {
+            format!("Prefix {label} created")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -607,7 +700,11 @@ async fn prefix_delete(kind: String, index: usize, remove_dir: bool) -> Result<S
         let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
         let list = lists.list_mut(&kind);
         if index >= list.len() {
-            return Err(format!("Префикс #{} не существует", index + 1));
+            return Err(if tray::is_ru() {
+                format!("Префикс #{} не существует", index + 1)
+            } else {
+                format!("Prefix #{} does not exist", index + 1)
+            });
         }
         let removed = list.remove(index);
         if remove_dir {
@@ -617,7 +714,11 @@ async fn prefix_delete(kind: String, index: usize, remove_dir: bool) -> Result<S
             }
         }
         store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(format!("Префикс {} удалён", removed.name))
+        Ok(if tray::is_ru() {
+            format!("Префикс {} удалён", removed.name)
+        } else {
+            format!("Prefix {} deleted", removed.name)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -636,7 +737,11 @@ async fn prefix_run(
         let reporter = TauriReporter { app };
         let full = wine::prefix_command(&paths, &kind, &prefix, &runner, &command);
         run_streaming(&full, &reporter)?;
-        Ok(format!("Команда {command} завершена"))
+        Ok(if tray::is_ru() {
+            format!("Команда {command} завершена")
+        } else {
+            format!("Command {command} finished")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -655,7 +760,7 @@ async fn run_winetricks(
         let reporter = TauriReporter { app };
         let full = wine::winetricks_command(&paths, &kind, &prefix, &runner, &args);
         run_streaming(&full, &reporter)?;
-        Ok("winetricks завершён".to_string())
+        Ok(tr("winetricks finished", "winetricks завершён").to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -685,7 +790,7 @@ async fn install_dxvk(app: AppHandle, prefix: String, runner: String, git: bool)
             wine::dxvk_release_command(&paths, &prefix, &runner)
         };
         run_streaming(&full, &reporter)?;
-        Ok("DXVK установлен в префикс".to_string())
+        Ok(tr("DXVK installed into prefix", "DXVK установлен в префикс").to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -715,7 +820,7 @@ async fn install_vkd3d(app: AppHandle, prefix: String, runner: String, git: bool
             wine::vkd3d_release_command(&paths, &prefix)
         };
         run_streaming(&full, &reporter)?;
-        Ok("VKD3D установлен в префикс".to_string())
+        Ok(tr("VKD3D installed into prefix", "VKD3D установлен в префикс").to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -728,7 +833,11 @@ async fn runner_add(kind: String, name: String, path: String) -> Result<String, 
         let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
         list_push(&mut lists, &kind, &name, &path);
         store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(format!("Раннер {name} добавлен"))
+        Ok(if tray::is_ru() {
+            format!("Раннер {name} добавлен")
+        } else {
+            format!("Runner {name} added")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -741,7 +850,11 @@ async fn runner_delete(kind: String, index: usize, remove_dir: bool) -> Result<S
         let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
         let list = lists.list_mut(&kind);
         if index >= list.len() {
-            return Err(format!("Раннер #{} не существует", index + 1));
+            return Err(if tray::is_ru() {
+                format!("Раннер #{} не существует", index + 1)
+            } else {
+                format!("Runner #{} does not exist", index + 1)
+            });
         }
         let removed = list.remove(index);
         if remove_dir {
@@ -751,7 +864,11 @@ async fn runner_delete(kind: String, index: usize, remove_dir: bool) -> Result<S
             }
         }
         store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(format!("Раннер {} удалён", removed.name))
+        Ok(if tray::is_ru() {
+            format!("Раннер {} удалён", removed.name)
+        } else {
+            format!("Runner {} deleted", removed.name)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -809,13 +926,29 @@ async fn legendary_action(
             "fix_saves" => legendary::Action::FixSaves,
             "eos_update" => legendary::Action::EosUpdate,
             "eos_remove" => legendary::Action::EosRemove,
-            _ => return Err(format!("Неизвестное действие legendary: {kind}")),
+            _ => {
+                return Err(if tray::is_ru() {
+                    format!("Неизвестное действие legendary: {kind}")
+                } else {
+                    format!("Unknown legendary action: {kind}")
+                })
+            }
         };
         let cmd = action
             .command()
-            .ok_or_else(|| format!("Не хватает аргументов для {}", action.label()))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Не хватает аргументов для {}", action.label())
+                } else {
+                    format!("Missing arguments for {}", action.label())
+                }
+            })?;
         run_streaming(&cmd, &reporter)?;
-        Ok(format!("{} завершено", action.label()))
+        Ok(if tray::is_ru() {
+            format!("{} завершено", action.label())
+        } else {
+            format!("{} completed", action.label())
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -848,7 +981,11 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
             }
         }
     }
-    Err("Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)".to_string())
+    Err(tr(
+        "No system clipboard tool found (wl-copy / xclip / xsel)",
+        "Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)",
+    )
+    .to_string())
 }
 
 #[tauri::command]
@@ -924,7 +1061,11 @@ async fn set_launcher_icon_url(name: String, url: String) -> Result<String, Stri
     tauri::async_runtime::spawn_blocking(move || {
         let name = name.trim();
         if name.is_empty() {
-            return Err("Сначала укажите название лаунчера".to_string());
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
         }
         let paths = paths_or_err()?;
         launcher_ops::remove_icons_for(&paths, name);
@@ -938,9 +1079,19 @@ async fn set_launcher_icon_url(name: String, url: String) -> Result<String, Stri
             url
         ));
         if !out.ok() {
-            return Err(format!("Не удалось скачать иконку: {}", out.error_line()));
+            return Err(if tray::is_ru() {
+                format!("Не удалось скачать иконку: {}", out.error_line())
+            } else {
+                format!("Failed to download icon: {}", out.error_line())
+            });
         }
-        read_icon_data_url(&dest).ok_or_else(|| "Иконка скачана, но не читается".to_string())
+        read_icon_data_url(&dest).ok_or_else(|| {
+            tr(
+                "Icon was downloaded, but could not be read",
+                "Иконка скачана, но не читается",
+            )
+            .to_string()
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -951,11 +1102,19 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
     tauri::async_runtime::spawn_blocking(move || {
         let name = name.trim();
         if name.is_empty() {
-            return Err("Сначала укажите название лаунчера".to_string());
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
         }
         let src = std::path::Path::new(file_path.trim());
         if !src.is_file() {
-            return Err(format!("Файл не найден: {}", src.display()));
+            return Err(if tray::is_ru() {
+                format!("Файл не найден: {}", src.display())
+            } else {
+                format!("File not found: {}", src.display())
+            });
         }
         let paths = paths_or_err()?;
         let ext = src
@@ -979,7 +1138,13 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
                 return Err(err.to_string());
             }
         }
-        read_icon_data_url(&dest).ok_or_else(|| "Файл скопирован, но не читается".to_string())
+        read_icon_data_url(&dest).ok_or_else(|| {
+            tr(
+                "File was copied, but could not be read",
+                "Файл скопирован, но не читается",
+            )
+            .to_string()
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1010,17 +1175,41 @@ fn set_close_to_tray(
 }
 
 #[tauri::command]
+fn get_language(state: tauri::State<'_, tray::TrayState>) -> String {
+    state.language()
+}
+
+#[tauri::command]
+fn set_language(app: AppHandle, language: String) -> Result<String, String> {
+    let paths = paths_or_err()?;
+    let normalized = mooncellarhub_core::model::normalize_language(&language).to_string();
+    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+    cfg.language = normalized.clone();
+    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+    tray::refresh_language(&app, &normalized);
+    Ok(normalized)
+}
+
+#[tauri::command]
 fn hide_to_tray(
     app: AppHandle,
     state: tauri::State<'_, tray::TrayState>,
 ) -> Result<(), String> {
     if !state.is_available() {
-        return Err("Системный трей недоступен в текущем окружении".to_string());
+        return Err(tr(
+            "System tray is unavailable in the current environment",
+            "Системный трей недоступен в текущем окружении",
+        )
+        .to_string());
     }
     if tray::hide_main_window(&app) {
         Ok(())
     } else {
-        Err("Не удалось скрыть окно в трей".to_string())
+        Err(tr(
+            "Failed to hide window to tray",
+            "Не удалось скрыть окно в трей",
+        )
+        .to_string())
     }
 }
 
@@ -1036,7 +1225,11 @@ async fn umu_install(app: AppHandle, force: bool) -> Result<String, String> {
         let reporter = TauriReporter { app };
         let ver = umu::install_or_update_umu(&paths, force, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        Ok(format!("umu-run {ver} установлен"))
+        Ok(if tray::is_ru() {
+            format!("umu-run {ver} установлен")
+        } else {
+            format!("umu-run {ver} installed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1049,7 +1242,11 @@ async fn umu_install_components(app: AppHandle, force: bool) -> Result<String, S
         let reporter = TauriReporter { app };
         let ver = umu::install_or_update_components(&paths, force, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        Ok(format!("Компоненты EAC/BattlEye {ver} установлены"))
+        Ok(if tray::is_ru() {
+            format!("Компоненты EAC/BattlEye {ver} установлены")
+        } else {
+            format!("EAC/BattlEye components {ver} installed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1061,7 +1258,11 @@ async fn umu_setup_all(app: AppHandle, force: bool) -> Result<String, String> {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let summary = umu::setup_all(&paths, force, &reporter).map_err(|e| format!("{e:#}"))?;
-        Ok(format!("UMU готов: {summary}"))
+        Ok(if tray::is_ru() {
+            format!("UMU готов: {summary}")
+        } else {
+            format!("UMU ready: {summary}")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1072,7 +1273,13 @@ async fn umu_fetch_proton_releases(source: String) -> Result<Vec<umu::ProtonRele
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let src = umu::ProtonSource::parse(&source)
-            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Неизвестный источник Proton: {source}")
+                } else {
+                    format!("Unknown Proton source: {source}")
+                }
+            })?;
         umu::fetch_proton_releases(&paths, src).map_err(|e| format!("{e:#}"))
     })
     .await
@@ -1085,10 +1292,20 @@ async fn umu_install_proton_latest(app: AppHandle, source: String) -> Result<Str
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let src = umu::ProtonSource::parse(&source)
-            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Неизвестный источник Proton: {source}")
+                } else {
+                    format!("Unknown Proton source: {source}")
+                }
+            })?;
         let tool = umu::install_proton_latest(&paths, src, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        Ok(format!("{} установлен", tool.name))
+        Ok(if tray::is_ru() {
+            format!("{} установлен", tool.name)
+        } else {
+            format!("{} installed", tool.name)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1105,10 +1322,20 @@ async fn umu_install_proton_release(
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let src = umu::ProtonSource::parse(&source)
-            .ok_or_else(|| format!("Неизвестный источник Proton: {source}"))?;
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    format!("Неизвестный источник Proton: {source}")
+                } else {
+                    format!("Unknown Proton source: {source}")
+                }
+            })?;
         let tool = umu::install_proton_release(&paths, src, &release, as_latest, &reporter)
             .map_err(|e| format!("{e:#}"))?;
-        Ok(format!("{} установлен", tool.name))
+        Ok(if tray::is_ru() {
+            format!("{} установлен", tool.name)
+        } else {
+            format!("{} installed", tool.name)
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1119,7 +1346,11 @@ async fn umu_remove_proton(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let name = umu::remove_proton_tool(&paths, &path).map_err(|e| format!("{e:#}"))?;
-        Ok(format!("{name} удалён"))
+        Ok(if tray::is_ru() {
+            format!("{name} удалён")
+        } else {
+            format!("{name} removed")
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1156,14 +1387,25 @@ async fn faugus_import_games(
             .map_err(|e| format!("{e:#}"))?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
-        let summary = format!(
-            "Импорт из Faugus: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
-            report.imported,
-            report.updated,
-            report.skipped,
-            report.icons_copied,
-            report.prefixes_added
-        );
+        let summary = if tray::is_ru() {
+            format!(
+                "Импорт из Faugus: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        } else {
+            format!(
+                "Faugus import: added {}, updated {}, skipped {}, icons {}, prefixes {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        };
         Ok::<_, String>((summary, names))
     })
     .await
@@ -1199,15 +1441,27 @@ async fn legacy_import_hlu(
             .map_err(|e| format!("{e:#}"))?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
-        let summary = format!(
-            "Импорт из HLU: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
-            report.imported,
-            report.updated,
-            report.skipped,
-            report.icons_copied,
-            report.prefixes_added,
-            report.runners_added
-        );
+        let summary = if tray::is_ru() {
+            format!(
+                "Импорт из HLU: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added,
+                report.runners_added
+            )
+        } else {
+            format!(
+                "HLU import: added {}, updated {}, skipped {}, icons {}, prefixes {}, runners {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added,
+                report.runners_added
+            )
+        };
         Ok::<_, String>((summary, names))
     })
     .await
@@ -1258,6 +1512,8 @@ pub fn run() {
             legendary_action,
             tray_status,
             set_close_to_tray,
+            get_language,
+            set_language,
             hide_to_tray,
             quit_app,
             umu_install,

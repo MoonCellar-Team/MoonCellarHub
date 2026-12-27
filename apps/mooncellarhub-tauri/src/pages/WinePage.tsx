@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { Box, Button, Input, Scrollbar, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
 import type { PrefixLists, ProtonRelease, UmuStatus } from "../types";
 
@@ -54,6 +55,7 @@ export function WinePage({
   onUmuRemoveProton: (path: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
+  const { t } = useI18n();
   const [kindIdx, setKindIdx] = useState(0);
   const kind = kindIdx === 0 ? "wine" : kindIdx === 1 ? "proton" : "umu";
   const prefixList = kind === "wine" ? prefixes.wine : prefixes.proton;
@@ -85,7 +87,7 @@ export function WinePage({
       const list = await onUmuFetchProtonReleases(sourceId);
       setProtonReleases((prev) => ({ ...prev, [sourceId]: list }));
     } catch (err) {
-      onNotify("Proton релизы", String(err));
+      onNotify(t("wine.protonReleasesToast"), String(err));
     } finally {
       setLoadingReleases(false);
     }
@@ -94,33 +96,33 @@ export function WinePage({
   return (
     <Box>
       <div className="mc-row mc-row--between">
-        <SectionTitle>Префиксы, раннеры и UMU</SectionTitle>
+        <SectionTitle>{t("wine.title")}</SectionTitle>
         <Segmented items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />
       </div>
 
       {kind === "umu" && (
         <>
-          <SectionTitle>UMU Runtime и античит-компоненты</SectionTitle>
+          <SectionTitle>{t("wine.umuSection")}</SectionTitle>
           <div className="mch-list">
             <div className="mch-list-row">
               <div className="mch-list-row__main">
                 <div className="mc-row">
                   <span className="mch-list-row__title">umu-run</span>
                   <StatusBadge tone={umu.installed ? "positive" : "attention"}>
-                    {umu.installed ? umu.umuVersion || "установлен" : "не установлен"}
+                    {umu.installed ? umu.umuVersion || t("common.installed") : t("common.notInstalled")}
                   </StatusBadge>
-                  {umu.managed && <StatusBadge tone="accent">встроенный</StatusBadge>}
+                  {umu.managed && <StatusBadge tone="accent">{t("wine.managed")}</StatusBadge>}
                 </div>
                 <span className="mch-list-row__sub">
-                  {umu.umuPath || "Скачается автоматически при установке"}
+                  {umu.umuPath || t("wine.umuDownloadHint")}
                 </span>
               </div>
               <div className="mc-row">
                 <Button kind="accent" onClick={() => onUmuInstall(false)} disabled={busy}>
-                  {umu.managed ? "Обновить umu-run" : "Установить umu-run"}
+                  {umu.managed ? t("wine.umuUpdate") : t("wine.umuInstall")}
                 </Button>
                 <Button kind="ghost" onClick={() => onUmuSetupAll(false)} disabled={busy}>
-                  Установить всё
+                  {t("wine.umuInstallAll")}
                 </Button>
               </div>
             </div>
@@ -128,28 +130,28 @@ export function WinePage({
             <div className="mch-list-row">
               <div className="mch-list-row__main">
                 <div className="mc-row">
-                  <span className="mch-list-row__title">EAC и BattlEye runtime</span>
+                  <span className="mch-list-row__title">{t("wine.anticheatTitle")}</span>
                   <StatusBadge tone={umu.eacInstalled ? "positive" : "attention"}>
-                    EAC: {umu.eacInstalled ? "OK" : "нет"}
+                    EAC: {umu.eacInstalled ? "OK" : t("wine.missing")}
                   </StatusBadge>
                   <StatusBadge tone={umu.beInstalled ? "positive" : "attention"}>
-                    BattlEye: {umu.beInstalled ? "OK" : "нет"}
+                    BattlEye: {umu.beInstalled ? "OK" : t("wine.missing")}
                   </StatusBadge>
                   {umu.componentsVersion && <StatusBadge>{umu.componentsVersion}</StatusBadge>}
                 </div>
                 <span className="mch-list-row__sub">
-                  Подключаются автоматически при запуске игр
+                  {t("wine.anticheatHint")}
                 </span>
               </div>
               <Button onClick={() => onUmuInstallComponents(false)} disabled={busy}>
-                {umu.eacInstalled && umu.beInstalled ? "Обновить EAC/BE" : "Установить EAC/BE"}
+                {umu.eacInstalled && umu.beInstalled ? t("wine.anticheatUpdate") : t("wine.anticheatInstall")}
               </Button>
             </div>
           </div>
 
-          <SectionTitle>Менеджер версий Proton ({umu.protonTools.length})</SectionTitle>
+          <SectionTitle>{t("wine.protonManagerTitle", { count: umu.protonTools.length })}</SectionTitle>
           <p className="mc-caption">
-            Каталог установки: <code>{umu.compatibilityDir}</code>
+            {t("wine.installDirLabel")} <code>{umu.compatibilityDir}</code>
           </p>
 
           <div className="mc-row">
@@ -160,7 +162,7 @@ export function WinePage({
                 onClick={() => onUmuInstallProtonLatest(src.id)}
                 disabled={busy}
               >
-                Обновить {src.latestName}
+                {t("wine.updateLatest", { name: src.latestName })}
               </Button>
             ))}
           </div>
@@ -175,7 +177,9 @@ export function WinePage({
               onClick={() => loadProtonReleases(activeProtonSource.id)}
               disabled={busy || loadingReleases}
             >
-              {loadingReleases ? "Загрузка..." : `Показать релизы ${activeProtonSource.label}`}
+              {loadingReleases
+                ? t("common.loading")
+                : t("wine.showReleases", { label: activeProtonSource.label })}
             </Button>
           </div>
 
@@ -186,7 +190,7 @@ export function WinePage({
                   <div className="mch-list-row__main">
                     <div className="mc-row">
                       <span className="mch-list-row__title">{rel.tag}</span>
-                      {rel.installed && <StatusBadge tone="positive">установлен</StatusBadge>}
+                      {rel.installed && <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>}
                     </div>
                     <span className="mch-list-row__sub">{rel.assetName}</span>
                   </div>
@@ -195,14 +199,14 @@ export function WinePage({
                       onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, false)}
                       disabled={busy}
                     >
-                      Установить
+                      {t("common.install")}
                     </Button>
                     <Button
                       kind="ghost"
                       onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, true)}
                       disabled={busy}
                     >
-                      Как Latest
+                      {t("wine.asLatest")}
                     </Button>
                   </div>
                 </div>
@@ -212,8 +216,7 @@ export function WinePage({
 
           {umu.protonTools.length === 0 ? (
             <p className="mc-caption">
-              Установленные сборки Proton не найдены. Нажмите «Обновить Proton-GE Latest» или
-              «Proton-CachyOS Latest» выше.
+              {t("wine.noProtonTools")}
             </p>
           ) : (
             <div className="mch-list">
@@ -226,7 +229,7 @@ export function WinePage({
                         {tool.source}
                       </StatusBadge>
                       {activeRunner === tool.path && (
-                        <StatusBadge tone="positive">активный для префиксов</StatusBadge>
+                        <StatusBadge tone="positive">{t("wine.activeForPrefixes")}</StatusBadge>
                       )}
                     </div>
                     <span className="mch-list-row__sub">{tool.path}</span>
@@ -236,7 +239,7 @@ export function WinePage({
                       kind={activeRunner === tool.path ? "accent" : "default"}
                       onClick={() => setSelectedUmuProton(tool.path)}
                     >
-                      Выбрать
+                      {t("common.select")}
                     </Button>
                     {tool.removable && (
                       <Button
@@ -244,7 +247,7 @@ export function WinePage({
                         onClick={() => onUmuRemoveProton(tool.path)}
                         disabled={busy}
                       >
-                        Удалить
+                        {t("common.delete")}
                       </Button>
                     )}
                   </div>
@@ -255,9 +258,9 @@ export function WinePage({
         </>
       )}
 
-      <SectionTitle>Создать префикс ({kind})</SectionTitle>
+      <SectionTitle>{t("wine.createPrefixTitle", { kind })}</SectionTitle>
       <div className="mch-grid-2">
-        <Input value={newPrefixName} onChange={setNewPrefixName} placeholder="Имя префикса" />
+        <Input value={newPrefixName} onChange={setNewPrefixName} placeholder={t("wine.prefixNamePlaceholder")} />
         <Input value={newPrefixPath} onChange={setNewPrefixPath} placeholder="/path/to/prefix" />
       </div>
       <div className="mc-row">
@@ -277,24 +280,24 @@ export function WinePage({
             setNewPrefixPath("");
           }}
         >
-          Создать префикс
+          {t("wine.createPrefixBtn")}
         </Button>
       </div>
 
-      <SectionTitle>Префиксы ({prefixList.length})</SectionTitle>
+      <SectionTitle>{t("wine.prefixesTitle", { count: prefixList.length })}</SectionTitle>
       <div className="mch-grid-2">
         <Input
           value={customCmd}
           onChange={setCustomCmd}
-          placeholder="Команда, .exe или .reg (например winecfg)"
+          placeholder={t("wine.commandPlaceholder")}
         />
         <Input
           value={winetricksArgs}
           onChange={setWinetricksArgs}
           placeholder={
             kind === "umu"
-              ? "Аргументы winetricks (если пусто — откроется окно)"
-              : "Аргументы winetricks (например dxvk corefonts)"
+              ? t("wine.winetricksUmuPlaceholder")
+              : t("wine.winetricksPlaceholder")
           }
         />
       </div>
@@ -314,7 +317,7 @@ export function WinePage({
       )}
 
       {prefixList.length === 0 ? (
-        <p className="mc-caption">Префиксов {kind} пока нет.</p>
+        <p className="mc-caption">{t("wine.noPrefixes", { kind })}</p>
       ) : (
         <div className="mch-list">
           {prefixList.map((p, idx) => (
@@ -328,7 +331,7 @@ export function WinePage({
                   onClick={() => onPrefixRun(kind, p.path, activeRunner, customCmd)}
                   disabled={busy}
                 >
-                  Запустить
+                  {t("wine.runBtn")}
                 </Button>
                 <Button
                   onClick={() => onWinetricks(kind, p.path, activeRunner, winetricksArgs)}
@@ -351,7 +354,7 @@ export function WinePage({
                   onClick={() => onDeletePrefix(kind, idx, false)}
                   disabled={busy}
                 >
-                  Убрать
+                  {t("common.remove")}
                 </Button>
               </div>
             </div>
@@ -361,9 +364,9 @@ export function WinePage({
 
       {kind !== "umu" && (
         <>
-          <SectionTitle>Раннеры ({runnerList.length})</SectionTitle>
+          <SectionTitle>{t("wine.runnersTitle", { count: runnerList.length })}</SectionTitle>
           <div className="mch-grid-2">
-            <Input value={newRunnerName} onChange={setNewRunnerName} placeholder="Название раннера" />
+            <Input value={newRunnerName} onChange={setNewRunnerName} placeholder={t("wine.runnerNamePlaceholder")} />
             <Input value={newRunnerPath} onChange={setNewRunnerPath} placeholder="/path/to/runner" />
           </div>
           <div className="mc-row">
@@ -376,7 +379,7 @@ export function WinePage({
                 setNewRunnerPath("");
               }}
             >
-              Добавить раннер
+              {t("wine.addRunnerBtn")}
             </Button>
           </div>
 
@@ -388,7 +391,7 @@ export function WinePage({
                   <span className="mch-list-row__sub">{r.path}</span>
                 </div>
                 <Button kind="danger" onClick={() => onDeleteRunner(kind, idx, false)} disabled={busy}>
-                  Удалить
+                  {t("common.delete")}
                 </Button>
               </div>
             ))}

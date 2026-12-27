@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { Box, Button, SectionTitle, StatusBadge } from "../mooncellar-ui";
 import type { PackagesFile, ReleaseAsset } from "../types";
 
@@ -19,6 +20,7 @@ export function PackagesPage({
   onFetchReleases: (name: string) => Promise<ReleaseAsset[]>;
   onInstallRelease: (name: string, asset: ReleaseAsset) => void;
 }) {
+  const { t } = useI18n();
   const [releases, setReleases] = useState<Record<string, ReleaseAsset[]>>({});
 
   const loadRel = async (name: string) => {
@@ -29,13 +31,13 @@ export function PackagesPage({
   return (
     <Box>
       <div className="mc-row mc-row--between">
-        <SectionTitle>Каталог и обновления</SectionTitle>
+        <SectionTitle>{t("packages.catalogTitle")}</SectionTitle>
         <Button kind="accent" onClick={onUpdateSettings} disabled={busy}>
-          Обновить каталог настроек
+          {t("packages.updateSettings")}
         </Button>
       </div>
 
-      <SectionTitle>Релизные пакеты (GitHub)</SectionTitle>
+      <SectionTitle>{t("packages.releaseTitle")}</SectionTitle>
       <div className="mch-list">
         {Object.entries(packages.release).map(([name, pkg]) => (
           <div key={name} className="mch-list-row">
@@ -63,17 +65,17 @@ export function PackagesPage({
             </div>
             <div className="mc-row">
               <Button onClick={() => loadRel(name)} disabled={busy}>
-                Релизы
+                {t("packages.releasesBtn")}
               </Button>
               <Button kind="accent" onClick={() => onInstallLatest(name)} disabled={busy}>
-                Установить последний
+                {t("packages.installLatest")}
               </Button>
             </div>
           </div>
         ))}
       </div>
 
-      <SectionTitle>Git-пакеты</SectionTitle>
+      <SectionTitle>{t("packages.gitTitle")}</SectionTitle>
       <div className="mch-list">
         {Object.entries(packages.git).map(([name, pkg]) => (
           <div key={name} className="mch-list-row">
@@ -82,7 +84,7 @@ export function PackagesPage({
               <span className="mch-list-row__sub">{pkg.url}</span>
             </div>
             <Button onClick={() => onInstallGit(name)} disabled={busy}>
-              Установить из git
+              {t("packages.installFromGit")}
             </Button>
           </div>
         ))}

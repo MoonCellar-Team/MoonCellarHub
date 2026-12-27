@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -34,6 +35,7 @@ export function SteamPage({
   onCopy: (text: string) => void;
   onInstallLuxtorpeda: () => void;
 }) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<LauncherSetting[]>([]);
   const [launchLine, setLaunchLine] = useState("%command%");
   const [filter, setFilter] = useState("");
@@ -59,31 +61,32 @@ export function SteamPage({
 
   return (
     <Box>
-      <SectionTitle>Конструктор параметров запуска Steam</SectionTitle>
+      <SectionTitle>{t("steam.title")}</SectionTitle>
       <p className="mc-caption">
-        Включайте нужные опции ниже — строка автоматически соберётся с <code>%command%</code>.
-        Скопируйте её в Steam: Свойства игры → Общие → Параметры запуска.
+        {t("steam.captionPrefix")}
+        <code>%command%</code>
+        {t("steam.captionSuffix")}
       </p>
 
-      <CodeBox value={launchLine} onCopy={onCopy} copyLabel="Копировать" />
+      <CodeBox value={launchLine} onCopy={onCopy} copyLabel={t("common.copy")} />
 
       <div className="mc-row">
         <Button kind="ghost" onClick={() => setSelected([])} disabled={selected.length === 0}>
-          Сбросить выбор ({selected.length})
+          {t("steam.resetSelection", { count: selected.length })}
         </Button>
         <Button onClick={onInstallLuxtorpeda} disabled={busy}>
-          Установить Luxtorpeda
+          {t("steam.installLuxtorpeda")}
         </Button>
       </div>
 
       <div className="mc-row mc-row--between">
-        <SectionTitle>Опции для Steam ({selected.length} выбрано)</SectionTitle>
-        <Input value={filter} onChange={setFilter} placeholder="Поиск опции (gamemode, mangohud, gamescope...)" />
+        <SectionTitle>{t("steam.optionsTitle", { count: selected.length })}</SectionTitle>
+        <Input value={filter} onChange={setFilter} placeholder={t("steam.searchPlaceholder")} />
       </div>
 
       {catalog.length === 0 ? (
         <p className="mc-caption">
-          Каталог настроек пуст — обновите его на вкладке «Пакеты».
+          {t("steam.emptyCatalog")}
         </p>
       ) : (
         catalog.map((group) => {
@@ -137,7 +140,7 @@ export function SteamPage({
                     {enabled && inputBased && (
                       <Input
                         value={extractSettingInput(def, currentVal)}
-                        placeholder={def.defaultValue || "значение"}
+                        placeholder={def.defaultValue || t("common.valuePlaceholder")}
                         onChange={(raw) => setValue(def.name, buildSettingValue(def, raw))}
                       />
                     )}
@@ -150,19 +153,25 @@ export function SteamPage({
       )}
 
       <SectionTitle>
-        Обнаруженная библиотека Steam · Wine ({system.steamWine.length}) / Native ({system.steamNative.length})
+        {t("steam.libraryTitle", {
+          wineCount: system.steamWine.length,
+          nativeCount: system.steamNative.length,
+        })}
       </SectionTitle>
       <div className="mc-row">
-        <StatusBadge tone="accent">GPU: {system.gpu || "не определён"}</StatusBadge>
-        <StatusBadge>Proton сборок: {system.protonBuilds.length}</StatusBadge>
+        <StatusBadge tone="accent">GPU: {system.gpu || t("steam.gpuUnknown")}</StatusBadge>
+        <StatusBadge>{t("steam.protonBuildsCount", { count: system.protonBuilds.length })}</StatusBadge>
       </div>
 
       {system.steamWine.length > 0 && (
         <div className="mch-field-col">
-          <span className="mch-field-label">Выберите Steam-игру (Proton/Wine), чтобы скопировать путь к её префиксу:</span>
+          <span className="mch-field-label">{t("steam.selectGameLabel")}</span>
           <Select
             value={selectedGameId}
-            placeholder="— Выберите игру —"
+            placeholder={t("steam.selectGamePlaceholder")}
+            searchPlaceholder={t("common.search")}
+            resetLabel={t("common.reset")}
+            emptyLabel={t("common.nothingFound")}
             isWithReset
             onChange={setSelectedGameId}
             options={system.steamWine.map((g) => ({
@@ -172,7 +181,7 @@ export function SteamPage({
             }))}
           />
           {selectedWineGame && (
-            <CodeBox value={selectedWineGame.prefix} onCopy={onCopy} copyLabel="Копировать префикс" />
+            <CodeBox value={selectedWineGame.prefix} onCopy={onCopy} copyLabel={t("steam.copyPrefix")} />
           )}
         </div>
       )}

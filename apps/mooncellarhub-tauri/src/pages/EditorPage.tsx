@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -64,6 +65,7 @@ export function EditorPage({
   onIconUpdated: (name: string, dataUrl: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
+  const { t } = useI18n();
   const [preview, setPreview] = useState("");
   const [filter, setFilter] = useState("");
   const [localIconPath, setLocalIconPath] = useState("");
@@ -110,7 +112,7 @@ export function EditorPage({
 
   const applyLocalIcon = async () => {
     if (!draft.name.trim()) {
-      onNotify("Иконка", "Сначала введите название лаунчера");
+      onNotify(t("editor.iconToastTitle"), t("editor.iconEnterNameFirst"));
       return;
     }
     try {
@@ -121,10 +123,10 @@ export function EditorPage({
       );
       if (dataUrl) {
         onIconUpdated(draft.name.trim(), dataUrl);
-        onNotify("Иконка установлена", `Скопирована из ${localIconPath.trim()}`);
+        onNotify(t("editor.iconSetTitle"), t("editor.iconCopiedFrom", { path: localIconPath.trim() }));
       }
     } catch (err) {
-      onNotify("Ошибка иконки", String(err));
+      onNotify(t("editor.iconErrorTitle"), String(err));
     }
   };
 
@@ -137,10 +139,10 @@ export function EditorPage({
       const games = await invokeOrFallback<SgdbGame[]>("sgdb_search", { query: q.trim() }, () => []);
       setSgdbGames(games);
       if (games.length === 0) {
-        onNotify("SteamGridDB", "Игры по запросу не найдены");
+        onNotify("SteamGridDB", t("editor.sgdbNoGames"));
       }
     } catch (err) {
-      onNotify("Ошибка SteamGridDB", String(err));
+      onNotify(t("editor.sgdbErrorTitle"), String(err));
     } finally {
       setSgdbLoading(false);
     }
@@ -157,10 +159,10 @@ export function EditorPage({
       );
       setSgdbIcons(icons);
       if (icons.length === 0) {
-        onNotify("SteamGridDB", `Для «${game.name}» иконок не найдено`);
+        onNotify("SteamGridDB", t("editor.sgdbNoIcons", { name: game.name }));
       }
     } catch (err) {
-      onNotify("Ошибка SteamGridDB", String(err));
+      onNotify(t("editor.sgdbErrorTitle"), String(err));
     } finally {
       setSgdbLoading(false);
     }
@@ -168,7 +170,7 @@ export function EditorPage({
 
   const pickSgdbIcon = async (icon: SgdbIcon) => {
     if (!draft.name.trim()) {
-      onNotify("Иконка", "Сначала введите название лаунчера");
+      onNotify(t("editor.iconToastTitle"), t("editor.iconEnterNameFirst"));
       return;
     }
     setSgdbLoading(true);
@@ -180,11 +182,14 @@ export function EditorPage({
       );
       if (dataUrl) {
         onIconUpdated(draft.name.trim(), dataUrl);
-        onNotify("Иконка установлена", `Загружена с SteamGridDB для «${draft.name.trim()}»`);
+        onNotify(
+          t("editor.iconSetTitle"),
+          t("editor.sgdbDownloadedFor", { name: draft.name.trim() }),
+        );
         setSgdbOpen(false);
       }
     } catch (err) {
-      onNotify("Ошибка загрузки иконки", String(err));
+      onNotify(t("editor.iconDownloadErrorTitle"), String(err));
     } finally {
       setSgdbLoading(false);
     }
@@ -195,29 +200,29 @@ export function EditorPage({
       <Box>
         <div className="mc-row mc-row--between">
           <SectionTitle>
-            {previousName ? `Редактирование: ${previousName}` : "Новый лаунчер"}
+            {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
           </SectionTitle>
           <div className="mc-row">
             <Button kind="ghost" onClick={onCancel} disabled={busy}>
-              Отмена
+              {t("common.cancel")}
             </Button>
             <Button kind="accent" onClick={onSave} disabled={busy || !draft.name.trim()}>
-              Сохранить
+              {t("common.save")}
             </Button>
           </div>
         </div>
 
         <div className="mch-grid-2">
           <div className="mch-field-col">
-            <span className="mch-field-label">Название</span>
+            <span className="mch-field-label">{t("editor.nameLabel")}</span>
             <Input
               value={draft.name}
-              placeholder="Например, Cyberpunk 2077"
+              placeholder={t("editor.namePlaceholder")}
               onChange={(name) => onChange({ ...draft, name })}
             />
           </div>
           <div className="mch-field-col">
-            <span className="mch-field-label">Категория (для меню)</span>
+            <span className="mch-field-label">{t("editor.categoryLabel")}</span>
             <Input
               value={draft.info.category ?? ""}
               placeholder="Game"
@@ -226,7 +231,7 @@ export function EditorPage({
           </div>
         </div>
 
-        <SectionTitle>Иконка лаунчера</SectionTitle>
+        <SectionTitle>{t("editor.iconSection")}</SectionTitle>
         <div className="mc-row">
           {iconSrc ? (
             <img className="mch-icon-thumb mch-icon-thumb--lg" src={iconSrc} alt="" draggable={false} />
@@ -236,10 +241,10 @@ export function EditorPage({
           <Input
             value={localIconPath}
             onChange={setLocalIconPath}
-            placeholder="/path/to/icon.png или .ico"
+            placeholder={t("editor.iconPathPlaceholder")}
           />
           <Button onClick={applyLocalIcon} disabled={busy || !localIconPath.trim() || !draft.name.trim()}>
-            Из файла
+            {t("editor.iconFromFile")}
           </Button>
           <Button
             kind="accent"
@@ -255,11 +260,11 @@ export function EditorPage({
               }
             }}
           >
-            Найти на SteamGridDB
+            {t("editor.iconFindSgdb")}
           </Button>
         </div>
 
-        <SectionTitle>Тип запуска</SectionTitle>
+        <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
         <Segmented
           items={TYPES}
           current={typeIdx}
@@ -271,10 +276,10 @@ export function EditorPage({
           draft.info.type === "umu" ||
           draft.info.type === "linux") && (
           <div className="mch-field-col">
-            <span className="mch-field-label">Исполняемый файл</span>
+            <span className="mch-field-label">{t("editor.execLabel")}</span>
             <Input
               value={draft.info.exec ?? ""}
-              placeholder="/path/to/game.exe или /path/to/game.sh"
+              placeholder={t("editor.execPlaceholder")}
               onChange={(exec) => onChange({ ...draft, info: { ...draft.info, exec } })}
             />
           </div>
@@ -286,7 +291,7 @@ export function EditorPage({
           draft.info.type === "legendary") && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
-              <span className="mch-field-label">Префикс ({prefixKind})</span>
+              <span className="mch-field-label">{t("editor.prefixLabel", { kind: prefixKind })}</span>
               <Input
                 value={draft.info.prefix ?? ""}
                 placeholder="/path/to/prefix"
@@ -307,11 +312,11 @@ export function EditorPage({
             </div>
             <div className="mch-field-col">
               <span className="mch-field-label">
-                {isUmuRunner ? "Proton" : `Раннер (${prefixKind})`}
+                {isUmuRunner ? "Proton" : t("editor.runnerLabel", { kind: prefixKind })}
               </span>
               <Input
                 value={draft.info.runner ?? ""}
-                placeholder={isUmuRunner ? "Proton-CachyOS Latest или /path/to/Proton" : "wine или /path/to/proton"}
+                placeholder={isUmuRunner ? t("editor.umuProtonPlaceholder") : t("editor.runnerPlaceholder")}
                 onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
               />
               {isUmuRunner && protonTools.length > 0 && (
@@ -350,12 +355,12 @@ export function EditorPage({
                 <span className="mch-field-label">GAMEID (umu / protonfixes)</span>
                 <Input
                   value={draft.info.gameId ?? ""}
-                  placeholder="umu-default или slug игры"
+                  placeholder={t("editor.gameIdPlaceholder")}
                   onChange={(gameId) => onChange({ ...draft, info: { ...draft.info, gameId } })}
                 />
               </div>
               <div className="mch-field-col">
-                <span className="mch-field-label">Магазин (необязательно)</span>
+                <span className="mch-field-label">{t("editor.storeLabel")}</span>
                 <Input
                   value={draft.info.store ?? ""}
                   placeholder="none, egs, gog, ea, battlenet, ubisoft"
@@ -382,7 +387,7 @@ export function EditorPage({
 
             <div className="mch-field-col">
               <span className="mch-field-label">
-                Steam Runtime (только для нативных Linux-игр через umu, иначе оставить пустым)
+                {t("editor.steamRuntimeLabel")}
               </span>
               <div className="mc-row">
                 {UMU_RUNTIMES.map((rt) => (
@@ -410,20 +415,20 @@ export function EditorPage({
           draft.info.type === "proton") && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
-              <span className="mch-field-label">Команда перед запуском (необязательно)</span>
+              <span className="mch-field-label">{t("editor.preLaunchLabel")}</span>
               <Input
                 value={draft.info.preLaunch ?? ""}
-                placeholder="Команда перед запуском"
+                placeholder={t("editor.preLaunchPlaceholder")}
                 onChange={(preLaunch) =>
                   onChange({ ...draft, info: { ...draft.info, preLaunch: preLaunch || undefined } })
                 }
               />
             </div>
             <div className="mch-field-col">
-              <span className="mch-field-label">Команда после завершения (необязательно)</span>
+              <span className="mch-field-label">{t("editor.postLaunchLabel")}</span>
               <Input
                 value={draft.info.postLaunch ?? ""}
-                placeholder="Команда после завершения"
+                placeholder={t("editor.postLaunchPlaceholder")}
                 onChange={(postLaunch) =>
                   onChange({
                     ...draft,
@@ -446,7 +451,7 @@ export function EditorPage({
               />
             </div>
             <div className="mch-field-col">
-              <span className="mch-field-label">Тип раннера</span>
+              <span className="mch-field-label">{t("editor.runnerTypeLabel")}</span>
               <Segmented
                 items={["wine", "proton", "umu"]}
                 current={
@@ -473,7 +478,7 @@ export function EditorPage({
         {draft.info.type === "retroarch" && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
-              <span className="mch-field-label">Ядро RetroArch</span>
+              <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
               <Input
                 value={draft.info.core ?? ""}
                 placeholder="/usr/lib/libretro/..._libretro.so"
@@ -493,7 +498,7 @@ export function EditorPage({
               )}
             </div>
             <div className="mch-field-col">
-              <span className="mch-field-label">ROM-файл</span>
+              <span className="mch-field-label">{t("editor.romFileLabel")}</span>
               <Input
                 value={draft.info.rom ?? ""}
                 placeholder="/path/to/game.iso"
@@ -503,12 +508,12 @@ export function EditorPage({
           </div>
         )}
 
-        <SectionTitle>Предпросмотр команды</SectionTitle>
+        <SectionTitle>{t("editor.commandPreview")}</SectionTitle>
         <CodeBox value={preview} onCopy={onCopy} />
 
         <div className="mc-row mc-row--between">
-          <SectionTitle>Каталог настроек ({draft.settings.length} активно)</SectionTitle>
-          <Input value={filter} onChange={setFilter} placeholder="Фильтр настроек..." />
+          <SectionTitle>{t("editor.settingsCatalog", { count: draft.settings.length })}</SectionTitle>
+          <Input value={filter} onChange={setFilter} placeholder={t("editor.settingsFilterPlaceholder")} />
         </div>
 
         {catalog.map((group) => {
@@ -562,7 +567,7 @@ export function EditorPage({
                     {enabled && inputBased && (
                       <Input
                         value={extractSettingInput(def, currentVal)}
-                        placeholder={def.defaultValue || "значение"}
+                        placeholder={def.defaultValue || t("common.valuePlaceholder")}
                         onChange={(raw) =>
                           setSettingValue(def.name, buildSettingValue(def, raw))
                         }
@@ -578,12 +583,12 @@ export function EditorPage({
 
       <Modal
         open={sgdbOpen}
-        title="Поиск иконки на SteamGridDB"
+        title={t("editor.sgdbModalTitle")}
         size="wide"
         onClose={() => setSgdbOpen(false)}
         footer={
           <Button kind="ghost" onClick={() => setSgdbOpen(false)}>
-            Закрыть
+            {t("common.close")}
           </Button>
         }
       >
@@ -591,10 +596,10 @@ export function EditorPage({
           <Input
             value={sgdbQuery}
             onChange={setSgdbQuery}
-            placeholder="Название игры..."
+            placeholder={t("editor.sgdbQueryPlaceholder")}
           />
           <Button kind="accent" onClick={() => searchSgdb(sgdbQuery)} disabled={sgdbLoading}>
-            {sgdbLoading ? "Поиск..." : "Найти"}
+            {sgdbLoading ? t("editor.sgdbSearching") : t("editor.sgdbFind")}
           </Button>
         </div>
 
@@ -608,7 +613,7 @@ export function EditorPage({
                   onClick={() => loadSgdbIcons(g)}
                   disabled={sgdbLoading}
                 >
-                  Иконки
+                  {t("editor.sgdbIconsBtn")}
                 </Button>
               </div>
             ))}
@@ -618,10 +623,10 @@ export function EditorPage({
         {sgdbSelectedGame && (
           <>
             <span className="mc-caption">
-              Иконки для «{sgdbSelectedGame.name}» (нажмите для выбора):
+              {t("editor.sgdbIconsFor", { name: sgdbSelectedGame.name })}
             </span>
             {sgdbIcons.length === 0 && !sgdbLoading ? (
-              <span className="mc-caption">Иконки не найдены.</span>
+              <span className="mc-caption">{t("editor.sgdbIconsEmpty")}</span>
             ) : (
               <Scrollbar maxHeight={220} contentClassName="mch-icon-grid">
                 {sgdbIcons.map((icon) => (

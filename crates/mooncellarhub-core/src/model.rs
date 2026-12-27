@@ -285,6 +285,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "en".to_string()
+}
+
+/// Normalizes a language tag to a supported UI locale (`"en"` or `"ru"`).
+pub fn normalize_language(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ru" | "ru-ru" | "russian" => "ru",
+        _ => "en",
+    }
+}
+
 /// Persisted desktop application preferences (`app_config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -293,12 +305,16 @@ pub struct AppConfig {
     /// When `false`, closing the window exits the application completely.
     #[serde(default = "default_true", alias = "close_to_tray")]
     pub close_to_tray: bool,
+    /// UI language code (`"en"` by default, or `"ru"`).
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             close_to_tray: true,
+            language: default_language(),
         }
     }
 }

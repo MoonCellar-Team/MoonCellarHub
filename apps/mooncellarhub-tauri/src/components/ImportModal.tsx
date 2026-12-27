@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Button,
@@ -40,6 +41,7 @@ export function ImportModal({
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onNotify: (title: string, text: string) => void;
 }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<number>(initialMode);
 
   // Faugus state
@@ -89,7 +91,7 @@ export function ImportModal({
       }
     } catch (err) {
       setFaugusPreview(null);
-      onNotify("Faugus импорт", String(err));
+      onNotify(t("task.importFaugus"), String(err));
     } finally {
       setLoadingFaugus(false);
     }
@@ -116,7 +118,7 @@ export function ImportModal({
       }
     } catch (err) {
       setLegacyPreview(null);
-      onNotify("HLU импорт", String(err));
+      onNotify(t("task.importLegacy"), String(err));
     } finally {
       setLoadingLegacy(false);
     }
@@ -181,10 +183,10 @@ export function ImportModal({
             onClose();
           }}
         >
-          Импортировать из Faugus ({selectedFaugusIds.length})
+          {t("import.importFromFaugusCount", { count: selectedFaugusIds.length })}
         </Button>
         <Button kind="ghost" onClick={onClose}>
-          Закрыть
+          {t("common.close")}
         </Button>
       </>
     ) : mode === 1 && legacyPreview ? (
@@ -210,22 +212,22 @@ export function ImportModal({
             onClose();
           }}
         >
-          Импортировать из HLU ({selectedLegacyNames.length})
+          {t("import.importFromHluCount", { count: selectedLegacyNames.length })}
         </Button>
         <Button kind="ghost" onClick={onClose}>
-          Закрыть
+          {t("common.close")}
         </Button>
       </>
     ) : (
       <Button kind="ghost" onClick={onClose}>
-        Закрыть
+        {t("common.close")}
       </Button>
     );
 
   return (
-    <Modal open={open} title="Импорт лаунчеров" size="wide" footer={footer} onClose={onClose}>
+    <Modal open={open} title={t("import.title")} size="wide" footer={footer} onClose={onClose}>
       <Segmented
-        items={["Faugus Launcher", "Старый HLU"]}
+        items={[t("import.tabFaugus"), t("import.tabLegacy")]}
         current={mode}
         onChange={setMode}
       />
@@ -233,8 +235,7 @@ export function ImportModal({
       {mode === 0 && (
         <>
           <p className="mc-caption">
-            Импортирует игры из Faugus Launcher как нативные UMU / Linux лаунчеры с сохранением
-            префиксов, иконок, параметров запуска и переменных окружения. Оригинальные файлы Faugus не изменяются.
+            {t("import.faugusDesc")}
           </p>
 
           {faugusSources.length > 0 && (
@@ -263,13 +264,13 @@ export function ImportModal({
                 setFaugusDataDir(v);
                 setFaugusConfigDir(null);
               }}
-              placeholder="Путь к папке Faugus (где лежит games.json)"
+              placeholder={t("import.faugusPathPlaceholder")}
             />
             <Button
               onClick={() => scanFaugus(faugusDataDir, faugusConfigDir)}
               disabled={loadingFaugus || busy || !faugusDataDir.trim()}
             >
-              {loadingFaugus ? "Сканирование..." : "Сканировать"}
+              {loadingFaugus ? t("common.scanning") : t("common.scan")}
             </Button>
           </div>
 
@@ -277,7 +278,10 @@ export function ImportModal({
             <>
               <div className="mc-row mc-row--between">
                 <SectionTitle>
-                  Найдено игр: {visibleFaugusGames.length} (выбрано {selectedFaugusIds.length})
+                  {t("import.faugusFound", {
+                    total: visibleFaugusGames.length,
+                    selected: selectedFaugusIds.length,
+                  })}
                 </SectionTitle>
                 <div className="mc-row">
                   <Button
@@ -288,10 +292,10 @@ export function ImportModal({
                       setFaugusSelected(all);
                     }}
                   >
-                    Выбрать все
+                    {t("common.selectAll")}
                   </Button>
                   <Button kind="ghost" onClick={() => setFaugusSelected({})}>
-                    Снять все
+                    {t("common.clearAll")}
                   </Button>
                 </div>
               </div>
@@ -313,8 +317,8 @@ export function ImportModal({
                     </div>
                     <div className="mc-row">
                       <StatusBadge tone="accent">{g.resolvedType}</StatusBadge>
-                      {g.alreadyExists && <StatusBadge tone="attention">уже есть</StatusBadge>}
-                      {g.hidden && <StatusBadge>скрыта</StatusBadge>}
+                      {g.alreadyExists && <StatusBadge tone="attention">{t("common.alreadyExists")}</StatusBadge>}
+                      {g.hidden && <StatusBadge>{t("common.hidden")}</StatusBadge>}
                     </div>
                   </div>
                 ))}
@@ -322,32 +326,32 @@ export function ImportModal({
 
               <div className="mch-grid-2">
                 <ToggleSwitch
-                  label="Импортировать иконки"
+                  label={t("import.importIcons")}
                   checked={faugusImportIcons}
                   onChange={setFaugusImportIcons}
                 />
                 <ToggleSwitch
-                  label="Добавить префиксы и Proton"
+                  label={t("import.registerPrefixes")}
                   checked={faugusRegisterPrefixes}
                   onChange={setFaugusRegisterPrefixes}
                 />
                 <ToggleSwitch
-                  label="Перезаписывать существующие"
+                  label={t("import.overwrite")}
                   checked={faugusOverwrite}
                   onChange={setFaugusOverwrite}
                 />
                 <ToggleSwitch
-                  label="Сразу собрать .sh и .desktop"
+                  label={t("import.generateFiles")}
                   checked={faugusGenerateFiles}
                   onChange={setFaugusGenerateFiles}
                 />
                 <ToggleSwitch
-                  label="Показывать скрытые игры"
+                  label={t("import.showHidden")}
                   checked={faugusIncludeHidden}
                   onChange={setFaugusIncludeHidden}
                 />
                 <ToggleSwitch
-                  label="Включать Steam-игры"
+                  label={t("import.includeSteam")}
                   checked={faugusIncludeSteam}
                   onChange={setFaugusIncludeSteam}
                 />
@@ -360,8 +364,9 @@ export function ImportModal({
       {mode === 1 && (
         <>
           <p className="mc-caption">
-            Импортирует лаунчеры, префиксы, раннеры, иконки и каталог из старого HLU (
-            <code>~/.local/share/Hist</code>). Исходные файлы не изменяются.
+            {t("import.legacyDescPrefix")}
+            <code>~/.local/share/Hist</code>
+            {t("import.legacyDescSuffix")}
           </p>
 
           <div className="mc-row">
@@ -374,7 +379,7 @@ export function ImportModal({
               onClick={() => scanLegacy(legacyDir)}
               disabled={loadingLegacy || busy || !legacyDir.trim()}
             >
-              {loadingLegacy ? "Сканирование..." : "Сканировать"}
+              {loadingLegacy ? t("common.scanning") : t("common.scan")}
             </Button>
           </div>
 
@@ -382,20 +387,33 @@ export function ImportModal({
             <>
               <div className="mc-row">
                 <StatusBadge tone="accent">
-                  Лаунчеры: {legacyPreview.source.launchersCount}
+                  {t("import.badgeLaunchers", { count: legacyPreview.source.launchersCount })}
                 </StatusBadge>
                 <StatusBadge>
-                  Префиксы: {legacyPreview.source.winePrefixesCount + legacyPreview.source.protonPrefixesCount}
+                  {t("import.badgePrefixes", {
+                    count:
+                      legacyPreview.source.winePrefixesCount +
+                      legacyPreview.source.protonPrefixesCount,
+                  })}
                 </StatusBadge>
                 <StatusBadge>
-                  Раннеры: {legacyPreview.source.wineRunnersCount + legacyPreview.source.protonRunnersCount}
+                  {t("import.badgeRunners", {
+                    count:
+                      legacyPreview.source.wineRunnersCount +
+                      legacyPreview.source.protonRunnersCount,
+                  })}
                 </StatusBadge>
-                <StatusBadge>Иконки: {legacyPreview.source.iconsCount}</StatusBadge>
+                <StatusBadge>
+                  {t("import.badgeIcons", { count: legacyPreview.source.iconsCount })}
+                </StatusBadge>
               </div>
 
               <div className="mc-row mc-row--between">
                 <SectionTitle>
-                  Лаунчеры ({selectedLegacyNames.length}/{legacyPreview.launchers.length})
+                  {t("import.legacyLaunchersHeader", {
+                    selected: selectedLegacyNames.length,
+                    total: legacyPreview.launchers.length,
+                  })}
                 </SectionTitle>
                 <div className="mc-row">
                   <Button
@@ -406,10 +424,10 @@ export function ImportModal({
                       setLegacySelected(all);
                     }}
                   >
-                    Выбрать все
+                    {t("common.selectAll")}
                   </Button>
                   <Button kind="ghost" onClick={() => setLegacySelected({})}>
-                    Снять все
+                    {t("common.clearAll")}
                   </Button>
                 </div>
               </div>
@@ -431,7 +449,7 @@ export function ImportModal({
                     </div>
                     <div className="mc-row">
                       <StatusBadge tone="accent">{l.kind}</StatusBadge>
-                      {l.alreadyExists && <StatusBadge tone="attention">уже есть</StatusBadge>}
+                      {l.alreadyExists && <StatusBadge tone="attention">{t("common.alreadyExists")}</StatusBadge>}
                     </div>
                   </div>
                 ))}
@@ -439,32 +457,32 @@ export function ImportModal({
 
               <div className="mch-grid-2">
                 <ToggleSwitch
-                  label="Импортировать префиксы"
+                  label={t("import.importPrefixes")}
                   checked={legacyPrefixes}
                   onChange={setLegacyPrefixes}
                 />
                 <ToggleSwitch
-                  label="Импортировать раннеры"
+                  label={t("import.importRunners")}
                   checked={legacyRunners}
                   onChange={setLegacyRunners}
                 />
                 <ToggleSwitch
-                  label="Импортировать иконки"
+                  label={t("import.importIcons")}
                   checked={legacyIcons}
                   onChange={setLegacyIcons}
                 />
                 <ToggleSwitch
-                  label="Импортировать каталог настроек и пакетов"
+                  label={t("import.copyCatalog")}
                   checked={legacyCatalog}
                   onChange={setLegacyCatalog}
                 />
                 <ToggleSwitch
-                  label="Перезаписывать существующие"
+                  label={t("import.overwrite")}
                   checked={legacyOverwrite}
                   onChange={setLegacyOverwrite}
                 />
                 <ToggleSwitch
-                  label="Сразу собрать .sh и .desktop"
+                  label={t("import.generateFiles")}
                   checked={legacyGenerateFiles}
                   onChange={setLegacyGenerateFiles}
                 />

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { useI18n } from "../lib/i18n";
 import { Box, Button, Input, SectionTitle, StatusBadge } from "../mooncellar-ui";
 import type { LegendGame } from "../types";
 
@@ -24,6 +25,7 @@ export function LegendaryPage({
   onAction: (kind: string, appName?: string, path?: string) => void;
   onCopy: (text: string) => void;
 }) {
+  const { t } = useI18n();
   const [games, setGames] = useState<LegendGame[]>([]);
   const [installDir, setInstallDir] = useState(defaultDir);
   const [infoText, setInfoText] = useState<string | null>(null);
@@ -39,40 +41,42 @@ export function LegendaryPage({
         <SectionTitle>Legendary (Epic Games)</SectionTitle>
         <div className="mc-row">
           <StatusBadge tone={available ? "positive" : "negative"}>
-            {available ? "legendary найден" : "legendary не установлен"}
+            {available ? t("legendary.found") : t("legendary.notInstalled")}
           </StatusBadge>
           <StatusBadge tone={signedIn ? "positive" : "attention"}>
-            {signedIn ? `Вход: ${accountId ?? "активен"}` : "Не авторизован"}
+            {signedIn
+              ? t("legendary.signedIn", { account: accountId ?? t("legendary.active") })
+              : t("legendary.notSignedIn")}
           </StatusBadge>
         </div>
       </div>
 
       <div className="mc-row">
         <Button kind="accent" onClick={() => load(true)} disabled={busy || !available}>
-          Установленные игры
+          {t("legendary.installedGames")}
         </Button>
         <Button onClick={() => load(false)} disabled={busy || !available}>
-          Вся библиотека
+          {t("legendary.allLibrary")}
         </Button>
         <Button onClick={() => onAction("check_updates")} disabled={busy || !available}>
-          Проверить обновления
+          {t("legendary.checkUpdates")}
         </Button>
         <Button onClick={() => onAction("upload_saves")} disabled={busy || !available}>
-          Загрузить сейвы
+          {t("legendary.uploadSaves")}
         </Button>
         {!signedIn ? (
           <Button onClick={() => onAction("sign_in")} disabled={busy || !available}>
-            Войти
+            {t("legendary.signIn")}
           </Button>
         ) : (
           <Button kind="danger" onClick={() => onAction("sign_out")} disabled={busy || !available}>
-            Выйти
+            {t("legendary.signOut")}
           </Button>
         )}
       </div>
 
       <div className="mch-field-col">
-        <span className="mch-field-label">Базовая папка установки</span>
+        <span className="mch-field-label">{t("legendary.installDirLabel")}</span>
         <Input value={installDir} onChange={setInstallDir} placeholder="/path/to/EpicGames" />
       </div>
 
@@ -90,13 +94,13 @@ export function LegendaryPage({
                   onClick={() => onAction("install", g.appName, installDir)}
                   disabled={busy}
                 >
-                  Установить
+                  {t("common.install")}
                 </Button>
                 <Button onClick={() => onAction("update", g.appName)} disabled={busy}>
-                  Обновить
+                  {t("common.update")}
                 </Button>
                 <Button onClick={() => onAction("verify", g.appName)} disabled={busy}>
-                  Проверить
+                  {t("legendary.verify")}
                 </Button>
                 <Button
                   onClick={async () => {
@@ -105,10 +109,10 @@ export function LegendaryPage({
                   }}
                   disabled={busy}
                 >
-                  Инфо
+                  {t("legendary.info")}
                 </Button>
                 <Button kind="danger" onClick={() => onAction("uninstall", g.appName)} disabled={busy}>
-                  Удалить
+                  {t("common.delete")}
                 </Button>
               </div>
             </div>
@@ -118,7 +122,7 @@ export function LegendaryPage({
 
       {infoText && (
         <>
-          <SectionTitle>Информация об игре</SectionTitle>
+          <SectionTitle>{t("legendary.gameInfoTitle")}</SectionTitle>
           <CodeBox value={infoText.slice(0, 2500)} onCopy={onCopy} />
         </>
       )}
