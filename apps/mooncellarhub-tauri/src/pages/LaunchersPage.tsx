@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
 import { useI18n } from "../lib/i18n";
 import {
@@ -54,6 +54,34 @@ export function LaunchersPage({
   const [delDesktop, setDelDesktop] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<0 | 1>(0);
+  const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+
+  const faugusCount = useMemo(
+    () => faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
+    [faugusSources],
+  );
+  const legacyCount = legacyHlu?.launchersCount ?? 0;
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenMenu(null);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,28 +97,100 @@ export function LaunchersPage({
   return (
     <>
       <Box>
-        <div className="mc-row">
+        <div className="mc-row" ref={toolbarRef}>
           <Button kind="accent" onClick={onCreate} disabled={busy}>
             {t("launchers.new")}
           </Button>
-          <Button
-            onClick={() => {
-              setImportMode(faugusSources.length > 0 ? 0 : legacyHlu ? 1 : 0);
-              setImportOpen(true);
-            }}
-            disabled={busy}
-          >
-            {t("launchers.import")}
-          </Button>
-          <Button onClick={() => onGenerate("scripts")} disabled={busy}>
-            {t("launchers.scriptsAll")}
-          </Button>
-          <Button onClick={() => onGenerate("desktop")} disabled={busy}>
-            {t("launchers.desktopAll")}
-          </Button>
-          <Button onClick={() => onGenerate("all")} disabled={busy}>
-            {t("launchers.buildAll")}
-          </Button>
+
+          <div className="mch-popover-anchor">
+            <Button
+              onClick={() => setOpenMenu((m) => (m === "import" ? null : "import"))}
+              disabled={busy}
+            >
+              {t("launchers.import")} ▾
+            </Button>
+            {openMenu === "import" && (
+              <div className="mch-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setImportMode(0);
+                    setImportOpen(true);
+                  }}
+                >
+                  <span>{t("launchers.importFromFaugus")}</span>
+                  {faugusCount > 0 && <span className="mch-popover__badge">{faugusCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setImportMode(1);
+                    setImportOpen(true);
+                  }}
+                >
+                  <span>{t("launchers.importFromHlu")}</span>
+                  {legacyCount > 0 && <span className="mch-popover__badge">{legacyCount}</span>}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mch-popover-anchor">
+            <Button
+              onClick={() => setOpenMenu((m) => (m === "build" ? null : "build"))}
+              disabled={busy}
+            >
+              {t("launchers.build")} ▾
+            </Button>
+            {openMenu === "build" && (
+              <div className="mch-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onGenerate("all");
+                  }}
+                >
+                  <span>{t("launchers.buildAll")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onGenerate("scripts");
+                  }}
+                >
+                  <span>{t("launchers.scriptsAll")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onGenerate("desktop");
+                  }}
+                >
+                  <span>{t("launchers.desktopAll")}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <Input
@@ -98,48 +198,6 @@ export function LaunchersPage({
           onChange={setQuery}
           placeholder={t("launchers.searchPlaceholder")}
         />
-
-        {(faugusSources.length > 0 || (legacyHlu && legacyHlu.launchersCount > 0)) && (
-          <div className="mc-row mc-row--between">
-            <span className="mc-caption">
-              {t("launchers.externalDetected")}
-              {faugusSources.length > 0 &&
-                t("launchers.faugusCount", {
-                  count: faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
-                })}
-              {faugusSources.length > 0 && legacyHlu && legacyHlu.launchersCount > 0 ? " ·" : ""}
-              {legacyHlu &&
-                legacyHlu.launchersCount > 0 &&
-                t("launchers.legacyHluCount", { count: legacyHlu.launchersCount })}
-            </span>
-            <div className="mc-row">
-              {faugusSources.length > 0 && (
-                <Button
-                  kind="ghost"
-                  onClick={() => {
-                    setImportMode(0);
-                    setImportOpen(true);
-                  }}
-                  disabled={busy}
-                >
-                  {t("launchers.importFromFaugus")}
-                </Button>
-              )}
-              {legacyHlu && legacyHlu.launchersCount > 0 && (
-                <Button
-                  kind="ghost"
-                  onClick={() => {
-                    setImportMode(1);
-                    setImportOpen(true);
-                  }}
-                  disabled={busy}
-                >
-                  {t("launchers.importFromHlu")}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
 
         {filtered.length === 0 ? (
           <p className="mc-caption">
