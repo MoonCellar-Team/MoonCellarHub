@@ -440,3 +440,13 @@
   background: rgba(105, 81, 238, 0.24);
   color: var(--color-text-primary);
 }
+
+.mch-proton-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap-x2);
+}
+
+.mch-proton-grid .mc-btn {
+  width: 100%;
+}

@@ -1,7 +1,14 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Scrollbar, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
+import {
+  Box,
+  Button,
+  Modal,
+  SectionTitle,
+  Segmented,
+  StatusBadge,
+} from "../mooncellar-ui";
 import type {
   LegendaryInstallResult,
   LegendaryStatus,
@@ -75,7 +82,7 @@ export function PackagesPage({
   const [releases, setReleases] = useState<Record<string, ReleaseAsset[]>>({});
   const [luxReleases, setLuxReleases] = useState<ReleaseAsset[] | null>(null);
   const [loadingLux, setLoadingLux] = useState(false);
-  const [protonSourceIdx, setProtonSourceIdx] = useState(0);
+  const [protonModalSourceId, setProtonModalSourceId] = useState<string | null>(null);
   const [protonReleases, setProtonReleases] = useState<Record<string, ProtonRelease[]>>({});
   const [loadingProton, setLoadingProton] = useState(false);
   const [lastLegendaryInstall, setLastLegendaryInstall] = useState<LegendaryInstallResult | null>(
@@ -89,7 +96,8 @@ export function PackagesPage({
     t("packages.sectionCatalog"),
   ];
 
-  const activeProtonSource = PROTON_SOURCES[protonSourceIdx];
+  const protonModalSource =
+    PROTON_SOURCES.find((source) => source.id === protonModalSourceId) ?? null;
   const catalogReleases = Object.entries(packages.release).filter(
     ([name]) => !DEDICATED_RELEASE_PACKAGES.has(name),
   );
@@ -125,6 +133,13 @@ export function PackagesPage({
       onNotify(t("wine.protonReleasesToast"), String(err));
     } finally {
       setLoadingProton(false);
+    }
+  };
+
+  const openProtonReleasesModal = async (sourceId: string) => {
+    setProtonModalSourceId(sourceId);
+    if (!protonReleases[sourceId]) {
+      await loadProtonReleases(sourceId);
     }
   };
 
@@ -213,65 +228,25 @@ export function PackagesPage({
             {t("wine.installDirLabel")} <code>{umu.compatibilityDir}</code>
           </p>
 
-          <div className="mc-row">
+          <div className="mch-proton-grid">
             {PROTON_SOURCES.map((src) => (
-              <Button
-                key={src.id}
-                kind="accent"
-                onClick={() => onUmuInstallProtonLatest(src.id)}
-                disabled={busy}
-              >
-                {t("wine.updateLatest", { name: src.latestName })}
-              </Button>
+              <Fragment key={src.id}>
+                <Button
+                  kind="accent"
+                  onClick={() => onUmuInstallProtonLatest(src.id)}
+                  disabled={busy}
+                >
+                  {t("wine.updateLatest", { name: src.latestName })}
+                </Button>
+                <Button
+                  onClick={() => void openProtonReleasesModal(src.id)}
+                  disabled={busy}
+                >
+                  {t("wine.showReleases", { label: src.label })}
+                </Button>
+              </Fragment>
             ))}
           </div>
-
-          <div className="mc-row mc-row--between">
-            <Segmented
-              items={PROTON_SOURCES.map((s) => s.label)}
-              current={protonSourceIdx}
-              onChange={setProtonSourceIdx}
-            />
-            <Button
-              onClick={() => loadProtonReleases(activeProtonSource.id)}
-              disabled={busy || loadingProton}
-            >
-              {loadingProton
-                ? t("common.loading")
-                : t("wine.showReleases", { label: activeProtonSource.label })}
-            </Button>
-          </div>
-
-          {protonReleases[activeProtonSource.id] && (
-            <Scrollbar maxHeight={200} contentClassName="mch-list">
-              {protonReleases[activeProtonSource.id].slice(0, 12).map((rel) => (
-                <div key={rel.url} className="mch-list-row">
-                  <div className="mch-list-row__main">
-                    <div className="mc-row">
-                      <span className="mch-list-row__title">{rel.tag}</span>
-                      {rel.installed && <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>}
-                    </div>
-                    <span className="mch-list-row__sub">{rel.assetName}</span>
-                  </div>
-                  <div className="mc-row">
-                    <Button
-                      onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, false)}
-                      disabled={busy}
-                    >
-                      {t("common.install")}
-                    </Button>
-                    <Button
-                      kind="ghost"
-                      onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, true)}
-                      disabled={busy}
-                    >
-                      {t("wine.asLatest")}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </Scrollbar>
-          )}
 
           {umu.protonTools.length === 0 ? (
             <p className="mc-caption">
@@ -470,6 +445,73 @@ export function PackagesPage({
           )}
         </>
       )}
+
+      <Modal
+        open={protonModalSource !== null}
+        size="wide"
+        title={
+          protonModalSource
+            ? `${protonModalSource.label} — ${t("packages.releasesBtn")}`
+            : t("packages.releasesBtn")
+        }
+        onClose={() => setProtonModalSourceId(null)}
+        footer={
+          <>
+            {protonModalSource && (
+              <Button
+                kind="ghost"
+                onClick={() => void loadProtonReleases(protonModalSource.id)}
+                disabled={busy || loadingProton}
+              >
+                {loadingProton ? t("common.loading") : t("legendary.refreshList")}
+              </Button>
+            )}
+            <Button kind="accent" onClick={() => setProtonModalSourceId(null)}>
+              {t("common.close")}
+            </Button>
+          </>
+        }
+      >
+        {loadingProton ? (
+          <div className="mch-loading-state" role="status" aria-live="polite">
+            <span className="mch-spinner" aria-hidden="true" />
+            <span>{t("common.loading")}</span>
+          </div>
+        ) : protonModalSource && protonReleases[protonModalSource.id]?.length ? (
+          <div className="mch-list">
+            {protonReleases[protonModalSource.id].map((rel) => (
+              <div key={rel.url} className="mch-list-row">
+                <div className="mch-list-row__main">
+                  <div className="mc-row">
+                    <span className="mch-list-row__title">{rel.tag}</span>
+                    {rel.installed && (
+                      <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>
+                    )}
+                  </div>
+                  <span className="mch-list-row__sub">{rel.assetName}</span>
+                </div>
+                <div className="mc-row">
+                  <Button
+                    onClick={() => onUmuInstallProtonRelease(protonModalSource.id, rel, false)}
+                    disabled={busy}
+                  >
+                    {t("common.install")}
+                  </Button>
+                  <Button
+                    kind="ghost"
+                    onClick={() => onUmuInstallProtonRelease(protonModalSource.id, rel, true)}
+                    disabled={busy}
+                  >
+                    {t("wine.asLatest")}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mc-caption">{t("common.nothingFound")}</p>
+        )}
+      </Modal>
     </Box>
   );
 }
