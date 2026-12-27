@@ -161,7 +161,18 @@
   min-width: 220px;
 }
 
+.mch-auth-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x3);
+}
+
+.mch-auth-step + .mch-auth-step {
+  margin-top: var(--gap-x1);
+}
+
 .mch-field-col > .mc-input,
+.mch-auth-step > .mc-input,
 .mc-box > .mc-input,
 .mc-modal__body > .mc-input,
 .mch-list > .mc-input {

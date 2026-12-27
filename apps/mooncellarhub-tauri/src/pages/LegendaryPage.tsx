@@ -196,7 +196,7 @@ export function LegendaryPage({
           </>
         }
       >
-        <div className="mch-field-col">
+        <div className="mch-auth-step">
           <span className="mch-field-label">{t("legendary.authStep1")}</span>
           <div className="mc-row">
             <Button kind="accent" onClick={() => void onOpenAuthUrl()} disabled={busy}>
@@ -206,7 +206,7 @@ export function LegendaryPage({
           <CodeBox value={LEGENDARY_AUTH_URL} onCopy={onCopy} />
         </div>
 
-        <div className="mch-field-col">
+        <div className="mch-auth-step">
           <span className="mch-field-label">
             {t("legendary.authStep2")}
           </span>
