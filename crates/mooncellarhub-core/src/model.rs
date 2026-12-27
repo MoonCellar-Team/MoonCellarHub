@@ -289,6 +289,10 @@ fn default_language() -> String {
     "en".to_string()
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Normalizes a language tag to a supported UI locale (`"en"` or `"ru"`).
 pub fn normalize_language(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -299,6 +303,49 @@ pub fn normalize_language(raw: &str) -> &'static str {
 
 /// Maximum number of recently launched entries shown in the system tray menu.
 pub const MAX_RECENT_LAUNCHERS: usize = 5;
+
+/// Minimum logical dimensions of the main desktop window (matches `tauri.conf.json`).
+pub const MIN_WINDOW_WIDTH: u32 = 720;
+pub const MIN_WINDOW_HEIGHT: u32 = 520;
+
+/// Default logical dimensions of the main desktop window (matches `tauri.conf.json`).
+pub const DEFAULT_WINDOW_WIDTH: u32 = 1120;
+pub const DEFAULT_WINDOW_HEIGHT: u32 = 760;
+
+/// Persisted main window dimensions (in logical pixels) and maximized state.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub maximized: bool,
+}
+
+impl WindowSize {
+    /// Returns a valid size clamped to minimum dimensions and optional monitor bounds.
+    /// Returns `None` if either stored dimension is zero.
+    pub fn sanitized(self, max_bounds: Option<(u32, u32)>) -> Option<Self> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let mut width = self.width.max(MIN_WINDOW_WIDTH);
+        let mut height = self.height.max(MIN_WINDOW_HEIGHT);
+        if let Some((max_w, max_h)) = max_bounds {
+            if max_w > 0 {
+                width = width.min(max_w.max(MIN_WINDOW_WIDTH));
+            }
+            if max_h > 0 {
+                height = height.min(max_h.max(MIN_WINDOW_HEIGHT));
+            }
+        }
+        Some(Self {
+            width,
+            height,
+            maximized: self.maximized,
+        })
+    }
+}
 
 /// Persisted desktop application preferences (`app_config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -314,6 +361,9 @@ pub struct AppConfig {
     /// Most recently launched launcher names (most recent first, max `MAX_RECENT_LAUNCHERS`).
     #[serde(default)]
     pub recent_launchers: Vec<String>,
+    /// Last known main window size (logical pixels) and maximized state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_size: Option<WindowSize>,
 }
 
 impl Default for AppConfig {
@@ -322,6 +372,7 @@ impl Default for AppConfig {
             close_to_tray: true,
             language: default_language(),
             recent_launchers: Vec::new(),
+            window_size: None,
         }
     }
 }

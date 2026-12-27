@@ -104,16 +104,61 @@ mod tests {
         let initial = load_app_config(&paths).unwrap();
         assert!(initial.close_to_tray);
         assert_eq!(initial.language, "en");
+        assert_eq!(initial.window_size, None);
 
         let updated = AppConfig {
             close_to_tray: false,
             language: "ru".to_string(),
             recent_launchers: vec!["Hades II".to_string(), "Ghostrunner".to_string()],
+            window_size: Some(WindowSize {
+                width: 1440,
+                height: 900,
+                maximized: true,
+            }),
         };
         save_app_config(&paths, &updated).unwrap();
         assert_eq!(load_app_config(&paths).unwrap(), updated);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn window_size_sanitizes_bounds_and_rejects_zero() {
+        assert_eq!(
+            WindowSize {
+                width: 0,
+                height: 760,
+                maximized: false,
+            }
+            .sanitized(None),
+            None
+        );
+        assert_eq!(
+            WindowSize {
+                width: 400,
+                height: 300,
+                maximized: false,
+            }
+            .sanitized(None),
+            Some(WindowSize {
+                width: MIN_WINDOW_WIDTH,
+                height: MIN_WINDOW_HEIGHT,
+                maximized: false,
+            })
+        );
+        assert_eq!(
+            WindowSize {
+                width: 2560,
+                height: 1440,
+                maximized: true,
+            }
+            .sanitized(Some((1280, 800))),
+            Some(WindowSize {
+                width: 1280,
+                height: 800,
+                maximized: true,
+            })
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod gamepad;
 mod tray;
+mod window_state;
 
 use mooncellarhub_core::launcher_ops::GenerateKind;
 use mooncellarhub_core::model::{
@@ -1621,12 +1622,17 @@ async fn legacy_import_hlu(
 pub fn run() {
     tauri::Builder::default()
         .manage(tray::TrayState::default())
+        .manage(window_state::WindowState::default())
         .setup(|app| {
+            window_state::restore(app);
             tray::setup(app);
             gamepad::spawn(app.handle().clone());
             Ok(())
         })
-        .on_window_event(tray::handle_window_event)
+        .on_window_event(|window, event| {
+            window_state::handle_window_event(window, event);
+            tray::handle_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             load_state,
             copy_to_clipboard,
