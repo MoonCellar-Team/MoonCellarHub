@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, Modal, SectionTitle, StatusBadge } from "../mooncellar-ui";
+import { Box, Button, Input, Modal, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
 import type { LegendGame, LegendaryStatus } from "../types";
 
 const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
+type ListTab = 0 | 1;
 
 export function LegendaryPage({
   available,
@@ -36,16 +37,55 @@ export function LegendaryPage({
   onCopy: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const [games, setGames] = useState<LegendGame[]>([]);
+  const [listTab, setListTab] = useState<ListTab>(0);
+  const [gamesByTab, setGamesByTab] = useState<Record<ListTab, LegendGame[] | null>>({
+    0: null,
+    1: null,
+  });
+  const [loadingTab, setLoadingTab] = useState<ListTab | null>(null);
+  const [errorByTab, setErrorByTab] = useState<Record<ListTab, string | null>>({
+    0: null,
+    1: null,
+  });
   const [installDir, setInstallDir] = useState(defaultDir);
   const [infoText, setInfoText] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authCode, setAuthCode] = useState("");
+  const requestSeqRef = useRef(0);
+  const onFetchGamesRef = useRef(onFetchGames);
+  onFetchGamesRef.current = onFetchGames;
 
-  const load = async (installed: boolean) => {
-    const list = await onFetchGames(installed);
-    setGames(list);
-  };
+  const loadTab = useCallback(async (tab: ListTab) => {
+    const seq = ++requestSeqRef.current;
+    setLoadingTab(tab);
+    setErrorByTab((prev) => ({ ...prev, [tab]: null }));
+    try {
+      const list = await onFetchGamesRef.current(tab === 0);
+      if (requestSeqRef.current !== seq) return;
+      setGamesByTab((prev) => ({ ...prev, [tab]: list }));
+    } catch (err) {
+      if (requestSeqRef.current !== seq) return;
+      setErrorByTab((prev) => ({ ...prev, [tab]: String(err) }));
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoadingTab(null);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setGamesByTab((prev) => ({ ...prev, 1: null }));
+      setErrorByTab((prev) => ({ ...prev, 1: null }));
+    }
+  }, [signedIn]);
+
+  useEffect(() => {
+    if (!available) return;
+    if (listTab === 1 && !signedIn) return;
+    if (gamesByTab[listTab] !== null || errorByTab[listTab] !== null) return;
+    void loadTab(listTab);
+  }, [available, signedIn, listTab, gamesByTab, errorByTab, loadTab]);
 
   const submitAuth = async () => {
     if (!authCode.trim() || busy) return;
@@ -53,10 +93,16 @@ export function LegendaryPage({
     if (ok) {
       setAuthCode("");
       setAuthModalOpen(false);
+      setGamesByTab((prev) => ({ ...prev, 1: null }));
     }
   };
 
   const requiresAuthDisabled = busy || !available || !signedIn;
+  const isLoadingCurrent = loadingTab === listTab;
+  const currentGames = gamesByTab[listTab];
+  const currentError = errorByTab[listTab];
+  const canLoadCurrent = available && (listTab === 0 || signedIn);
+  const tabLabels = [t("legendary.installedGames"), t("legendary.allLibrary")];
 
   return (
     <Box>
@@ -89,16 +135,6 @@ export function LegendaryPage({
       )}
 
       <div className="mc-row">
-        <Button
-          kind={signedIn ? "accent" : "default"}
-          onClick={() => load(true)}
-          disabled={busy || !available}
-        >
-          {t("legendary.installedGames")}
-        </Button>
-        <Button onClick={() => load(false)} disabled={requiresAuthDisabled}>
-          {t("legendary.allLibrary")}
-        </Button>
         <Button onClick={() => onAction("check_updates")} disabled={requiresAuthDisabled}>
           {t("legendary.checkUpdates")}
         </Button>
@@ -128,9 +164,51 @@ export function LegendaryPage({
         <Input value={installDir} onChange={setInstallDir} placeholder="/path/to/EpicGames" />
       </div>
 
-      {games.length > 0 && (
+      <div className="mc-row mc-row--between">
+        <Segmented
+          items={tabLabels}
+          current={listTab}
+          onChange={(idx) => setListTab(idx as ListTab)}
+          ariaLabel="Legendary"
+        />
+        <Button
+          onClick={() => void loadTab(listTab)}
+          disabled={busy || !canLoadCurrent || isLoadingCurrent}
+        >
+          {isLoadingCurrent ? t("common.loading") : t("legendary.refreshList")}
+        </Button>
+      </div>
+
+      {isLoadingCurrent ? (
+        <div className="mch-loading-state" role="status" aria-live="polite">
+          <span className="mch-spinner" aria-hidden="true" />
+          <span>
+            {listTab === 0 ? t("legendary.loadingInstalled") : t("legendary.loadingLibrary")}
+          </span>
+        </div>
+      ) : listTab === 1 && !signedIn ? (
+        <div className="mc-row mc-row--between">
+          <p className="mc-caption">{t("legendary.signInToViewLibrary")}</p>
+          <Button
+            kind="accent"
+            onClick={() => {
+              setAuthCode("");
+              setAuthModalOpen(true);
+            }}
+            disabled={busy || !available}
+          >
+            {t("legendary.signIn")}
+          </Button>
+        </div>
+      ) : currentError ? (
+        <p className="mc-caption">{t("legendary.loadError", { error: currentError })}</p>
+      ) : currentGames && currentGames.length === 0 ? (
+        <p className="mc-caption">
+          {listTab === 0 ? t("legendary.emptyInstalled") : t("legendary.emptyLibrary")}
+        </p>
+      ) : currentGames && currentGames.length > 0 ? (
         <div className="mch-list">
-          {games.map((g) => (
+          {currentGames.map((g) => (
             <div key={g.appName} className="mch-list-row">
               <div className="mch-list-row__main">
                 <span className="mch-list-row__title">{g.appTitle}</span>
@@ -166,7 +244,7 @@ export function LegendaryPage({
             </div>
           ))}
         </div>
-      )}
+      ) : null}
 
       {infoText && (
         <>

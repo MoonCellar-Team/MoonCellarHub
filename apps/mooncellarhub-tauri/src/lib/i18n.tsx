@@ -298,6 +298,13 @@ const en = {
   "legendary.authStep2": "Step 2. Paste authorizationCode or the full JSON response from the page",
   "legendary.authCodePlaceholder": "Example: a1b2c3d4... or {\"authorizationCode\": \"...\"}",
   "legendary.authPageOpened": "Sign-in page opened: {url}",
+  "legendary.refreshList": "Refresh",
+  "legendary.loadingInstalled": "Loading installed games...",
+  "legendary.loadingLibrary": "Loading full library...",
+  "legendary.emptyInstalled": "No installed games found.",
+  "legendary.emptyLibrary": "No games found in your library.",
+  "legendary.signInToViewLibrary": "Sign in to Epic Games to view your full library.",
+  "legendary.loadError": "Failed to load games list: {error}",
 
   // Steam page
   "steam.title": "Steam launch options builder",
@@ -612,6 +619,13 @@ const ru: Record<MessageKey, string> = {
   "legendary.authStep2": "Шаг 2. Вставьте authorizationCode или весь JSON-ответ со страницы",
   "legendary.authCodePlaceholder": "Например: a1b2c3d4... или {\"authorizationCode\": \"...\"}",
   "legendary.authPageOpened": "Страница входа открыта: {url}",
+  "legendary.refreshList": "Обновить",
+  "legendary.loadingInstalled": "Загрузка установленных игр...",
+  "legendary.loadingLibrary": "Загрузка всей библиотеки...",
+  "legendary.emptyInstalled": "Установленные игры не найдены.",
+  "legendary.emptyLibrary": "Игры в библиотеке не найдены.",
+  "legendary.signInToViewLibrary": "Войдите в Epic Games, чтобы просмотреть всю библиотеку.",
+  "legendary.loadError": "Не удалось загрузить список игр: {error}",
 
   // Steam page
   "steam.title": "Конструктор параметров запуска Steam",
