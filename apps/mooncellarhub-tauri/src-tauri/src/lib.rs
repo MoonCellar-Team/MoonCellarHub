@@ -471,7 +471,7 @@ async fn update_settings_catalog(app: AppHandle) -> Result<String, String> {
         let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         update::update_settings(&paths, &reporter).map_err(|e| e.to_string())?;
-        Ok("settings.json обновлён".to_string())
+        Ok("Каталог настроек обновлён".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1157,7 +1157,7 @@ async fn faugus_import_games(
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = format!(
-            "Faugus импорт: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
+            "Импорт из Faugus: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
             report.imported,
             report.updated,
             report.skipped,
@@ -1200,7 +1200,7 @@ async fn legacy_import_hlu(
         let launchers = store::load_launchers(&paths).unwrap_or_default();
         let names: Vec<String> = launchers.into_iter().map(|l| l.name).collect();
         let summary = format!(
-            "HLU (hlu-js) импорт: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
+            "Импорт из HLU: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
             report.imported,
             report.updated,
             report.skipped,

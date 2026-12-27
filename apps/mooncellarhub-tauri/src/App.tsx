@@ -466,7 +466,7 @@ export function App() {
       <ToastHost items={toasts} />
       <GamepadHints
         gamepadName={gamepadName}
-        runtimeLabel={isTauriRuntime() ? "MoonCellarHub · Tauri 2" : "Web режим"}
+        runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : "Web режим"}
       />
     </main>
   );

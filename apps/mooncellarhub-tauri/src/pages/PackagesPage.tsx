@@ -31,7 +31,7 @@ export function PackagesPage({
       <div className="mc-row mc-row--between">
         <SectionTitle>Каталог и обновления</SectionTitle>
         <Button kind="accent" onClick={onUpdateSettings} disabled={busy}>
-          Обновить settings.json
+          Обновить каталог настроек
         </Button>
       </div>
 

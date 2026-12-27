@@ -100,7 +100,7 @@ export function WinePage({
 
       {kind === "umu" && (
         <>
-          <SectionTitle>UMU Runtime и античит-компоненты (как в Faugus)</SectionTitle>
+          <SectionTitle>UMU Runtime и античит-компоненты</SectionTitle>
           <div className="mch-list">
             <div className="mch-list-row">
               <div className="mch-list-row__main">
@@ -109,10 +109,10 @@ export function WinePage({
                   <StatusBadge tone={umu.installed ? "positive" : "attention"}>
                     {umu.installed ? umu.umuVersion || "установлен" : "не установлен"}
                   </StatusBadge>
-                  {umu.managed && <StatusBadge tone="accent">managed</StatusBadge>}
+                  {umu.managed && <StatusBadge tone="accent">встроенный</StatusBadge>}
                 </div>
                 <span className="mch-list-row__sub">
-                  {umu.umuPath || "Будет скачан из Faugus/umu-launcher"}
+                  {umu.umuPath || "Скачается автоматически при установке"}
                 </span>
               </div>
               <div className="mc-row">
@@ -138,7 +138,7 @@ export function WinePage({
                   {umu.componentsVersion && <StatusBadge>{umu.componentsVersion}</StatusBadge>}
                 </div>
                 <span className="mch-list-row__sub">
-                  Автоматически подключаются через PROTON_EAC_RUNTIME и PROTON_BATTLEYE_RUNTIME
+                  Подключаются автоматически при запуске игр
                 </span>
               </div>
               <Button onClick={() => onUmuInstallComponents(false)} disabled={busy}>
@@ -293,7 +293,7 @@ export function WinePage({
           onChange={setWinetricksArgs}
           placeholder={
             kind === "umu"
-              ? "Аргументы winetricks (пусто = GUI через umu-run)"
+              ? "Аргументы winetricks (если пусто — откроется окно)"
               : "Аргументы winetricks (например dxvk corefonts)"
           }
         />

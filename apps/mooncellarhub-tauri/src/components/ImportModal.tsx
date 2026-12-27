@@ -225,7 +225,7 @@ export function ImportModal({
   return (
     <Modal open={open} title="Импорт лаунчеров" size="wide" footer={footer} onClose={onClose}>
       <Segmented
-        items={["Faugus Launcher", "Старый HLU (hlu-js)"]}
+        items={["Faugus Launcher", "Старый HLU"]}
         current={mode}
         onChange={setMode}
       />
@@ -360,16 +360,15 @@ export function ImportModal({
       {mode === 1 && (
         <>
           <p className="mc-caption">
-            Импортирует лаунчеры, префиксы, раннеры, иконки и каталог из старого скрипта{" "}
-            <code>hlu-js</code> (<code>~/.local/share/Hist</code>). Исходная папка{" "}
-            <code>Hist</code> остаётся нетронутой.
+            Импортирует лаунчеры, префиксы, раннеры, иконки и каталог из старого HLU (
+            <code>~/.local/share/Hist</code>). Исходные файлы не изменяются.
           </p>
 
           <div className="mc-row">
             <Input
               value={legacyDir}
               onChange={setLegacyDir}
-              placeholder="/home/deck/.local/share/Hist"
+              placeholder="~/.local/share/Hist"
             />
             <Button
               onClick={() => scanLegacy(legacyDir)}
@@ -455,7 +454,7 @@ export function ImportModal({
                   onChange={setLegacyIcons}
                 />
                 <ToggleSwitch
-                  label="Копировать settings/packages"
+                  label="Импортировать каталог настроек и пакетов"
                   checked={legacyCatalog}
                   onChange={setLegacyCatalog}
                 />

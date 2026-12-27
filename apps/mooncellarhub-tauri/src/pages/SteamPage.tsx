@@ -83,7 +83,7 @@ export function SteamPage({
 
       {catalog.length === 0 ? (
         <p className="mc-caption">
-          Каталог settings.json пуст — обновите его на вкладке «Пакеты».
+          Каталог настроек пуст — обновите его на вкладке «Пакеты».
         </p>
       ) : (
         catalog.map((group) => {

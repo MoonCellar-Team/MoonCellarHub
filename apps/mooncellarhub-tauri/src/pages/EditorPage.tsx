@@ -271,7 +271,7 @@ export function EditorPage({
           draft.info.type === "umu" ||
           draft.info.type === "linux") && (
           <div className="mch-field-col">
-            <span className="mch-field-label">Исполняемый файл (exec)</span>
+            <span className="mch-field-label">Исполняемый файл</span>
             <Input
               value={draft.info.exec ?? ""}
               placeholder="/path/to/game.exe или /path/to/game.sh"
@@ -307,7 +307,7 @@ export function EditorPage({
             </div>
             <div className="mch-field-col">
               <span className="mch-field-label">
-                {isUmuRunner ? "Proton (PROTONPATH)" : `Раннер (${prefixKind})`}
+                {isUmuRunner ? "Proton" : `Раннер (${prefixKind})`}
               </span>
               <Input
                 value={draft.info.runner ?? ""}
@@ -355,7 +355,7 @@ export function EditorPage({
                 />
               </div>
               <div className="mch-field-col">
-                <span className="mch-field-label">STORE (опционально)</span>
+                <span className="mch-field-label">Магазин (необязательно)</span>
                 <Input
                   value={draft.info.store ?? ""}
                   placeholder="none, egs, gog, ea, battlenet, ubisoft"
@@ -410,7 +410,7 @@ export function EditorPage({
           draft.info.type === "proton") && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
-              <span className="mch-field-label">Pre-launch команда (опционально)</span>
+              <span className="mch-field-label">Команда перед запуском (необязательно)</span>
               <Input
                 value={draft.info.preLaunch ?? ""}
                 placeholder="Команда перед запуском"
@@ -420,7 +420,7 @@ export function EditorPage({
               />
             </div>
             <div className="mch-field-col">
-              <span className="mch-field-label">Post-launch команда (опционально)</span>
+              <span className="mch-field-label">Команда после завершения (необязательно)</span>
               <Input
                 value={draft.info.postLaunch ?? ""}
                 placeholder="Команда после завершения"
@@ -473,7 +473,7 @@ export function EditorPage({
         {draft.info.type === "retroarch" && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
-              <span className="mch-field-label">Ядро RetroArch (core)</span>
+              <span className="mch-field-label">Ядро RetroArch</span>
               <Input
                 value={draft.info.core ?? ""}
                 placeholder="/usr/lib/libretro/..._libretro.so"
