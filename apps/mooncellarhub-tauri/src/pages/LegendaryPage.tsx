@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, SectionTitle, StatusBadge } from "../mooncellar-ui";
+import { Box, Button, Input, Modal, SectionTitle, StatusBadge } from "../mooncellar-ui";
 import type { LegendGame, LegendaryStatus } from "../types";
+
+const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
 
 export function LegendaryPage({
   available,
@@ -15,6 +17,8 @@ export function LegendaryPage({
   onFetchInfo,
   onAction,
   onOpenPackages,
+  onOpenAuthUrl,
+  onSignInWithCode,
   onCopy,
 }: {
   available: boolean;
@@ -27,17 +31,32 @@ export function LegendaryPage({
   onFetchInfo: (appName: string) => Promise<unknown>;
   onAction: (kind: string, appName?: string, path?: string) => void;
   onOpenPackages: () => void;
+  onOpenAuthUrl: () => Promise<void>;
+  onSignInWithCode: (code: string) => Promise<boolean>;
   onCopy: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [games, setGames] = useState<LegendGame[]>([]);
   const [installDir, setInstallDir] = useState(defaultDir);
   const [infoText, setInfoText] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authCode, setAuthCode] = useState("");
 
   const load = async (installed: boolean) => {
     const list = await onFetchGames(installed);
     setGames(list);
   };
+
+  const submitAuth = async () => {
+    if (!authCode.trim() || busy) return;
+    const ok = await onSignInWithCode(authCode);
+    if (ok) {
+      setAuthCode("");
+      setAuthModalOpen(false);
+    }
+  };
+
+  const requiresAuthDisabled = busy || !available || !signedIn;
 
   return (
     <Box>
@@ -70,20 +89,31 @@ export function LegendaryPage({
       )}
 
       <div className="mc-row">
-        <Button kind="accent" onClick={() => load(true)} disabled={busy || !available}>
+        <Button
+          kind={signedIn ? "accent" : "default"}
+          onClick={() => load(true)}
+          disabled={busy || !available}
+        >
           {t("legendary.installedGames")}
         </Button>
-        <Button onClick={() => load(false)} disabled={busy || !available}>
+        <Button onClick={() => load(false)} disabled={requiresAuthDisabled}>
           {t("legendary.allLibrary")}
         </Button>
-        <Button onClick={() => onAction("check_updates")} disabled={busy || !available}>
+        <Button onClick={() => onAction("check_updates")} disabled={requiresAuthDisabled}>
           {t("legendary.checkUpdates")}
         </Button>
-        <Button onClick={() => onAction("upload_saves")} disabled={busy || !available}>
+        <Button onClick={() => onAction("upload_saves")} disabled={requiresAuthDisabled}>
           {t("legendary.uploadSaves")}
         </Button>
         {!signedIn ? (
-          <Button onClick={() => onAction("sign_in")} disabled={busy || !available}>
+          <Button
+            kind="accent"
+            onClick={() => {
+              setAuthCode("");
+              setAuthModalOpen(true);
+            }}
+            disabled={busy || !available}
+          >
             {t("legendary.signIn")}
           </Button>
         ) : (
@@ -110,11 +140,11 @@ export function LegendaryPage({
                 <Button
                   kind="accent"
                   onClick={() => onAction("install", g.appName, installDir)}
-                  disabled={busy}
+                  disabled={requiresAuthDisabled}
                 >
                   {t("common.install")}
                 </Button>
-                <Button onClick={() => onAction("update", g.appName)} disabled={busy}>
+                <Button onClick={() => onAction("update", g.appName)} disabled={requiresAuthDisabled}>
                   {t("common.update")}
                 </Button>
                 <Button onClick={() => onAction("verify", g.appName)} disabled={busy}>
@@ -144,6 +174,49 @@ export function LegendaryPage({
           <CodeBox value={infoText.slice(0, 2500)} onCopy={onCopy} />
         </>
       )}
+
+      <Modal
+        open={authModalOpen}
+        title={t("legendary.authModalTitle")}
+        onClose={() => {
+          if (!busy) setAuthModalOpen(false);
+        }}
+        footer={
+          <>
+            <Button kind="ghost" onClick={() => setAuthModalOpen(false)} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              kind="accent"
+              onClick={submitAuth}
+              disabled={busy || !authCode.trim()}
+            >
+              {busy ? t("legendary.signingIn") : t("legendary.confirmSignIn")}
+            </Button>
+          </>
+        }
+      >
+        <div className="mch-field-col">
+          <span className="mch-field-label">{t("legendary.authStep1")}</span>
+          <div className="mc-row">
+            <Button kind="accent" onClick={() => void onOpenAuthUrl()} disabled={busy}>
+              {t("legendary.openAuthPage")}
+            </Button>
+          </div>
+          <CodeBox value={LEGENDARY_AUTH_URL} onCopy={onCopy} />
+        </div>
+
+        <div className="mch-field-col">
+          <span className="mch-field-label">
+            {t("legendary.authStep2")}
+          </span>
+          <Input
+            value={authCode}
+            onChange={setAuthCode}
+            placeholder={t("legendary.authCodePlaceholder")}
+          />
+        </div>
+      </Modal>
     </Box>
   );
 }

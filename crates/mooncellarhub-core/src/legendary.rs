@@ -9,9 +9,13 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub const LEGENDARY_LATEST_API: &str =
     "https://api.github.com/repos/legendary-gl/legendary/releases/latest";
+
+/// Epic Games web login URL used by `legendary auth`.
+pub const AUTH_URL: &str = "https://legendary.gl/epiclogin";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGame {
@@ -42,6 +46,13 @@ pub struct LegendaryInstallResult {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum GamesPayload {
+    List(Vec<GameEntry>),
+    Wrapped(GamesResponse),
+}
+
+#[derive(Deserialize)]
 struct GamesResponse {
     #[serde(default)]
     games: Vec<GameEntry>,
@@ -51,7 +62,7 @@ struct GamesResponse {
 struct GameEntry {
     #[serde(default)]
     app_name: String,
-    #[serde(default)]
+    #[serde(default, alias = "title")]
     app_title: String,
 }
 
@@ -362,6 +373,109 @@ pub fn account_id(paths: &HubPaths) -> Option<String> {
     json["account_id"].as_str().map(|s| s.to_string())
 }
 
+/// Extracts the Epic `authorizationCode` from a raw code, quoted string,
+/// JSON response (`{"authorizationCode": "..."}`), or redirect URL (`?code=...`).
+pub fn parse_auth_code(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("Код авторизации пуст");
+    }
+
+    let candidate = if trimmed.starts_with('{') {
+        let json: serde_json::Value = serde_json::from_str(trimmed)
+            .context("Не удалось разобрать JSON-ответ Epic Games")?;
+        if let Some(code) = json["authorizationCode"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            code.to_string()
+        } else if let Some(url) = json["redirectUrl"].as_str() {
+            extract_code_from_url(url)
+                .ok_or_else(|| anyhow::anyhow!("В JSON-ответе не найден authorizationCode"))?
+        } else {
+            bail!("В JSON-ответе не найден authorizationCode");
+        }
+    } else if let Some(code) = extract_code_from_url(trimmed) {
+        code
+    } else {
+        trimmed
+            .trim_matches(|c| c == '"' || c == '\'')
+            .trim()
+            .to_string()
+    };
+
+    if candidate.is_empty() {
+        bail!("Код авторизации пуст");
+    }
+    if candidate.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("Некорректный формат кода авторизации");
+    }
+    Ok(candidate)
+}
+
+fn extract_code_from_url(url: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some((key, value)) = pair.split_once('=') {
+            if key == "code" {
+                let clean = value.split('#').next().unwrap_or(value).trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Opens the Epic Games login page in the system browser without blocking.
+pub fn open_auth_url() -> Result<()> {
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(AUTH_URL)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    shell::clean_host_command(&mut cmd);
+    cmd.spawn()
+        .context("Не удалось открыть браузер (xdg-open)")?;
+    Ok(())
+}
+
+/// Authenticates `legendary` non-interactively using an Epic `authorizationCode`.
+pub fn auth_with_code(
+    paths: &HubPaths,
+    raw_code: &str,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<()> {
+    let program = match resolve_binary(paths) {
+        Some((_, true)) => "legendary".to_string(),
+        Some((path, false)) => path.display().to_string(),
+        None => bail!("legendary is not installed"),
+    };
+    let code = parse_auth_code(raw_code)?;
+    on_line("$ legendary auth --disable-webview --code <redacted>");
+    let out = shell::run_program_streaming(
+        &program,
+        &["auth", "--disable-webview", "--code", &code],
+        on_line,
+    );
+    if !out.ok() {
+        bail!("Ошибка входа legendary: {}", out.error_line());
+    }
+    if !signed_in(paths) {
+        let detail = out
+            .stdout
+            .lines()
+            .rev()
+            .find(|line| line.contains("ERROR") || line.contains("failed") || line.contains("Failed"))
+            .map(|line| format!(" ({})", line.trim()))
+            .unwrap_or_default();
+        bail!("Не удалось авторизоваться в Epic Games. Проверьте код авторизации и попробуйте снова.{detail}");
+    }
+    Ok(())
+}
+
 /// Installed or owned games from `legendary list[-installed] --json`.
 pub fn list_games(installed: bool) -> Result<Vec<LegendGame>> {
     list_games_in(&HubPaths::detect(), installed)
@@ -381,10 +495,17 @@ pub fn list_games_in(paths: &HubPaths, installed: bool) -> Result<Vec<LegendGame
     if !out.ok() {
         bail!("legendary failed: {}", out.error_line());
     }
-    let parsed: GamesResponse =
-        serde_json::from_str(&out.stdout).context("unexpected output from legendary list")?;
-    let mut games: Vec<LegendGame> = parsed
-        .games
+    parse_games_json(&out.stdout)
+}
+
+fn parse_games_json(raw: &str) -> Result<Vec<LegendGame>> {
+    let parsed: GamesPayload =
+        serde_json::from_str(raw).context("unexpected output from legendary list")?;
+    let entries = match parsed {
+        GamesPayload::List(list) => list,
+        GamesPayload::Wrapped(resp) => resp.games,
+    };
+    let mut games: Vec<LegendGame> = entries
         .into_iter()
         .filter(|game| !game.app_name.is_empty())
         .map(|game| {
@@ -658,5 +779,48 @@ mod tests {
             select_release_asset(&legacy, "x86_64"),
             Some(("legendary".to_string(), "https://example.test/legendary".to_string()))
         );
+    }
+
+    #[test]
+    fn parse_auth_code_supports_raw_json_and_redirect_url() {
+        assert_eq!(parse_auth_code("abc123").unwrap(), "abc123");
+        assert_eq!(parse_auth_code(" \"abc123\" ").unwrap(), "abc123");
+        assert_eq!(
+            parse_auth_code(
+                r#"{"redirectUrl":"https://localhost/launcher/authorized?code=xyz789","authorizationCode":"abc123","sid":null}"#
+            )
+            .unwrap(),
+            "abc123"
+        );
+        assert_eq!(
+            parse_auth_code(
+                r#"{"redirectUrl":"https://localhost/launcher/authorized?code=xyz789","authorizationCode":null}"#
+            )
+            .unwrap(),
+            "xyz789"
+        );
+        assert_eq!(
+            parse_auth_code("https://localhost/launcher/authorized?code=url456&foo=bar").unwrap(),
+            "url456"
+        );
+        assert!(parse_auth_code("   ").is_err());
+        assert!(parse_auth_code("not valid code").is_err());
+    }
+
+    #[test]
+    fn parse_games_json_accepts_array_and_wrapped_object() {
+        let installed = parse_games_json(r#"[{"app_name":"GameA","title":"Game A"}]"#).unwrap();
+        assert_eq!(
+            installed,
+            vec![LegendGame {
+                app_name: "GameA".into(),
+                app_title: "Game A".into(),
+            }]
+        );
+
+        let wrapped =
+            parse_games_json(r#"{"games":[{"app_name":"GameB","app_title":"Game B"}]}"#).unwrap();
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(wrapped[0].app_title, "Game B");
     }
 }

@@ -292,16 +292,18 @@ export function App() {
     cmd: string,
     args?: Record<string, unknown>,
     icon: IconName = "check",
-  ) => {
+  ): Promise<boolean> => {
     setBusy(true);
     setProgress(null);
     try {
       const msg = await invokeOrFallback<string>(cmd, args, () => `${title} (Web preview)`);
       pushToast(title, msg, icon);
       await reload();
+      return true;
     } catch (err) {
       setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
+      return false;
     } finally {
       setBusy(false);
       setProgress(null);
@@ -421,12 +423,12 @@ export function App() {
           onDelete={(name, scripts, desktop) =>
             runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
           }
-          onImportFaugus={(options) =>
-            runTask(t("task.importFaugus"), "faugus_import_games", { options })
-          }
-          onImportLegacy={(options) =>
-            runTask(t("task.importLegacy"), "legacy_import_hlu", { options })
-          }
+          onImportFaugus={async (options) => {
+            await runTask(t("task.importFaugus"), "faugus_import_games", { options });
+          }}
+          onImportLegacy={async (options) => {
+            await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });
+          }}
           onNotify={(title, text) => pushToast(title, text)}
         />
       )}
@@ -562,6 +564,22 @@ export function App() {
             })
           }
           onOpenPackages={() => setTab(2)}
+          onOpenAuthUrl={async () => {
+            try {
+              const url = await invokeOrFallback<string>(
+                "legendary_open_auth_url",
+                undefined,
+                () => {
+                  window.open("https://legendary.gl/epiclogin", "_blank", "noopener,noreferrer");
+                  return "https://legendary.gl/epiclogin";
+                },
+              );
+              pushToast("Legendary", t("legendary.authPageOpened", { url }), "check");
+            } catch (err) {
+              pushToast(t("common.error"), String(err), "bolt");
+            }
+          }}
+          onSignInWithCode={(code) => runTask("Legendary", "legendary_auth_code", { code })}
           onCopy={copyText}
         />
       )}

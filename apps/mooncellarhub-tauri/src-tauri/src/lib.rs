@@ -1001,6 +1001,33 @@ async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn legendary_open_auth_url() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        legendary::open_auth_url().map_err(|e| e.to_string())?;
+        Ok(legendary::AUTH_URL.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_auth_code(app: AppHandle, code: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        legendary::auth_with_code(&paths, &code, &mut |line| reporter.log(line))
+            .map_err(|e| e.to_string())?;
+        Ok(if tray::is_ru() {
+            "Вход в Epic Games выполнен".to_string()
+        } else {
+            "Signed in to Epic Games".to_string()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn legendary_action(
     app: AppHandle,
     kind: String,
@@ -1012,8 +1039,14 @@ async fn legendary_action(
         let reporter = TauriReporter { app };
         let app_id = app_name.unwrap_or_default();
         let dir = path.unwrap_or_default();
+        if kind == "sign_in" {
+            return Err(if tray::is_ru() {
+                "Используйте окно входа Epic Games и вставьте authorizationCode".to_string()
+            } else {
+                "Use the Epic Games sign-in modal and paste authorizationCode".to_string()
+            });
+        }
         let action = match kind.as_str() {
-            "sign_in" => legendary::Action::SignIn,
             "sign_out" => legendary::Action::SignOut,
             "install" => legendary::Action::Install {
                 app: app_id,
@@ -1617,6 +1650,8 @@ pub fn run() {
             legendary_list,
             legendary_info,
             legendary_action,
+            legendary_open_auth_url,
+            legendary_auth_code,
             tray_status,
             set_close_to_tray,
             get_language,

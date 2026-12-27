@@ -150,12 +150,23 @@ pub fn run_ok(command: &str) -> Option<String> {
 /// Runs a command, forwarding every output line to `on_line` as it appears.
 pub fn run_streaming(command: &str, on_line: &mut dyn FnMut(&str)) -> Output {
     let mut cmd = Command::new("bash");
-    cmd.arg("-c")
-        .arg(command)
-        .stdin(Stdio::null())
+    cmd.arg("-c").arg(command);
+    spawn_streaming(&mut cmd, on_line)
+}
+
+/// Runs a program directly with arguments (without a shell), forwarding every
+/// stdout/stderr line to `on_line` as it appears.
+pub fn run_program_streaming(program: &str, args: &[&str], on_line: &mut dyn FnMut(&str)) -> Output {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    spawn_streaming(&mut cmd, on_line)
+}
+
+fn spawn_streaming(cmd: &mut Command, on_line: &mut dyn FnMut(&str)) -> Output {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    clean_host_command(&mut cmd);
+    clean_host_command(cmd);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {

@@ -290,6 +290,14 @@ const en = {
   "legendary.verify": "Verify",
   "legendary.info": "Info",
   "legendary.gameInfoTitle": "Game info",
+  "legendary.authModalTitle": "Sign in to Epic Games",
+  "legendary.signingIn": "Signing in...",
+  "legendary.confirmSignIn": "Confirm sign in",
+  "legendary.authStep1": "Step 1. Sign in on the Epic Games website",
+  "legendary.openAuthPage": "Open sign-in page",
+  "legendary.authStep2": "Step 2. Paste authorizationCode or the full JSON response from the page",
+  "legendary.authCodePlaceholder": "Example: a1b2c3d4... or {\"authorizationCode\": \"...\"}",
+  "legendary.authPageOpened": "Sign-in page opened: {url}",
 
   // Steam page
   "steam.title": "Steam launch options builder",
@@ -596,6 +604,14 @@ const ru: Record<MessageKey, string> = {
   "legendary.verify": "Проверить",
   "legendary.info": "Инфо",
   "legendary.gameInfoTitle": "Информация об игре",
+  "legendary.authModalTitle": "Вход в Epic Games",
+  "legendary.signingIn": "Вход...",
+  "legendary.confirmSignIn": "Подтвердить вход",
+  "legendary.authStep1": "Шаг 1. Авторизуйтесь на сайте Epic Games",
+  "legendary.openAuthPage": "Открыть страницу входа",
+  "legendary.authStep2": "Шаг 2. Вставьте authorizationCode или весь JSON-ответ со страницы",
+  "legendary.authCodePlaceholder": "Например: a1b2c3d4... или {\"authorizationCode\": \"...\"}",
+  "legendary.authPageOpened": "Страница входа открыта: {url}",
 
   // Steam page
   "steam.title": "Конструктор параметров запуска Steam",
