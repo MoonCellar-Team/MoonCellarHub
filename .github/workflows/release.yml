@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux:
+    name: Build Linux (AppImage & tar.gz)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            desktop-file-utils \
+            file \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libudev-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            pkg-config \
+            squashfs-tools \
+            xdg-utils
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/mooncellarhub-tauri/src-tauri -> target
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Install frontend dependencies
+        working-directory: apps/mooncellarhub-tauri
+        run: bun install --frozen-lockfile
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(jq -r '.version' apps/mooncellarhub-tauri/src-tauri/tauri.conf.json)"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Tauri 2 AppImage
+        working-directory: apps/mooncellarhub-tauri
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
+        run: bunx tauri build --bundles appimage
+
+      - name: Package AppImage, tar.gz, and checksums
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          appimage_src="$(find apps/mooncellarhub-tauri/src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)"
+          if [[ -z "${appimage_src}" || ! -f "${appimage_src}" ]]; then
+            echo "error: built AppImage not found" >&2
+            exit 1
+          fi
+
+          appimage_name="MoonCellarHub_${VERSION}_amd64.AppImage"
+          cp -f "${appimage_src}" "release-assets/${appimage_name}"
+          chmod +x "release-assets/${appimage_name}"
+
+          stage_root="$(mktemp -d)"
+          pkg_dir="MoonCellarHub_${VERSION}_amd64"
+          mkdir -p "${stage_root}/${pkg_dir}"
+
+          install -m 755 \
+            "apps/mooncellarhub-tauri/src-tauri/target/release/mooncellarhub-tauri" \
+            "${stage_root}/${pkg_dir}/mooncellarhub-tauri"
+          install -m 644 \
+            "apps/mooncellarhub-tauri/src-tauri/icons/icon.png" \
+            "${stage_root}/${pkg_dir}/MoonCellarHub.png"
+          install -m 644 "LICENSE" "${stage_root}/${pkg_dir}/LICENSE"
+          install -m 644 "README.md" "${stage_root}/${pkg_dir}/README.md"
+
+          tar_name="MoonCellarHub_${VERSION}_amd64.tar.gz"
+          tar -czf "release-assets/${tar_name}" -C "${stage_root}" "${pkg_dir}"
+          rm -rf "${stage_root}"
+
+          (
+            cd release-assets
+            sha256sum "${appimage_name}" "${tar_name}" > SHA256SUMS.txt
+          )
+
+          ls -lh release-assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoonCellarHub-linux-amd64-${{ steps.meta.outputs.version }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-assets/*.AppImage
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS.txt

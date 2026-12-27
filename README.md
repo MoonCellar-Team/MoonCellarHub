@@ -1,154 +1,118 @@
 # MoonCellarHub
 
-Графический лаунчер-менеджер MoonCellarHub для Wine, Proton, Legendary,
-RetroArch и нативных Linux-игр. Ядро и интерфейс написаны на Rust с поддержкой
-Tauri 2 и egui.
+Desktop game launcher manager for Linux supporting **Wine**, **Proton / UMU**, **Legendary (Epic Games)**, **RetroArch**, and native **Linux** games.
 
-![Launchers](docs/screenshots/launchers.png)
+MoonCellarHub is built on a shared Rust core (`crates/mooncellarhub-core`) with a **Tauri 2 + React + TypeScript** desktop interface styled with the MoonCellar design system (`apps/mooncellarhub-tauri`), plus a legacy `egui` frontend (`crates/mooncellarhub-gui`).
 
-## Что это
+## Overview
 
-MoonCellarHub описывает игру один раз — тип (wine, proton, legendary, retroarch,
-linux), путь к исполняемому файлу, префикс, раннер — и раскладывает включённые
-настройки в одну bash-команду. Из этой команды получаются:
+Describe a game once — its launcher type (`wine`, `proton`, `legendary`, `retroarch`, or `linux`), executable path, prefix, runner, and launch options — and MoonCellarHub assembles the full launch command to produce:
 
-* скрипт `~/.local/share/MoonCellarHub/Scripts/<категория>/<имя>.sh`;
-* запись `.desktop` в меню MoonCellarHub с иконкой;
-* строка запуска для Steam (`%command%`).
+- a standalone shell script in `~/.local/share/MoonCellarHub/Scripts/<category>/<name>.sh`;
+- a `.desktop` entry with an icon in the application menu under **MoonCellarHub**;
+- a ready-to-paste Steam launch options string (`%command%`).
 
-Интерфейс оформлен по брендингу MoonCellar.
+## Features
 
-## Экраны
-
-| Экран | Что делает |
+| Section | Capabilities |
 |---|---|
-| **Launchers** | список лаунчеров, поиск, запуск, добавление пяти типов, редактирование, генерация скриптов и ярлыков, удаление |
-| **Editor** | имя, категория, пути, префикс и раннер для каждого типа, каталог настроек запуска с проверкой доступности (файлы, тип лаунчера, видеокарта) |
-| **Packages** | установка/пересборка git-пакетов (DXVK, VKD3D, MF, MF-Cab), список релизов GitHub и установка последнего (DXVK, VKD3D, GE-Proton, GE-Wine, Luxtorpeda), обновление `settings.json`/`packages.json` из upstream |
-| **Wine settings** | префиксы wine и proton: создать, удалить, инструменты (`winecfg`, `regedit`, `wineserver -k`, …), winetricks, DXVK, VKD3D, Media Foundation; раннеры wine и proton, установка GE-Wine, GE-Proton, Luxtorpeda |
-| **Legendary helper** | вход в Epic, список установленных игр и полного каталога, install/import/move/update/verify/repair/uninstall, загрузка сейвов, проверка обновлений, информация об игре, EOS overlay |
-| **Steam options** | автоопределение библиотек Steam, выбор игры, конструктор `%command%`, копирование в буфер, установка Luxtorpeda |
+| **Launchers** | Searchable list of launchers across all five types, direct launch, add/edit/remove, **Import** menu (including Faugus Launcher import), and **Export** menu (scripts, desktop entries, Steam launch options) |
+| **Editor** | Name, category, paths, prefix and runner selection, SteamGridDB icon lookup, **UMU** fixes database search modal, and a collapsible launch settings catalog with availability checks (files, launcher type, detected GPU) |
+| **Packages** | Install or rebuild git packages (DXVK, VKD3D, Media Foundation), browse GitHub releases and install the latest versions (DXVK, VKD3D, GE-Proton, GE-Wine, Luxtorpeda), and update `settings.json` / `packages.json` from upstream |
+| **Wine & Proton** | Create and remove Wine/Proton prefixes, run prefix tools (`winecfg`, `regedit`, `wineserver -k`, etc.), install **Winetricks** packages (including via Proton/UMU), deploy DXVK/VKD3D/Media Foundation, and manage runners |
+| **Legendary** | Two-step Epic Games authentication, **Installed** and **Full Library** views with game banners and structured game info modals, install/import/move/update/verify/repair/uninstall, save sync, update checks, and EOS overlay |
+| **Steam options** | Auto-detect Steam libraries, pick a game, build `%command%` launch strings, copy to clipboard, and install Luxtorpeda |
+| **Settings & Logs** | Interface language selector (**English** default, **Russian**), close-to-tray preference, system tray quick-launch menu (5 most recently launched games), persisted window size/state, gamepad navigation (`gilrs` + Web Gamepad API), and live command logs |
 
-![Editor](docs/screenshots/editor.png)
-![Wine settings](docs/screenshots/wine.png)
-![Steam options](docs/screenshots/steam.png)
+## Data Directory & Environment Variables
 
-## Соответствие `hlu-js`
+MoonCellarHub stores its data under `~/.local/share/MoonCellarHub/`:
 
-Перенесено всё, что было в терминальном скрипте:
-
-* каталог настроек `settings.json` со всеми группами (Main, Wine, Wine FSR,
-  Proton, Strangle, DXVK, Nvidia, AMD), подстановкой `input_value`,
-  `launcher_name`, значениями по умолчанию и разметкой `cyan_`/`green_`;
-* сборка команды `launcherCommand()` — порядок `pre` → `strangle` → `gamescope`
-  → раннер → аргументы → `mid` → `debug` сохранён, включая особенности
-  legendary (`sync-saves`, `update --update-only`, `--wine`/`--no-wine`) и
-  суффиксы `&>>` для логов;
-* `prefixes.json`, `runners.json`, `launchers.json`,
-  `packages.json` — тот же формат, те же camelCase-ключи, тот же порядок
-  сортировки (по имени, затем по категории);
-* сервисные файлы меню: `mooncellarhub.menu`, `mooncellarhub.directory`,
-  `MoonCellarHub.desktop`, `MoonCellarHub.png`, обновление
-  `update-desktop-database`;
-* поиск значков в SteamGridDB, автоопределение библиотек Steam и ядер
-  RetroArch, список GPU через `lspci`;
-* обновление `settings.json` и `packages.json` из upstream-репозитория.
-
-Отличия — только там, где терминальный ввод заменён формой:
-
-* вместо `readline`-вопросов — модальные диалоги с полями и подтверждением;
-* вместо `console.table` — списки и карточки с кнопками;
-* вывод команд и прогресс — в панели «show output» и в строке состояния;
-* любой скрипт можно запустить из интерфейса, не выходя в терминал.
-
-## Данные
-
-Структура каталога данных MoonCellarHub:
-
-```
+```text
 ~/.local/share/MoonCellarHub/
-├── launchers.json        # сами лаунчеры
-├── prefixes.json         # префиксы wine/proton
-├── runners.json          # раннеры wine/proton
-├── settings.json         # каталог настроек запуска (обновляемый)
-├── packages.json         # список пакетов (обновляемый)
+├── launchers.json        # Configured launchers
+├── prefixes.json         # Wine / Proton prefixes
+├── runners.json          # Wine / Proton runners
+├── settings.json         # Launch options catalog (updatable)
+├── packages.json         # Package definitions (updatable)
 ├── MoonCellarHub.png
-├── Icons/                # скачанные значки
-├── Scripts/<категория>/  # сгенерированные .sh
-├── Packages/Releases/    # собранные/распакованные пакеты
-├── .history/ .logs/ .proton/
+├── Icons/                # Downloaded game icons
+├── Scripts/<category>/   # Generated .sh launch scripts
+├── Packages/Releases/    # Built / extracted packages
+└── .history/ .logs/ .proton/
 ```
 
-Записи меню: `~/.local/share/applications/MoonCellarHub/`,
-`~/.local/share/desktop-directories/mooncellarhub.directory`,
-`~/.config/menus/applications-merged/mooncellarhub.menu`,
-`~/.local/share/applications/MoonCellarHub.desktop`.
+Desktop menu entries are written to:
 
-Переменные окружения для отладки и тестов:
+- `~/.local/share/applications/MoonCellarHub/`
+- `~/.local/share/desktop-directories/mooncellarhub.directory`
+- `~/.config/menus/applications-merged/mooncellarhub.menu`
+- `~/.local/share/applications/MoonCellarHub.desktop`
 
-* `MOONCELLARHUB_DATA_DIR` — подменить `~/.local/share/MoonCellarHub` (например,
-  на копию для экспериментов); записи меню в этом режиме тоже остаются внутри
-  каталога данных, чтобы не трогать настоящее меню;
-* `MOONCELLARHUB_EXEC` — путь, который попадёт в `MoonCellarHub.desktop` (по умолчанию —
-  текущий бинарник);
-* `MOONCELLARHUB_SGDB_TOKEN` — свой токен SteamGridDB вместо встроенного.
+Supported environment variables:
 
-## Сборка
+- `MOONCELLARHUB_DATA_DIR` — override `~/.local/share/MoonCellarHub` (desktop menu entries also stay isolated inside this directory when overridden).
+- `MOONCELLARHUB_EXEC` — executable path written into `MoonCellarHub.desktop` (defaults to the running binary).
+- `MOONCELLARHUB_SGDB_TOKEN` — custom SteamGridDB API token.
 
-Нужен Rust (stable) и системные библиотеки для окна: `libxkbcommon`,
-`libwayland`/`libX11`, `libGL` (на SteamOS и большинстве дистрибутивов уже
-стоят).
+## Building from Source
+
+### Prerequisites
+
+- **Rust** (stable, `>= 1.80`)
+- **Bun** (for the Tauri 2 frontend)
+- Linux system libraries for Tauri 2 + gamepad support: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libssl-dev`, `libudev-dev`, `libxdo-dev`
+
+### Rust Core & Tests
+
+```bash
+cargo test --workspace
+```
+
+### Tauri 2 App (Primary)
+
+```bash
+cd apps/mooncellarhub-tauri
+bun install
+bun run build                  # TypeScript check + Vite production bundle
+bunx tauri dev                 # Run in development mode
+bunx tauri build --bundles appimage
+```
+
+### Legacy `egui` Frontend
 
 ```bash
 cargo build --release          # target/release/mooncellarhub-gui
-cargo run                      # запуск из исходников
-cargo test                     # unit + интеграционные тесты
+cargo run                      # Run from source
 ```
 
-Зависимости подобраны так, чтобы не требовать C-компилятора и `cmake`: HTTP
-идёт через системный `curl`, GUI — через чистый Rust-стек `eframe`/`egui`.
+## Packaging & Releases
 
-Для разработки интерфейса полезен скрытый режим скриншотов `eframe`:
-
-```bash
-EFRAME_SCREENSHOT_TO=/tmp/mooncellarhub.png cargo run --features eframe/__screenshot
-```
-
-## Что дальше
-
-Функциональность будет меняться; точка расширения — `Task` в
-`crates/mooncellarhub-gui/src/app.rs`: новая операция = вариант `Task` + ветка
-`Task::run` + кнопка на странице. Подробности — в
-[docs/architecture.md](docs/architecture.md).
-
-## Установка
-
-```bash
-./packaging/install.sh
-```
-
-Соберёт release-бинарник, положит его в `~/.local/bin/mooncellarhub-gui` и создаст
-`MoonCellarHub.desktop` в меню приложений.
-
-## AppImage
+### Local AppImage Build
 
 ```bash
 ./packaging/appimage/build.sh
-# dist/MoonCellarHub_<версия>_amd64.AppImage
+# -> dist/MoonCellarHub_<version>_amd64.AppImage
 ```
 
-По умолчанию скрипт делегирует сборку в `apps/mooncellarhub-tauri/tools/linux-dist/build.sh`:
-собирает Tauri 2 AppImage (с бандлом `webkit2gtk-4.1`) внутри `podman`-образа
-`localhost/mooncellar-tauri-build:latest` и копирует готовый файл в `dist/`.
+By default, `packaging/appimage/build.sh` delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` and builds the Tauri 2 AppImage inside the `localhost/mooncellar-tauri-build:latest` Podman image.
 
-Для сборки legacy-варианта на `egui` (`dist/MoonCellarHub-<версия>-x86_64.AppImage`):
+Pass `--egui` to build the legacy `egui` AppImage instead:
 
 ```bash
 ./packaging/appimage/build.sh --egui
 ```
 
-## Лицензия
+### Automated GitHub Releases
 
-Код — GPL-3.0-or-later, как и оригинальный `hlu-js`. Логотип-полумесяц и
-иконка — брендинг команды MoonCellar (`MoonCellar-Team`), используются как
-оформление интерфейса.
+Pushing a version tag matching `v*` (for example `v0.1.0`) triggers the GitHub Actions release workflow (`.github/workflows/release.yml`), which builds and publishes:
+
+- `MoonCellarHub_<version>_amd64.AppImage`
+- `MoonCellarHub_<version>_amd64.tar.gz`
+- `SHA256SUMS.txt`
+
+## License
+
+MoonCellarHub is licensed under the **MoonCellar Source-Available License, Version 1.0** — see [LICENSE](LICENSE) for full terms.
+
+The `MoonCellar` and `MoonCellarHub` names and branding belong to the copyright holders (`MoonCellar-Team`). Versions published prior to the license change remain available under GPL-3.0.
