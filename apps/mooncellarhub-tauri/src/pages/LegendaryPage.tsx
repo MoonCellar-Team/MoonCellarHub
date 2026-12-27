@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, Modal, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
+import { Box, Button, Input, Modal, Segmented, StatusBadge } from "../mooncellar-ui";
 import type { LegendGame, LegendaryStatus } from "../types";
 
 const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
@@ -181,21 +181,18 @@ export function LegendaryPage({
 
   return (
     <Box>
-      <div className="mc-row mc-row--between">
-        <SectionTitle>Legendary (Epic Games)</SectionTitle>
-        <div className="mc-row">
-          <StatusBadge tone={available ? "positive" : "negative"}>
-            {available ? t("legendary.found") : t("legendary.notInstalled")}
-          </StatusBadge>
-          {available && !status.inPath && (
-            <StatusBadge tone="attention">{t("legendary.outsidePath")}</StatusBadge>
-          )}
-          <StatusBadge tone={signedIn ? "positive" : "attention"}>
-            {signedIn
-              ? t("legendary.signedIn", { account: accountId ?? t("legendary.active") })
-              : t("legendary.notSignedIn")}
-          </StatusBadge>
-        </div>
+      <div className="mc-row">
+        <StatusBadge tone={available ? "positive" : "negative"}>
+          {available ? t("legendary.found") : t("legendary.notInstalled")}
+        </StatusBadge>
+        {available && !status.inPath && (
+          <StatusBadge tone="attention">{t("legendary.outsidePath")}</StatusBadge>
+        )}
+        <StatusBadge tone={signedIn ? "positive" : "attention"}>
+          {signedIn
+            ? t("legendary.signedIn", { account: accountId ?? t("legendary.active") })
+            : t("legendary.notSignedIn")}
+        </StatusBadge>
       </div>
 
       {!available && (

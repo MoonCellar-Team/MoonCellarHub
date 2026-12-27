@@ -58,7 +58,6 @@ export function SteamPage({
 
   return (
     <Box>
-      <SectionTitle>{t("steam.title")}</SectionTitle>
       <p className="mc-caption">
         {t("steam.captionPrefix")}
         <code>%command%</code>

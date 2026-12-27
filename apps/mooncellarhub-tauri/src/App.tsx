@@ -379,16 +379,18 @@ export function App() {
         </div>
       </header>
 
-      <Segmented
-        items={tabs}
-        current={headerView ? -1 : tab}
-        onChange={(next) => {
-          setHeaderView(null);
-          setTab(next);
-        }}
-        showShoulders
-        ariaLabel={t("shell.sectionsAria")}
-      />
+      <div className="mch-tabs-center">
+        <Segmented
+          items={tabs}
+          current={headerView ? -1 : tab}
+          onChange={(next) => {
+            setHeaderView(null);
+            setTab(next);
+          }}
+          showShoulders
+          ariaLabel={t("shell.sectionsAria")}
+        />
+      </div>
 
       {headerView === "settings" && (
         <SettingsPage

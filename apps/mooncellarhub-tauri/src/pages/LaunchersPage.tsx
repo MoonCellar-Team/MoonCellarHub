@@ -7,7 +7,6 @@ import {
   Icon,
   Input,
   Modal,
-  SectionTitle,
   StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
@@ -70,31 +69,28 @@ export function LaunchersPage({
   return (
     <>
       <Box>
-        <div className="mc-row mc-row--between">
-          <SectionTitle>{t("launchers.title", { count: launchers.length })}</SectionTitle>
-          <div className="mc-row">
-            <Button kind="accent" onClick={onCreate} disabled={busy}>
-              {t("launchers.new")}
-            </Button>
-            <Button
-              onClick={() => {
-                setImportMode(faugusSources.length > 0 ? 0 : legacyHlu ? 1 : 0);
-                setImportOpen(true);
-              }}
-              disabled={busy}
-            >
-              {t("launchers.import")}
-            </Button>
-            <Button onClick={() => onGenerate("scripts")} disabled={busy}>
-              {t("launchers.scriptsAll")}
-            </Button>
-            <Button onClick={() => onGenerate("desktop")} disabled={busy}>
-              {t("launchers.desktopAll")}
-            </Button>
-            <Button onClick={() => onGenerate("all")} disabled={busy}>
-              {t("launchers.buildAll")}
-            </Button>
-          </div>
+        <div className="mc-row">
+          <Button kind="accent" onClick={onCreate} disabled={busy}>
+            {t("launchers.new")}
+          </Button>
+          <Button
+            onClick={() => {
+              setImportMode(faugusSources.length > 0 ? 0 : legacyHlu ? 1 : 0);
+              setImportOpen(true);
+            }}
+            disabled={busy}
+          >
+            {t("launchers.import")}
+          </Button>
+          <Button onClick={() => onGenerate("scripts")} disabled={busy}>
+            {t("launchers.scriptsAll")}
+          </Button>
+          <Button onClick={() => onGenerate("desktop")} disabled={busy}>
+            {t("launchers.desktopAll")}
+          </Button>
+          <Button onClick={() => onGenerate("all")} disabled={busy}>
+            {t("launchers.buildAll")}
+          </Button>
         </div>
 
         <Input

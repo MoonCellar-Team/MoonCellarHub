@@ -151,8 +151,7 @@ export function PackagesPage({
 
   return (
     <Box>
-      <div className="mc-row mc-row--between">
-        <SectionTitle>{t("packages.title")}</SectionTitle>
+      <div className="mch-tabs-center">
         <Segmented items={sections} current={sectionIdx} onChange={setSectionIdx} />
       </div>
 

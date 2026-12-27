@@ -33,7 +33,7 @@ const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scou
 
 export function EditorPage({
   draft,
-  previousName,
+  previousName: _previousName,
   iconSrc,
   catalog,
   prefixes,
@@ -198,18 +198,13 @@ export function EditorPage({
   return (
     <>
       <Box>
-        <div className="mc-row mc-row--between">
-          <SectionTitle>
-            {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
-          </SectionTitle>
-          <div className="mc-row">
-            <Button kind="ghost" onClick={onCancel} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button kind="accent" onClick={onSave} disabled={busy || !draft.name.trim()}>
-              {t("common.save")}
-            </Button>
-          </div>
+        <div className="mc-row" style={{ justifyContent: "flex-end" }}>
+          <Button kind="ghost" onClick={onCancel} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button kind="accent" onClick={onSave} disabled={busy || !draft.name.trim()}>
+            {t("common.save")}
+          </Button>
         </div>
 
         <div className="mch-grid-2">

@@ -57,8 +57,7 @@ export function WinePage({
 
   return (
     <Box>
-      <div className="mc-row mc-row--between">
-        <SectionTitle>{t("wine.title")}</SectionTitle>
+      <div className="mch-tabs-center">
         <Segmented items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />
       </div>
 

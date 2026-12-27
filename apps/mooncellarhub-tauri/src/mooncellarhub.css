@@ -374,3 +374,9 @@
 .mch-category-toggle--open .mch-category-toggle__chevron {
   transform: rotate(180deg);
 }
+
+.mch-tabs-center {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
