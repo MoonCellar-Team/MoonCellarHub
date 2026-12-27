@@ -21,6 +21,8 @@ pub const AUTH_URL: &str = "https://legendary.gl/epiclogin";
 pub struct LegendGame {
     pub app_name: String,
     pub app_title: String,
+    pub banner_url: Option<String>,
+    pub poster_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,6 +66,79 @@ struct GameEntry {
     app_name: String,
     #[serde(default, alias = "title")]
     app_title: String,
+    #[serde(default)]
+    metadata: Option<GameMetadata>,
+}
+
+#[derive(Deserialize)]
+struct GameMetadata {
+    #[serde(default, rename = "keyImages")]
+    key_images: Vec<KeyImage>,
+}
+
+#[derive(Deserialize)]
+struct KeyImage {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    url: String,
+}
+
+fn pick_art_urls(images: &[KeyImage]) -> (Option<String>, Option<String>) {
+    let find_by_types = |types: &[&str]| -> Option<String> {
+        for wanted in types {
+            if let Some(img) = images
+                .iter()
+                .find(|img| img.kind == *wanted && !img.url.trim().is_empty())
+            {
+                return Some(img.url.trim().to_string());
+            }
+        }
+        None
+    };
+
+    let first_any = images
+        .iter()
+        .find(|img| !img.url.trim().is_empty())
+        .map(|img| img.url.trim().to_string());
+
+    let banner = find_by_types(&[
+        "DieselGameBox",
+        "OfferImageWide",
+        "DieselStoreFrontWide",
+        "Thumbnail",
+        "FeaturedMedia",
+    ])
+    .or_else(|| first_any.clone());
+
+    let poster = find_by_types(&[
+        "DieselGameBoxTall",
+        "OfferImageTall",
+        "DieselStoreFrontTall",
+        "VaultClosed",
+    ])
+    .or_else(|| banner.clone())
+    .or(first_any);
+
+    (banner, poster)
+}
+
+fn read_cached_art_urls(paths: &HubPaths, app_name: &str) -> (Option<String>, Option<String>) {
+    let meta_path = paths
+        .legendary_dir()
+        .join("metadata")
+        .join(format!("{app_name}.json"));
+    let Ok(raw) = fs::read_to_string(meta_path) else {
+        return (None, None);
+    };
+    let Ok(entry) = serde_json::from_str::<GameEntry>(&raw) else {
+        return (None, None);
+    };
+    entry
+        .metadata
+        .as_ref()
+        .map(|meta| pick_art_urls(&meta.key_images))
+        .unwrap_or((None, None))
 }
 
 fn host_path_entries() -> Vec<PathBuf> {
@@ -495,7 +570,19 @@ pub fn list_games_in(paths: &HubPaths, installed: bool) -> Result<Vec<LegendGame
     if !out.ok() {
         bail!("legendary failed: {}", out.error_line());
     }
-    parse_games_json(&out.stdout)
+    let mut games = parse_games_json(&out.stdout)?;
+    for game in &mut games {
+        if game.banner_url.is_none() || game.poster_url.is_none() {
+            let (cached_banner, cached_poster) = read_cached_art_urls(paths, &game.app_name);
+            if game.banner_url.is_none() {
+                game.banner_url = cached_banner;
+            }
+            if game.poster_url.is_none() {
+                game.poster_url = cached_poster;
+            }
+        }
+    }
+    Ok(games)
 }
 
 fn parse_games_json(raw: &str) -> Result<Vec<LegendGame>> {
@@ -512,15 +599,22 @@ fn parse_games_json(raw: &str) -> Result<Vec<LegendGame>> {
             let GameEntry {
                 app_name,
                 app_title,
+                metadata,
             } = game;
             let app_title = if app_title.is_empty() {
                 app_name.clone()
             } else {
                 app_title
             };
+            let (banner_url, poster_url) = metadata
+                .as_ref()
+                .map(|meta| pick_art_urls(&meta.key_images))
+                .unwrap_or((None, None));
             LegendGame {
                 app_name,
                 app_title,
+                banner_url,
+                poster_url,
             }
         })
         .collect();
@@ -815,12 +909,24 @@ mod tests {
             vec![LegendGame {
                 app_name: "GameA".into(),
                 app_title: "Game A".into(),
+                banner_url: None,
+                poster_url: None,
             }]
         );
 
-        let wrapped =
-            parse_games_json(r#"{"games":[{"app_name":"GameB","app_title":"Game B"}]}"#).unwrap();
+        let wrapped = parse_games_json(
+            r#"{"games":[{"app_name":"GameB","app_title":"Game B","metadata":{"keyImages":[{"type":"DieselGameBox","url":"https://cdn.example/wide.jpg"},{"type":"DieselGameBoxTall","url":"https://cdn.example/tall.jpg"}]}}]}"#,
+        )
+        .unwrap();
         assert_eq!(wrapped.len(), 1);
         assert_eq!(wrapped[0].app_title, "Game B");
+        assert_eq!(
+            wrapped[0].banner_url.as_deref(),
+            Some("https://cdn.example/wide.jpg")
+        );
+        assert_eq!(
+            wrapped[0].poster_url.as_deref(),
+            Some("https://cdn.example/tall.jpg")
+        );
     }
 }

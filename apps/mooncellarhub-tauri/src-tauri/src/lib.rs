@@ -142,6 +142,8 @@ struct ReleaseAssetDto {
 struct LegendGameDto {
     app_name: String,
     app_title: String,
+    banner_url: Option<String>,
+    poster_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -983,6 +985,8 @@ async fn legendary_list(installed: bool) -> Result<Vec<LegendGameDto>, String> {
             .map(|g| LegendGameDto {
                 app_name: g.app_name,
                 app_title: g.app_title,
+                banner_url: g.banner_url,
+                poster_url: g.poster_url,
             })
             .collect())
     })

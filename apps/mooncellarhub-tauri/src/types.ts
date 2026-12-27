@@ -278,6 +278,8 @@ export interface ReleaseAsset {
 export interface LegendGame {
   appName: string;
   appTitle: string;
+  bannerUrl?: string | null;
+  posterUrl?: string | null;
 }
 
 export interface TrayStatus {

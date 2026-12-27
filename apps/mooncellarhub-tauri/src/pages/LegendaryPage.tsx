@@ -7,6 +7,42 @@ import type { LegendGame, LegendaryStatus } from "../types";
 const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
 type ListTab = 0 | 1;
 
+interface LegendaryInfoPayload {
+  game?: {
+    app_name?: string;
+    title?: string;
+    version?: string;
+    cloud_saves_supported?: boolean;
+    cloud_save_folder?: string | null;
+    cloud_save_folder_mac?: string | null;
+  };
+  install?: {
+    install_path?: string;
+    install_size?: number;
+    version?: string;
+    platform?: string;
+  } | null;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  return `${value.toFixed(idx >= 2 ? 2 : 0)} ${units[idx]}`;
+}
+
+function initialsFor(title: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0] ?? ""}${words[1][0] ?? ""}`.toUpperCase();
+}
+
 export function LegendaryPage({
   available,
   status,
@@ -48,10 +84,15 @@ export function LegendaryPage({
     1: null,
   });
   const [installDir, setInstallDir] = useState(defaultDir);
-  const [infoText, setInfoText] = useState<string | null>(null);
+  const [infoGame, setInfoGame] = useState<LegendGame | null>(null);
+  const [infoPayload, setInfoPayload] = useState<LegendaryInfoPayload | null>(null);
+  const [infoLoading, setInfoLoading] = useState(false);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [infoShowJson, setInfoShowJson] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authCode, setAuthCode] = useState("");
   const requestSeqRef = useRef(0);
+  const infoSeqRef = useRef(0);
   const requestedTabsRef = useRef<Record<ListTab, boolean>>({ 0: false, 1: false });
   const onFetchGamesRef = useRef(onFetchGames);
   onFetchGamesRef.current = onFetchGames;
@@ -99,6 +140,36 @@ export function LegendaryPage({
       requestedTabsRef.current[1] = false;
       setGamesByTab((prev) => ({ ...prev, 1: null }));
     }
+  };
+
+  const openInfoModal = async (game: LegendGame) => {
+    const seq = ++infoSeqRef.current;
+    setInfoGame(game);
+    setInfoPayload(null);
+    setInfoError(null);
+    setInfoShowJson(false);
+    setInfoLoading(true);
+    try {
+      const data = await onFetchInfo(game.appName);
+      if (infoSeqRef.current !== seq) return;
+      setInfoPayload((data ?? {}) as LegendaryInfoPayload);
+    } catch (err) {
+      if (infoSeqRef.current !== seq) return;
+      setInfoError(String(err));
+    } finally {
+      if (infoSeqRef.current === seq) {
+        setInfoLoading(false);
+      }
+    }
+  };
+
+  const closeInfoModal = () => {
+    infoSeqRef.current += 1;
+    setInfoGame(null);
+    setInfoPayload(null);
+    setInfoError(null);
+    setInfoLoading(false);
+    setInfoShowJson(false);
   };
 
   const requiresAuthDisabled = busy || !available || !signedIn;
@@ -214,9 +285,23 @@ export function LegendaryPage({
         <div className="mch-list">
           {currentGames.map((g) => (
             <div key={g.appName} className="mch-list-row">
-              <div className="mch-list-row__main">
-                <span className="mch-list-row__title">{g.appTitle}</span>
-                <span className="mch-list-row__sub">{g.appName}</span>
+              <div className="mch-game-lead">
+                <div className="mch-game-thumb">
+                  {g.bannerUrl || g.posterUrl ? (
+                    <img
+                      src={g.bannerUrl ?? g.posterUrl ?? ""}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <span>{initialsFor(g.appTitle)}</span>
+                  )}
+                </div>
+                <div className="mch-list-row__main">
+                  <span className="mch-list-row__title">{g.appTitle}</span>
+                  <span className="mch-list-row__sub">{g.appName}</span>
+                </div>
               </div>
               <div className="mc-row">
                 <Button
@@ -233,10 +318,7 @@ export function LegendaryPage({
                   {t("legendary.verify")}
                 </Button>
                 <Button
-                  onClick={async () => {
-                    const data = await onFetchInfo(g.appName);
-                    setInfoText(JSON.stringify(data, null, 2));
-                  }}
+                  onClick={() => void openInfoModal(g)}
                   disabled={busy}
                 >
                   {t("legendary.info")}
@@ -250,12 +332,99 @@ export function LegendaryPage({
         </div>
       ) : null}
 
-      {infoText && (
-        <>
-          <SectionTitle>{t("legendary.gameInfoTitle")}</SectionTitle>
-          <CodeBox value={infoText.slice(0, 2500)} onCopy={onCopy} />
-        </>
-      )}
+      <Modal
+        open={infoGame !== null}
+        size="wide"
+        title={infoGame ? infoGame.appTitle : t("legendary.gameInfoTitle")}
+        onClose={closeInfoModal}
+        footer={
+          <>
+            {infoPayload && (
+              <Button kind="ghost" onClick={() => setInfoShowJson((v) => !v)}>
+                {infoShowJson ? t("legendary.hideRawJson") : t("legendary.showRawJson")}
+              </Button>
+            )}
+            <Button kind="accent" onClick={closeInfoModal}>
+              {t("common.close")}
+            </Button>
+          </>
+        }
+      >
+        {infoGame && (infoGame.bannerUrl || infoGame.posterUrl) && (
+          <div className="mch-info-banner">
+            <img
+              src={infoGame.bannerUrl ?? infoGame.posterUrl ?? ""}
+              alt={infoGame.appTitle}
+            />
+          </div>
+        )}
+
+        {infoLoading ? (
+          <div className="mch-loading-state" role="status" aria-live="polite">
+            <span className="mch-spinner" aria-hidden="true" />
+            <span>{t("legendary.loadingInfo")}</span>
+          </div>
+        ) : infoError ? (
+          <p className="mc-caption">{t("legendary.infoError", { error: infoError })}</p>
+        ) : infoPayload && infoGame ? (
+          <>
+            <div className="mch-info-grid">
+              <div className="mch-info-card">
+                <span className="mch-info-card__label">{t("legendary.infoAppId")}</span>
+                <span className="mch-info-card__value">{infoGame.appName}</span>
+              </div>
+              <div className="mch-info-card">
+                <span className="mch-info-card__label">{t("legendary.infoStatus")}</span>
+                <span className="mch-info-card__value">
+                  {infoPayload.install ? t("legendary.infoInstalled") : t("legendary.infoNotInstalled")}
+                </span>
+              </div>
+              {(infoPayload.install?.version || infoPayload.game?.version) && (
+                <div className="mch-info-card">
+                  <span className="mch-info-card__label">{t("legendary.infoVersion")}</span>
+                  <span className="mch-info-card__value">
+                    {infoPayload.install?.version ?? infoPayload.game?.version}
+                  </span>
+                </div>
+              )}
+              {infoPayload.install?.install_size ? (
+                <div className="mch-info-card">
+                  <span className="mch-info-card__label">{t("legendary.infoInstallSize")}</span>
+                  <span className="mch-info-card__value">
+                    {formatBytes(infoPayload.install.install_size)}
+                  </span>
+                </div>
+              ) : null}
+              <div className="mch-info-card">
+                <span className="mch-info-card__label">{t("legendary.infoCloudSaves")}</span>
+                <span className="mch-info-card__value">
+                  {infoPayload.game?.cloud_saves_supported
+                    ? t("legendary.infoSupported")
+                    : t("legendary.infoNotSupported")}
+                </span>
+              </div>
+            </div>
+
+            {infoPayload.install?.install_path && (
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("legendary.infoInstallPath")}</span>
+                <CodeBox value={infoPayload.install.install_path} onCopy={onCopy} />
+              </div>
+            )}
+
+            {infoPayload.game?.cloud_save_folder && (
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("legendary.infoCloudFolder")}</span>
+                <CodeBox value={infoPayload.game.cloud_save_folder} onCopy={onCopy} />
+              </div>
+            )}
+
+            {infoShowJson && (
+              <CodeBox value={JSON.stringify(infoPayload, null, 2)} onCopy={onCopy} />
+            )}
+          </>
+        ) : null}
+      </Modal>
 
       <Modal
         open={authModalOpen}
