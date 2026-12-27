@@ -65,6 +65,7 @@ impl SystemInfo {
     pub fn scan(paths: &HubPaths) -> Self {
         let mut tools = scan_tools();
         tools.umu_run = crate::umu::resolve_umu_run(paths).is_some();
+        tools.legendary = crate::legendary::available_in(paths);
         Self {
             steam: scan_steam(paths),
             cores: scan_cores(),

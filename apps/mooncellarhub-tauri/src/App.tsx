@@ -25,6 +25,7 @@ import type {
   AppState,
   Launcher,
   LegendGame,
+  LegendaryInstallResult,
   ProtonRelease,
   ReleaseAsset,
   TrayStatus,
@@ -61,6 +62,20 @@ const EMPTY_STATE: AppState = {
   legendarySignedIn: false,
   legendaryAccountId: null,
   legendaryDefaultDir: "~/Games",
+  legendaryStatus: {
+    installed: false,
+    binaryPath: null,
+    version: null,
+    inPath: false,
+    installDir: "~/.local/bin",
+    installDirInPath: false,
+    pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+  },
+  luxtorpeda: {
+    installed: false,
+    path: null,
+    compatibilityDir: "~/.local/share/Steam/compatibilitytools.d",
+  },
   umu: {
     installed: false,
     managed: false,
@@ -250,6 +265,42 @@ export function App() {
     }
   };
 
+  const installLegendary = async (): Promise<LegendaryInstallResult | null> => {
+    setBusy(true);
+    setProgress(null);
+    try {
+      const res = await invokeOrFallback<LegendaryInstallResult>(
+        "legendary_install",
+        undefined,
+        () => ({
+          version: "preview",
+          binaryPath: "~/.local/bin/legendary",
+          installDir: "~/.local/bin",
+          inPath: false,
+          pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+        }),
+      );
+      if (res.inPath) {
+        pushToast("Legendary", `Установлен ${res.version} в ${res.installDir}`, "check");
+      } else {
+        pushToast(
+          "Legendary установлен",
+          `Скачан в ${res.installDir}. Добавьте этот каталог в PATH.`,
+          "bolt",
+        );
+      }
+      await reload();
+      return res;
+    } catch (err) {
+      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
+      pushToast("Ошибка", String(err), "bolt");
+      return null;
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
   return (
     <main className="mc-shell">
       <header className="mc-header">
@@ -358,6 +409,9 @@ export function App() {
       {!settingsOpen && tab === 2 && (
         <PackagesPage
           packages={state.packages}
+          umu={state.umu}
+          luxtorpeda={state.luxtorpeda}
+          legendary={state.legendaryStatus}
           busy={busy}
           onUpdateSettings={() => runTask("Каталог", "update_settings_catalog")}
           onInstallGit={(name) => runTask("Git-пакет", "install_git_package", { name })}
@@ -368,6 +422,31 @@ export function App() {
           onInstallRelease={(name, asset) =>
             runTask("Релиз", "install_release_package", { name, asset })
           }
+          onUmuInstall={(force) => runTask("UMU", "umu_install", { force })}
+          onUmuInstallComponents={(force) =>
+            runTask("UMU Компоненты", "umu_install_components", { force })
+          }
+          onUmuSetupAll={(force) => runTask("UMU Setup", "umu_setup_all", { force })}
+          onUmuFetchProtonReleases={(source) =>
+            invokeOrFallback<ProtonRelease[]>("umu_fetch_proton_releases", { source }, () => [])
+          }
+          onUmuInstallProtonLatest={(source) =>
+            runTask("Proton Latest", "umu_install_proton_latest", { source })
+          }
+          onUmuInstallProtonRelease={(source, release, asLatest) =>
+            runTask("Proton", "umu_install_proton_release", { source, release, asLatest })
+          }
+          onUmuRemoveProton={(path) => runTask("Proton", "umu_remove_proton", { path })}
+          onLuxtorpedaFetchReleases={() =>
+            invokeOrFallback<ReleaseAsset[]>("luxtorpeda_fetch_releases", undefined, () => [])
+          }
+          onLuxtorpedaInstallLatest={() => runTask("Luxtorpeda", "luxtorpeda_install_latest")}
+          onLuxtorpedaInstallRelease={(asset) =>
+            runTask("Luxtorpeda", "luxtorpeda_install_release", { asset })
+          }
+          onLegendaryInstall={installLegendary}
+          onCopy={copyText}
+          onNotify={(title, text) => pushToast(title, text)}
         />
       )}
 
@@ -401,28 +480,14 @@ export function App() {
           onDeleteRunner={(kind, index, removeDir) =>
             runTask("Раннер", "runner_delete", { kind, index, removeDir })
           }
-          onUmuInstall={(force) => runTask("UMU", "umu_install", { force })}
-          onUmuInstallComponents={(force) =>
-            runTask("UMU Компоненты", "umu_install_components", { force })
-          }
-          onUmuSetupAll={(force) => runTask("UMU Setup", "umu_setup_all", { force })}
-          onUmuFetchProtonReleases={(source) =>
-            invokeOrFallback<ProtonRelease[]>("umu_fetch_proton_releases", { source }, () => [])
-          }
-          onUmuInstallProtonLatest={(source) =>
-            runTask("Proton Latest", "umu_install_proton_latest", { source })
-          }
-          onUmuInstallProtonRelease={(source, release, asLatest) =>
-            runTask("Proton", "umu_install_proton_release", { source, release, asLatest })
-          }
-          onUmuRemoveProton={(path) => runTask("Proton", "umu_remove_proton", { path })}
-          onNotify={(title, text) => pushToast(title, text)}
+          onOpenPackages={() => setTab(2)}
         />
       )}
 
       {!settingsOpen && tab === 4 && (
         <LegendaryPage
           available={state.system.tools.legendary}
+          status={state.legendaryStatus}
           signedIn={state.legendarySignedIn}
           accountId={state.legendaryAccountId}
           defaultDir={state.legendaryDefaultDir}
@@ -440,6 +505,7 @@ export function App() {
               path: path ?? null,
             })
           }
+          onOpenPackages={() => setTab(2)}
           onCopy={copyText}
         />
       )}
@@ -448,9 +514,7 @@ export function App() {
         <SteamPage
           system={state.system}
           catalog={state.settingsCatalog}
-          busy={busy}
           onCopy={copyText}
-          onInstallLuxtorpeda={() => runTask("Luxtorpeda", "install_latest_package", { name: "Luxtorpeda" })}
         />
       )}
 

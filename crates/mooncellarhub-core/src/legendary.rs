@@ -1,15 +1,44 @@
 //! Epic Games Store integration through the `legendary` CLI.
 
+use crate::http;
 use crate::paths::HubPaths;
 use crate::shell;
+use crate::Reporter;
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+pub const LEGENDARY_LATEST_API: &str =
+    "https://api.github.com/repos/legendary-gl/legendary/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendGame {
     pub app_name: String,
     pub app_title: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LegendaryStatus {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub version: Option<String>,
+    pub in_path: bool,
+    pub install_dir: String,
+    pub install_dir_in_path: bool,
+    pub path_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LegendaryInstallResult {
+    pub version: String,
+    pub binary_path: String,
+    pub install_dir: String,
+    pub in_path: bool,
+    pub path_hint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -26,8 +55,301 @@ struct GameEntry {
     app_title: String,
 }
 
+fn host_path_entries() -> Vec<PathBuf> {
+    let appdir = std::env::var("APPDIR")
+        .ok()
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+    let Some(raw) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    std::env::split_paths(&raw)
+        .filter(|p| {
+            if p.as_os_str().is_empty() {
+                return false;
+            }
+            if let Some(ref appdir) = appdir {
+                let s = p.to_string_lossy();
+                if s == appdir.as_str()
+                    || s.strip_prefix(appdir.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+fn common_user_bin_dirs(home: &Path, xdg_bin_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = xdg_bin_home.filter(|p| !p.as_os_str().is_empty()) {
+        out.push(dir.to_path_buf());
+    }
+    for rel in [".local/bin", "bin", ".bin"] {
+        let candidate = home.join(rel);
+        if !out.iter().any(|existing| paths_match(existing, &candidate)) {
+            out.push(candidate);
+        }
+    }
+    out
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    let trimmed = s.trim_end_matches('/');
+    if trimmed.is_empty() {
+        PathBuf::from("/")
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+fn paths_match(a: &Path, b: &Path) -> bool {
+    if normalize_lexical(a) == normalize_lexical(b) {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn dir_is_usable(dir: &Path) -> bool {
+    if dir.exists() {
+        dir.is_dir()
+            && !dir
+                .metadata()
+                .map(|m| m.permissions().readonly())
+                .unwrap_or(true)
+    } else {
+        true
+    }
+}
+
+/// Picks a common user bin directory that is already on `PATH`, or falls back
+/// to `default_dir` and reports whether that directory is on `PATH`.
+pub fn resolve_install_dir_with(
+    home: &Path,
+    path_entries: &[PathBuf],
+    xdg_bin_home: Option<&Path>,
+    default_dir: PathBuf,
+) -> (PathBuf, bool) {
+    for candidate in common_user_bin_dirs(home, xdg_bin_home) {
+        if path_entries.iter().any(|p| paths_match(p, &candidate)) && dir_is_usable(&candidate) {
+            return (candidate, true);
+        }
+    }
+    let default_in_path = path_entries.iter().any(|p| paths_match(p, &default_dir));
+    (default_dir, default_in_path)
+}
+
+pub fn resolve_install_dir(paths: &HubPaths) -> (PathBuf, bool) {
+    if paths.is_sandboxed() {
+        return (paths.root().join("bin"), false);
+    }
+    let path_entries = host_path_entries();
+    let xdg_bin_home = std::env::var_os("XDG_BIN_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let default_dir = paths.home().join(".local/bin");
+    resolve_install_dir_with(
+        paths.home(),
+        &path_entries,
+        xdg_bin_home.as_deref(),
+        default_dir,
+    )
+}
+
+pub fn path_export_hint(dir: &Path, home: &Path) -> String {
+    if let Ok(rel) = dir.strip_prefix(home) {
+        format!("export PATH=\"$HOME/{}:$PATH\"", rel.display())
+    } else {
+        format!("export PATH=\"{}:$PATH\"", dir.display())
+    }
+}
+
+/// Resolves the `legendary` binary path and whether it is reachable via `PATH`.
+pub fn resolve_binary(paths: &HubPaths) -> Option<(PathBuf, bool)> {
+    if !paths.is_sandboxed() {
+        if let Some(found) = shell::which("legendary") {
+            return Some((PathBuf::from(found), true));
+        }
+    }
+    let fallback_dirs = if paths.is_sandboxed() {
+        vec![paths.root().join("bin")]
+    } else {
+        let xdg_bin_home = std::env::var_os("XDG_BIN_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        common_user_bin_dirs(paths.home(), xdg_bin_home.as_deref())
+    };
+    for dir in fallback_dirs {
+        let candidate = dir.join("legendary");
+        if candidate.is_file() {
+            return Some((candidate, false));
+        }
+    }
+    None
+}
+
+/// Command prefix to invoke `legendary` in shell commands.
+/// Uses bare `legendary` when available in `PATH`, or the quoted absolute path
+/// when installed in a user directory not yet added to `PATH`.
+pub fn command_path(paths: &HubPaths) -> String {
+    match resolve_binary(paths) {
+        Some((_, true)) | None => "legendary".to_string(),
+        Some((path, false)) => format!("\"{}\"", path.display()),
+    }
+}
+
+pub fn status(paths: &HubPaths) -> LegendaryStatus {
+    let (install_dir, install_dir_in_path) = resolve_install_dir(paths);
+    let resolved = resolve_binary(paths);
+    let version = fs::read_to_string(paths.root().join(".legendary-version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    match resolved {
+        Some((bin, in_path)) => {
+            let path_hint = if !in_path {
+                bin.parent().map(|dir| path_export_hint(dir, paths.home()))
+            } else {
+                None
+            };
+            LegendaryStatus {
+                installed: true,
+                binary_path: Some(bin.to_string_lossy().into_owned()),
+                version,
+                in_path,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+        None => {
+            let path_hint = if !install_dir_in_path {
+                Some(path_export_hint(&install_dir, paths.home()))
+            } else {
+                None
+            };
+            LegendaryStatus {
+                installed: false,
+                binary_path: None,
+                version: None,
+                in_path: false,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+    }
+}
+
+pub fn select_release_asset(
+    assets: &[serde_json::Value],
+    arch: &str,
+) -> Option<(String, String)> {
+    let preferred = match arch {
+        "x86_64" => Some("legendary_linux_x64"),
+        "aarch64" => Some("legendary_linux_arm64"),
+        _ => None,
+    };
+    if let Some(target) = preferred {
+        for asset in assets {
+            let name = asset["name"].as_str().unwrap_or_default();
+            let url = asset["browser_download_url"].as_str().unwrap_or_default();
+            if name == target && !url.is_empty() {
+                return Some((name.to_string(), url.to_string()));
+            }
+        }
+    }
+    for asset in assets {
+        let name = asset["name"].as_str().unwrap_or_default();
+        let url = asset["browser_download_url"].as_str().unwrap_or_default();
+        if name == "legendary" && !url.is_empty() {
+            return Some((name.to_string(), url.to_string()));
+        }
+    }
+    None
+}
+
+/// Downloads the latest Linux release of `legendary` into a common user bin
+/// directory from `PATH`, or falls back to the default directory (`~/.local/bin`).
+pub fn install_latest(paths: &HubPaths, reporter: &dyn Reporter) -> Result<LegendaryInstallResult> {
+    reporter.log("Запрос последнего релиза legendary...");
+    let json = http::get_json(LEGENDARY_LATEST_API, None)
+        .context("не удалось получить список релизов legendary с GitHub")?;
+    let version = json["tag_name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("latest")
+        .to_string();
+    let assets = json["assets"]
+        .as_array()
+        .context("в релизе legendary отсутствуют файлы")?;
+    let arch = std::env::consts::ARCH;
+    let (asset_name, download_url) = select_release_asset(assets, arch)
+        .with_context(|| format!("не найден Linux-бинарник legendary для архитектуры {arch}"))?;
+
+    let (install_dir, in_path) = resolve_install_dir(paths);
+    fs::create_dir_all(&install_dir)
+        .with_context(|| format!("не удалось создать каталог {}", install_dir.display()))?;
+
+    let tmp_path = install_dir.join(".legendary.download.tmp");
+    let dest_path = install_dir.join("legendary");
+    let _ = fs::remove_file(&tmp_path);
+
+    reporter.log(&format!(
+        "Скачивание {} ({}) в {}...",
+        asset_name,
+        version,
+        install_dir.display()
+    ));
+    http::download(&download_url, &tmp_path, reporter)?;
+    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("не удалось выдать права на выполнение {}", tmp_path.display()))?;
+    fs::rename(&tmp_path, &dest_path)
+        .with_context(|| format!("не удалось сохранить {}", dest_path.display()))?;
+
+    let _ = fs::create_dir_all(paths.root());
+    let _ = fs::write(paths.root().join(".legendary-version"), format!("{version}\n"));
+
+    let path_hint = if !in_path {
+        let hint = path_export_hint(&install_dir, paths.home());
+        reporter.log(&format!(
+            "Каталог {} не найден в PATH. Добавьте его в конфиг оболочки: {}",
+            install_dir.display(),
+            hint
+        ));
+        Some(hint)
+    } else {
+        reporter.log(&format!(
+            "legendary {} установлен в {} (каталог уже в PATH)",
+            version,
+            dest_path.display()
+        ));
+        None
+    };
+    reporter.progress(1.0, &format!("legendary {version} установлен"));
+
+    Ok(LegendaryInstallResult {
+        version,
+        binary_path: dest_path.to_string_lossy().into_owned(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        in_path,
+        path_hint,
+    })
+}
+
 pub fn available() -> bool {
     shell::which("legendary").is_some()
+}
+
+pub fn available_in(paths: &HubPaths) -> bool {
+    resolve_binary(paths).is_some()
 }
 
 pub fn signed_in(paths: &HubPaths) -> bool {
@@ -42,15 +364,20 @@ pub fn account_id(paths: &HubPaths) -> Option<String> {
 
 /// Installed or owned games from `legendary list[-installed] --json`.
 pub fn list_games(installed: bool) -> Result<Vec<LegendGame>> {
-    if !available() {
+    list_games_in(&HubPaths::detect(), installed)
+}
+
+pub fn list_games_in(paths: &HubPaths, installed: bool) -> Result<Vec<LegendGame>> {
+    if !available_in(paths) {
         bail!("legendary is not installed");
     }
+    let bin = command_path(paths);
     let command = if installed {
-        "legendary list-installed --json"
+        format!("{bin} list-installed --json")
     } else {
-        "legendary list --json"
+        format!("{bin} list --json")
     };
-    let out = shell::run(command);
+    let out = shell::run(&command);
     if !out.ok() {
         bail!("legendary failed: {}", out.error_line());
     }
@@ -81,7 +408,12 @@ pub fn list_games(installed: bool) -> Result<Vec<LegendGame>> {
 }
 
 pub fn info(app_name: &str) -> Result<serde_json::Value> {
-    let out = shell::run(&format!("legendary info {} --json", app_name));
+    info_in(&HubPaths::detect(), app_name)
+}
+
+pub fn info_in(paths: &HubPaths, app_name: &str) -> Result<serde_json::Value> {
+    let bin = command_path(paths);
+    let out = shell::run(&format!("{bin} info {} --json", app_name));
     if !out.ok() {
         bail!("legendary info failed: {}", out.error_line());
     }
@@ -196,33 +528,37 @@ impl Action {
 
     /// Builds the shell command, or `None` when required fields are missing.
     pub fn command(&self) -> Option<String> {
+        self.command_for("legendary")
+    }
+
+    pub fn command_for(&self, bin: &str) -> Option<String> {
         let quote = |value: &str| format!("\"{}\"", value);
         Some(match self {
-            Action::SignIn => "legendary auth".to_string(),
-            Action::SignOut => "legendary auth --delete".to_string(),
+            Action::SignIn => format!("{bin} auth"),
+            Action::SignOut => format!("{bin} auth --delete"),
             Action::Import { app, path } => {
-                format!("legendary import {} {}", app, quote(path))
+                format!("{bin} import {} {}", app, quote(path))
             }
             Action::Install { app, base_path } => {
-                format!("legendary install --base-path {} {}", quote(base_path), app)
+                format!("{bin} install --base-path {} {}", quote(base_path), app)
             }
-            Action::Verify { app } => format!("legendary verify {}", app),
-            Action::Repair { app } => format!("legendary repair {}", app),
-            Action::Update { app } => format!("legendary update {}", app),
-            Action::Move { app, path } => format!("legendary move {} {}", app, quote(path)),
-            Action::Uninstall { app } => format!("legendary uninstall {}", app),
-            Action::CheckUpdates => "legendary list-installed --check-updates".to_string(),
+            Action::Verify { app } => format!("{bin} verify {}", app),
+            Action::Repair { app } => format!("{bin} repair {}", app),
+            Action::Update { app } => format!("{bin} update {}", app),
+            Action::Move { app, path } => format!("{bin} move {} {}", app, quote(path)),
+            Action::Uninstall { app } => format!("{bin} uninstall {}", app),
+            Action::CheckUpdates => format!("{bin} list-installed --check-updates"),
             Action::UploadSaves => {
-                "legendary sync-saves --skip-download --disable-filters".to_string()
+                format!("{bin} sync-saves --skip-download --disable-filters")
             }
-            Action::FixSaves => "legendary clean-saves --delete-incomplete".to_string(),
-            Action::Info { app } => format!("legendary info {}", app),
+            Action::FixSaves => format!("{bin} clean-saves --delete-incomplete"),
+            Action::Info { app } => format!("{bin} info {}", app),
             Action::EosInstall { path } => format!(
-                "legendary eos-overlay install --path {}",
+                "{bin} eos-overlay install --path {}",
                 quote(&format!("{}/.overlay", path))
             ),
-            Action::EosUpdate => "legendary eos-overlay update".to_string(),
-            Action::EosRemove => "legendary eos-overlay remove".to_string(),
+            Action::EosUpdate => format!("{bin} eos-overlay update"),
+            Action::EosRemove => format!("{bin} eos-overlay remove"),
         })
     }
 }
@@ -254,5 +590,73 @@ mod tests {
         });
         let resolved = save_path(&info, "/prefixes/p", "/drive_c/users/deck", "acc1").unwrap();
         assert_eq!(resolved, "/prefixes/p/drive_c/users/deck/Saved Games/MyGame/acc1");
+    }
+
+    #[test]
+    fn resolve_install_dir_prefers_common_user_bin_in_path() {
+        let home = PathBuf::from("/home/tester");
+        let path_entries = vec![
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/home/tester/bin"),
+            PathBuf::from("/usr/bin"),
+        ];
+        let (dir, in_path) =
+            resolve_install_dir_with(&home, &path_entries, None, home.join(".local/bin"));
+        assert_eq!(dir, PathBuf::from("/home/tester/bin"));
+        assert!(in_path);
+    }
+
+    #[test]
+    fn resolve_install_dir_falls_back_to_default_when_no_user_dir_in_path() {
+        let home = PathBuf::from("/home/tester");
+        let path_entries = vec![
+            PathBuf::from("/home/tester/.npm/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+        ];
+        let (dir, in_path) =
+            resolve_install_dir_with(&home, &path_entries, None, home.join(".local/bin"));
+        assert_eq!(dir, PathBuf::from("/home/tester/.local/bin"));
+        assert!(!in_path);
+        assert_eq!(
+            path_export_hint(&dir, &home),
+            "export PATH=\"$HOME/.local/bin:$PATH\""
+        );
+    }
+
+    #[test]
+    fn select_release_asset_picks_matching_arch_or_fallback() {
+        let assets = vec![
+            serde_json::json!({
+                "name": "legendary_linux_arm64",
+                "browser_download_url": "https://example.test/arm64"
+            }),
+            serde_json::json!({
+                "name": "legendary_linux_x64",
+                "browser_download_url": "https://example.test/x64"
+            }),
+        ];
+        assert_eq!(
+            select_release_asset(&assets, "x86_64"),
+            Some((
+                "legendary_linux_x64".to_string(),
+                "https://example.test/x64".to_string()
+            ))
+        );
+        assert_eq!(
+            select_release_asset(&assets, "aarch64"),
+            Some((
+                "legendary_linux_arm64".to_string(),
+                "https://example.test/arm64".to_string()
+            ))
+        );
+        let legacy = vec![serde_json::json!({
+            "name": "legendary",
+            "browser_download_url": "https://example.test/legendary"
+        })];
+        assert_eq!(
+            select_release_asset(&legacy, "x86_64"),
+            Some(("legendary".to_string(), "https://example.test/legendary".to_string()))
+        );
     }
 }

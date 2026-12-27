@@ -24,15 +24,11 @@ import {
 export function SteamPage({
   system,
   catalog,
-  busy,
   onCopy,
-  onInstallLuxtorpeda,
 }: {
   system: SystemInfo;
   catalog: SettingGroup[];
-  busy: boolean;
   onCopy: (text: string) => void;
-  onInstallLuxtorpeda: () => void;
 }) {
   const [selected, setSelected] = useState<LauncherSetting[]>([]);
   const [launchLine, setLaunchLine] = useState("%command%");
@@ -70,9 +66,6 @@ export function SteamPage({
       <div className="mc-row">
         <Button kind="ghost" onClick={() => setSelected([])} disabled={selected.length === 0}>
           Сбросить выбор ({selected.length})
-        </Button>
-        <Button onClick={onInstallLuxtorpeda} disabled={busy}>
-          Установить Luxtorpeda
         </Button>
       </div>
 

@@ -161,6 +161,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "legendary" => {
             let id = opt(&info.id);
+            let leg = crate::legendary::command_path(paths);
             let runner_type = info.runner_type.as_deref().unwrap_or("wine");
             let prefix = if runner_type == "proton" {
                 format!("{}/pfx", opt(&info.prefix))
@@ -169,19 +170,19 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             };
             if let Some(save_path) = info.save_path.as_deref().filter(|s| !s.is_empty()) {
                 complete.push(format!(
-                    "legendary sync-saves -y --skip-upload --save-path \"{}\" {} {};",
+                    "{leg} sync-saves -y --skip-upload --save-path \"{}\" {} {};",
                     save_path, id, debug
                 ));
             }
             complete.push(format!(
-                "legendary update -y --update-only \"{}\" {};",
+                "{leg} update -y --update-only \"{}\" {};",
                 id,
                 debug.replace('>', ">>")
             ));
             if runner_type == "wine" {
                 complete.extend(pre.clone());
                 complete.push(format!(
-                    "legendary launch --wine \"{}\" --wine-prefix \"{}\" {}",
+                    "{leg} launch --wine \"{}\" --wine-prefix \"{}\" {}",
                     opt(&info.runner),
                     prefix,
                     id
@@ -220,7 +221,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 complete.push("STORE=\"egs\"".to_string());
                 complete.extend(pre.clone());
                 complete.push(format!(
-                    "legendary launch --no-wine --wrapper \"{}\" {}",
+                    "{leg} launch --no-wine --wrapper \"{}\" {}",
                     umu_bin, id
                 ));
             } else {
@@ -231,7 +232,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", opt(&info.prefix)));
                 complete.extend(pre.clone());
                 complete.push(format!(
-                    "legendary launch --no-wine --wrapper \"{}\" run {}",
+                    "{leg} launch --no-wine --wrapper \"{}\" run {}",
                     opt(&info.runner),
                     id
                 ));

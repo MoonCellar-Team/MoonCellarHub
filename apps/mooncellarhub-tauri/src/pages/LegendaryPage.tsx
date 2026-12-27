@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { Box, Button, Input, SectionTitle, StatusBadge } from "../mooncellar-ui";
-import type { LegendGame } from "../types";
+import type { LegendGame, LegendaryStatus } from "../types";
 
 export function LegendaryPage({
   available,
+  status,
   signedIn,
   accountId,
   defaultDir,
@@ -12,9 +13,11 @@ export function LegendaryPage({
   onFetchGames,
   onFetchInfo,
   onAction,
+  onOpenPackages,
   onCopy,
 }: {
   available: boolean;
+  status: LegendaryStatus;
   signedIn: boolean;
   accountId: string | null;
   defaultDir: string;
@@ -22,6 +25,7 @@ export function LegendaryPage({
   onFetchGames: (installed: boolean) => Promise<LegendGame[]>;
   onFetchInfo: (appName: string) => Promise<unknown>;
   onAction: (kind: string, appName?: string, path?: string) => void;
+  onOpenPackages: () => void;
   onCopy: (text: string) => void;
 }) {
   const [games, setGames] = useState<LegendGame[]>([]);
@@ -41,11 +45,25 @@ export function LegendaryPage({
           <StatusBadge tone={available ? "positive" : "negative"}>
             {available ? "legendary найден" : "legendary не установлен"}
           </StatusBadge>
+          {available && !status.inPath && (
+            <StatusBadge tone="attention">вне PATH</StatusBadge>
+          )}
           <StatusBadge tone={signedIn ? "positive" : "attention"}>
             {signedIn ? `Вход: ${accountId ?? "активен"}` : "Не авторизован"}
           </StatusBadge>
         </div>
       </div>
+
+      {!available && (
+        <div className="mc-row mc-row--between">
+          <p className="mc-caption">
+            Legendary не установлен. Установите его на вкладке «Пакеты» → «Инструменты».
+          </p>
+          <Button kind="ghost" onClick={onOpenPackages}>
+            Перейти в «Пакеты»
+          </Button>
+        </div>
+      )}
 
       <div className="mc-row">
         <Button kind="accent" onClick={() => load(true)} disabled={busy || !available}>
