@@ -10,6 +10,8 @@ import type {
   ProtonRelease,
   ReleaseAsset,
   UmuStatus,
+  WinetricksInstallResult,
+  WinetricksStatus,
 } from "../types";
 
 const PROTON_SOURCES: Array<{ id: string; label: string; latestName: string }> = [
@@ -26,6 +28,7 @@ export function PackagesPage({
   umu,
   luxtorpeda,
   legendary,
+  winetricks,
   busy,
   onUpdateSettings,
   onInstallGit,
@@ -43,6 +46,7 @@ export function PackagesPage({
   onLuxtorpedaInstallLatest,
   onLuxtorpedaInstallRelease,
   onLegendaryInstall,
+  onWinetricksInstall,
   onCopy,
   onNotify,
 }: {
@@ -50,6 +54,7 @@ export function PackagesPage({
   umu: UmuStatus;
   luxtorpeda: LuxtorpedaStatus;
   legendary: LegendaryStatus;
+  winetricks: WinetricksStatus;
   busy: boolean;
   onUpdateSettings: () => void;
   onInstallGit: (name: string) => void;
@@ -67,6 +72,7 @@ export function PackagesPage({
   onLuxtorpedaInstallLatest: () => void;
   onLuxtorpedaInstallRelease: (asset: ReleaseAsset) => void;
   onLegendaryInstall: () => Promise<LegendaryInstallResult | null>;
+  onWinetricksInstall: () => Promise<WinetricksInstallResult | null>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
@@ -81,6 +87,8 @@ export function PackagesPage({
   const [lastLegendaryInstall, setLastLegendaryInstall] = useState<LegendaryInstallResult | null>(
     null,
   );
+  const [lastWinetricksInstall, setLastWinetricksInstall] =
+    useState<WinetricksInstallResult | null>(null);
 
   const sections = [
     t("packages.sectionUmu"),
@@ -135,6 +143,13 @@ export function PackagesPage({
     }
   };
 
+  const handleWinetricksInstall = async () => {
+    const res = await onWinetricksInstall();
+    if (res) {
+      setLastWinetricksInstall(res);
+    }
+  };
+
   const legendaryPathHint =
     (lastLegendaryInstall && !lastLegendaryInstall.inPath
       ? lastLegendaryInstall.pathHint
@@ -148,6 +163,20 @@ export function PackagesPage({
     (lastLegendaryInstall && !lastLegendaryInstall.inPath
       ? lastLegendaryInstall.installDir
       : null) || (legendary.installed && !legendary.inPath ? legendaryBinaryDir : null);
+
+  const winetricksPathHint =
+    (lastWinetricksInstall && !lastWinetricksInstall.inPath
+      ? lastWinetricksInstall.pathHint
+      : null) || (winetricks.installed && !winetricks.inPath ? winetricks.pathHint : null);
+
+  const winetricksBinaryDir = winetricks.binaryPath
+    ? winetricks.binaryPath.replace(/\/[^/]+$/, "")
+    : winetricks.installDir;
+
+  const winetricksWarnDir =
+    (lastWinetricksInstall && !lastWinetricksInstall.inPath
+      ? lastWinetricksInstall.installDir
+      : null) || (winetricks.installed && !winetricks.inPath ? winetricksBinaryDir : null);
 
   return (
     <Box>
@@ -374,6 +403,44 @@ export function PackagesPage({
                 {legendary.installed ? t("packages.legendaryUpdate") : t("packages.legendaryInstall")}
               </Button>
             </div>
+
+            <div className="mch-list-row">
+              <div className="mch-list-row__main">
+                <div className="mc-row">
+                  <span className="mch-list-row__title">Winetricks</span>
+                  <StatusBadge tone={winetricks.installed ? "positive" : "attention"}>
+                    {winetricks.installed
+                      ? winetricks.version || t("common.installed")
+                      : t("common.notInstalled")}
+                  </StatusBadge>
+                  {winetricks.installed ? (
+                    <StatusBadge tone={winetricks.inPath ? "positive" : "attention"}>
+                      {winetricks.inPath
+                        ? t("packages.legendaryInPath")
+                        : t("packages.legendaryNotInPath")}
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge tone={winetricks.installDirInPath ? "accent" : "attention"}>
+                      {winetricks.installDirInPath
+                        ? t("packages.legendaryPathFound")
+                        : t("packages.legendaryDefaultDir")}
+                    </StatusBadge>
+                  )}
+                </div>
+                <span className="mch-list-row__sub">
+                  {winetricks.binaryPath
+                    ? winetricks.binaryPath
+                    : winetricks.installDirInPath
+                      ? t("packages.legendaryWillInstallInPath", { dir: winetricks.installDir })
+                      : t("packages.legendaryWillInstallDefault", { dir: winetricks.installDir })}
+                </span>
+              </div>
+              <Button kind="accent" onClick={handleWinetricksInstall} disabled={busy}>
+                {winetricks.installed
+                  ? t("packages.winetricksUpdate")
+                  : t("packages.winetricksInstall")}
+              </Button>
+            </div>
           </div>
 
           {legendaryPathHint && legendaryWarnDir && (
@@ -390,6 +457,23 @@ export function PackagesPage({
                 {t("packages.legendaryPathWarnEnd")}
               </p>
               <CodeBox value={legendaryPathHint} onCopy={onCopy} copyLabel={t("common.copy")} />
+            </div>
+          )}
+
+          {winetricksPathHint && winetricksWarnDir && winetricksWarnDir !== legendaryWarnDir && (
+            <div className="mch-field-col">
+              <p className="mc-caption">
+                {t("packages.legendaryPathWarnPrefix")}
+                <code>{winetricksWarnDir}</code>
+                {t("packages.legendaryPathWarnMid")}
+                <code>PATH</code>
+                {t("packages.winetricksPathWarnSuffix")}
+                <code>~/.bashrc</code>
+                {t("packages.legendaryPathWarnOr")}
+                <code>~/.zshrc</code>
+                {t("packages.legendaryPathWarnEnd")}
+              </p>
+              <CodeBox value={winetricksPathHint} onCopy={onCopy} copyLabel={t("common.copy")} />
             </div>
           )}
         </>

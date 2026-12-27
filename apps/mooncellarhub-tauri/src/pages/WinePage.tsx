@@ -9,6 +9,7 @@ export function WinePage({
   prefixes,
   runners,
   umu,
+  winetricksAvailable,
   busy,
   onCreatePrefix,
   onDeletePrefix,
@@ -23,6 +24,7 @@ export function WinePage({
   prefixes: PrefixLists;
   runners: PrefixLists;
   umu: UmuStatus;
+  winetricksAvailable: boolean;
   busy: boolean;
   onCreatePrefix: (kind: string, arch: string, name: string, path: string, runner: string) => void;
   onDeletePrefix: (kind: string, index: number, removeDir: boolean) => void;
@@ -54,6 +56,7 @@ export function WinePage({
     kind === "umu"
       ? selectedUmuProton || umu.protonTools[0]?.path || runners.proton[0]?.path || "GE-Proton"
       : runnerList[0]?.path || (kind === "wine" ? "wine" : "");
+  const winetricksDisabled = busy || !winetricksAvailable || (kind === "umu" && !umu.installed);
 
   return (
     <Box>
@@ -74,6 +77,9 @@ export function WinePage({
               <StatusBadge tone={umu.beInstalled ? "positive" : "attention"}>
                 BattlEye: {umu.beInstalled ? "OK" : t("wine.missing")}
               </StatusBadge>
+              {!winetricksAvailable && (
+                <StatusBadge tone="attention">{t("wine.winetricksMissingBadge")}</StatusBadge>
+              )}
             </div>
             <Button kind="ghost" onClick={onOpenPackages}>
               {t("wine.openPackagesBtn")}
@@ -143,6 +149,14 @@ export function WinePage({
       </div>
 
       <SectionTitle>{t("wine.prefixesTitle", { count: prefixList.length })}</SectionTitle>
+      {!winetricksAvailable && kind !== "umu" && (
+        <div className="mc-row mc-row--between">
+          <StatusBadge tone="attention">{t("wine.winetricksMissingBadge")}</StatusBadge>
+          <Button kind="ghost" onClick={onOpenPackages}>
+            {t("wine.installWinetricksBtn")}
+          </Button>
+        </div>
+      )}
       <div className="mch-grid-2">
         <Input
           value={customCmd}
@@ -193,7 +207,8 @@ export function WinePage({
                 </Button>
                 <Button
                   onClick={() => onWinetricks(kind, p.path, activeRunner, winetricksArgs)}
-                  disabled={busy}
+                  disabled={winetricksDisabled}
+                  title={!winetricksAvailable ? t("wine.winetricksNotInstalled") : undefined}
                 >
                   Winetricks
                 </Button>
