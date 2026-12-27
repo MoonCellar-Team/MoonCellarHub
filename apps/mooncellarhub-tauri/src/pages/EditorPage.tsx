@@ -10,6 +10,7 @@ import {
   Scrollbar,
   SectionTitle,
   Segmented,
+  StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
 import {
@@ -25,6 +26,7 @@ import {
   type SettingGroup,
   type SgdbGame,
   type SgdbIcon,
+  type UmuDatabaseEntry,
 } from "../types";
 
 const TYPES = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
@@ -77,6 +79,12 @@ export function EditorPage({
   const [sgdbSelectedGame, setSgdbSelectedGame] = useState<SgdbGame | null>(null);
   const [sgdbIcons, setSgdbIcons] = useState<SgdbIcon[]>([]);
   const [sgdbLoading, setSgdbLoading] = useState(false);
+
+  const [umuDbOpen, setUmuDbOpen] = useState(false);
+  const [umuDbQuery, setUmuDbQuery] = useState("");
+  const [umuDbResults, setUmuDbResults] = useState<UmuDatabaseEntry[]>([]);
+  const [umuDbLoading, setUmuDbLoading] = useState(false);
+  const [umuDbError, setUmuDbError] = useState<string | null>(null);
 
   useEffect(() => {
     invokeOrFallback<string>("preview_command", { launcher: draft }, () => "(Web preview)").then(
@@ -193,6 +201,47 @@ export function EditorPage({
     } finally {
       setSgdbLoading(false);
     }
+  };
+
+  const searchUmuDb = async (query: string, forceRefresh = false) => {
+    setUmuDbLoading(true);
+    setUmuDbError(null);
+    try {
+      const list = await invokeOrFallback<UmuDatabaseEntry[]>(
+        "umu_search_database",
+        { query: query.trim(), forceRefresh },
+        () => [],
+      );
+      setUmuDbResults(list);
+    } catch (err) {
+      setUmuDbError(String(err));
+    } finally {
+      setUmuDbLoading(false);
+    }
+  };
+
+  const openUmuDbModal = () => {
+    const initial = draft.name.trim() || draft.info.gameId?.trim() || "";
+    setUmuDbQuery(initial);
+    setUmuDbOpen(true);
+    void searchUmuDb(initial, false);
+  };
+
+  const applyUmuEntry = (entry: UmuDatabaseEntry) => {
+    const nextStore = entry.store && entry.store.trim() ? entry.store.trim() : draft.info.store;
+    onChange({
+      ...draft,
+      info: {
+        ...draft.info,
+        gameId: entry.umuId,
+        store: nextStore,
+      },
+    });
+    setUmuDbOpen(false);
+    onNotify(
+      t("editor.umuDbModalTitle"),
+      t("editor.umuDbApplied", { umuId: entry.umuId, title: entry.title || entry.umuId }),
+    );
   };
 
   return (
@@ -353,11 +402,16 @@ export function EditorPage({
             <div className="mch-grid-2">
               <div className="mch-field-col">
                 <span className="mch-field-label">GAMEID (umu / protonfixes)</span>
-                <Input
-                  value={draft.info.gameId ?? ""}
-                  placeholder={t("editor.gameIdPlaceholder")}
-                  onChange={(gameId) => onChange({ ...draft, info: { ...draft.info, gameId } })}
-                />
+                <div className="mc-row">
+                  <Input
+                    value={draft.info.gameId ?? ""}
+                    placeholder={t("editor.gameIdPlaceholder")}
+                    onChange={(gameId) => onChange({ ...draft, info: { ...draft.info, gameId } })}
+                  />
+                  <Button kind="accent" onClick={openUmuDbModal} disabled={busy}>
+                    {t("editor.umuFindBtn")}
+                  </Button>
+                </div>
               </div>
               <div className="mch-field-col">
                 <span className="mch-field-label">{t("editor.storeLabel")}</span>
@@ -663,6 +717,78 @@ export function EditorPage({
               </Scrollbar>
             )}
           </>
+        )}
+      </Modal>
+
+      <Modal
+        open={umuDbOpen}
+        title={t("editor.umuDbModalTitle")}
+        size="wide"
+        onClose={() => setUmuDbOpen(false)}
+        footer={
+          <>
+            <Button
+              kind="ghost"
+              onClick={() => void searchUmuDb(umuDbQuery, true)}
+              disabled={umuDbLoading}
+            >
+              {umuDbLoading ? t("common.loading") : t("editor.umuDbRefresh")}
+            </Button>
+            <Button kind="accent" onClick={() => setUmuDbOpen(false)}>
+              {t("common.close")}
+            </Button>
+          </>
+        }
+      >
+        <div className="mc-row">
+          <Input
+            value={umuDbQuery}
+            onChange={setUmuDbQuery}
+            placeholder={t("editor.umuDbQueryPlaceholder")}
+          />
+          <Button
+            kind="accent"
+            onClick={() => void searchUmuDb(umuDbQuery, false)}
+            disabled={umuDbLoading}
+          >
+            {umuDbLoading ? t("editor.sgdbSearching") : t("editor.sgdbFind")}
+          </Button>
+        </div>
+
+        {umuDbLoading ? (
+          <div className="mch-loading-state" role="status" aria-live="polite">
+            <span className="mch-spinner" aria-hidden="true" />
+            <span>{t("common.loading")}</span>
+          </div>
+        ) : umuDbError ? (
+          <p className="mc-caption">{umuDbError}</p>
+        ) : umuDbResults.length === 0 ? (
+          <p className="mc-caption">{t("editor.umuDbEmpty")}</p>
+        ) : (
+          <div className="mch-list">
+            {umuDbResults.map((entry, idx) => (
+              <div
+                key={`${entry.umuId}-${entry.store ?? ""}-${entry.codename ?? ""}-${idx}`}
+                className="mch-list-row"
+              >
+                <div className="mch-list-row__main">
+                  <div className="mc-row">
+                    <span className="mch-list-row__title">{entry.title || entry.umuId}</span>
+                    <StatusBadge tone="accent">{entry.umuId}</StatusBadge>
+                    {entry.store && <StatusBadge tone="positive">{entry.store}</StatusBadge>}
+                  </div>
+                  {(entry.codename || entry.notes || entry.exeString) && (
+                    <span className="mch-list-row__sub">
+                      {[entry.codename, entry.exeString, entry.notes].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </div>
+                <Button kind="accent" onClick={() => applyUmuEntry(entry)}>
+                  {t("editor.umuDbSelect")}
+                </Button>
+              </div>
+            ))}
+          </div>
         )}
       </Modal>
     </>

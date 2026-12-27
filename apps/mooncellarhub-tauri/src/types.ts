@@ -282,6 +282,16 @@ export interface LegendGame {
   posterUrl?: string | null;
 }
 
+export interface UmuDatabaseEntry {
+  title: string;
+  umuId: string;
+  store?: string | null;
+  codename?: string | null;
+  acronym?: string | null;
+  exeString?: string | null;
+  notes?: string | null;
+}
+
 export interface TrayStatus {
   available: boolean;
   closeToTray: boolean;

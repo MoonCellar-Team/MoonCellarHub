@@ -20,6 +20,30 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, SystemTime};
+
+pub const UMU_DATABASE_API: &str = "https://umu.openwinecomponents.org/umu_api.php";
+const UMU_DATABASE_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const UMU_DATABASE_MAX_RESULTS: usize = 60;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UmuDatabaseEntry {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, alias = "umu_id")]
+    pub umu_id: String,
+    #[serde(default)]
+    pub store: Option<String>,
+    #[serde(default)]
+    pub codename: Option<String>,
+    #[serde(default)]
+    pub acronym: Option<String>,
+    #[serde(default, alias = "exe_string")]
+    pub exe_string: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
 use std::path::{Path, PathBuf};
 
 pub const UMU_RELEASES_API: &str = "https://api.github.com/repos/Faugus/umu-launcher/releases";
@@ -761,6 +785,121 @@ pub fn rewrite_compatibilitytool_vdf(dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+fn umu_database_cache_path(paths: &HubPaths) -> PathBuf {
+    paths.root().join("umu-database.json")
+}
+
+fn load_cached_database(path: &Path) -> Option<Vec<UmuDatabaseEntry>> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let age = SystemTime::now().duration_since(modified).ok()?;
+    if age > UMU_DATABASE_CACHE_TTL {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Vec<UmuDatabaseEntry>>(&raw).ok()
+}
+
+fn fetch_and_cache_database(paths: &HubPaths) -> Result<Vec<UmuDatabaseEntry>> {
+    let json = http::get_json(UMU_DATABASE_API, None)
+        .context("failed to fetch UMU database")?;
+    let entries: Vec<UmuDatabaseEntry> = serde_json::from_value(json)
+        .context("unexpected format from UMU database API")?;
+    let cache_path = umu_database_cache_path(paths);
+    if let Some(parent) = cache_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(serialized) = serde_json::to_string(&entries) {
+        let _ = fs::write(&cache_path, serialized);
+    }
+    Ok(entries)
+}
+
+pub fn load_database(paths: &HubPaths, force_refresh: bool) -> Result<Vec<UmuDatabaseEntry>> {
+    let cache_path = umu_database_cache_path(paths);
+    if !force_refresh {
+        if let Some(cached) = load_cached_database(&cache_path) {
+            return Ok(cached);
+        }
+    }
+    match fetch_and_cache_database(paths) {
+        Ok(entries) => Ok(entries),
+        Err(err) => {
+            if let Ok(raw) = fs::read_to_string(&cache_path) {
+                if let Ok(stale) = serde_json::from_str::<Vec<UmuDatabaseEntry>>(&raw) {
+                    return Ok(stale);
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+fn filter_database_entries(
+    entries: Vec<UmuDatabaseEntry>,
+    query: &str,
+    limit: usize,
+) -> Vec<UmuDatabaseEntry> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|s| s.to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let full_query = query.trim().to_lowercase();
+
+    let mut matched: Vec<(u8, UmuDatabaseEntry)> = entries
+        .into_iter()
+        .filter(|entry| !entry.umu_id.trim().is_empty())
+        .filter_map(|entry| {
+            if tokens.is_empty() {
+                return Some((2, entry));
+            }
+            let title_l = entry.title.to_lowercase();
+            let id_l = entry.umu_id.to_lowercase();
+            let store_l = entry.store.as_deref().unwrap_or_default().to_lowercase();
+            let codename_l = entry.codename.as_deref().unwrap_or_default().to_lowercase();
+            let acronym_l = entry.acronym.as_deref().unwrap_or_default().to_lowercase();
+            let notes_l = entry.notes.as_deref().unwrap_or_default().to_lowercase();
+
+            let all_match = tokens.iter().all(|tok| {
+                title_l.contains(tok)
+                    || id_l.contains(tok)
+                    || store_l.contains(tok)
+                    || codename_l.contains(tok)
+                    || acronym_l.contains(tok)
+                    || notes_l.contains(tok)
+            });
+            if !all_match {
+                return None;
+            }
+            let rank = if title_l == full_query || id_l == full_query {
+                0
+            } else if title_l.starts_with(&full_query) {
+                1
+            } else {
+                2
+            };
+            Some((rank, entry))
+        })
+        .collect();
+
+    matched.sort_by(|(ra, a), (rb, b)| {
+        ra.cmp(rb)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.umu_id.cmp(&b.umu_id))
+    });
+    matched.into_iter().take(limit).map(|(_, e)| e).collect()
+}
+
+pub fn search_database(
+    paths: &HubPaths,
+    query: &str,
+    force_refresh: bool,
+) -> Result<Vec<UmuDatabaseEntry>> {
+    let entries = load_database(paths, force_refresh)?;
+    Ok(filter_database_entries(entries, query, UMU_DATABASE_MAX_RESULTS))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,5 +962,46 @@ mod tests {
             "umu-sniper"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filter_database_entries_matches_multi_token_and_ranks_exact_first() {
+        let entries = vec![
+            UmuDatabaseEntry {
+                title: "Cyberpunk 2077: Phantom Liberty".into(),
+                umu_id: "umu-1091500".into(),
+                store: Some("egs".into()),
+                codename: None,
+                acronym: Some("cp77".into()),
+                exe_string: None,
+                notes: None,
+            },
+            UmuDatabaseEntry {
+                title: "Cyberpunk 2077".into(),
+                umu_id: "umu-1091500".into(),
+                store: Some("gog".into()),
+                codename: Some("1423049311".into()),
+                acronym: Some("cp77".into()),
+                exe_string: None,
+                notes: None,
+            },
+            UmuDatabaseEntry {
+                title: "Borderlands 3".into(),
+                umu_id: "umu-397540".into(),
+                store: Some("egs".into()),
+                codename: Some("Catnip".into()),
+                acronym: Some("bl3".into()),
+                exe_string: None,
+                notes: None,
+            },
+        ];
+
+        let by_title = filter_database_entries(entries.clone(), "Cyberpunk 2077", 10);
+        assert_eq!(by_title.len(), 2);
+        assert_eq!(by_title[0].title, "Cyberpunk 2077");
+
+        let by_store = filter_database_entries(entries, "cyberpunk gog", 10);
+        assert_eq!(by_store.len(), 1);
+        assert_eq!(by_store[0].store.as_deref(), Some("gog"));
     }
 }

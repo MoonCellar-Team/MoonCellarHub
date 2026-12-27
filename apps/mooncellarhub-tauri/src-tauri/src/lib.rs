@@ -1507,6 +1507,20 @@ async fn umu_remove_proton(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn umu_search_database(
+    query: String,
+    force_refresh: Option<bool>,
+) -> Result<Vec<umu::UmuDatabaseEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        umu::search_database(&paths, &query, force_refresh.unwrap_or(false))
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn faugus_preview_import(
     data_dir: String,
     config_dir: Option<String>,
@@ -1675,6 +1689,7 @@ pub fn run() {
             umu_install_proton_latest,
             umu_install_proton_release,
             umu_remove_proton,
+            umu_search_database,
             faugus_preview_import,
             faugus_import_games,
             legacy_preview_import,
