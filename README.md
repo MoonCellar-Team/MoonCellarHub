@@ -134,21 +134,18 @@ EFRAME_SCREENSHOT_TO=/tmp/mooncellarhub.png cargo run --features eframe/__screen
 
 ```bash
 ./packaging/appimage/build.sh
-# dist/MoonCellarHub-<версия>-x86_64.AppImage
+# dist/MoonCellarHub_<версия>_amd64.AppImage
 ```
 
-Скрипт собирает release, раскладывает AppDir (`AppRun`, `mooncellarhub-gui`, `.desktop`,
-иконка 256×256, metainfo), при необходимости скачивает `appimagetool` в
-`target/appimage/.tools` и упаковывает всё в один файл (~4 МБ).
+По умолчанию скрипт делегирует сборку в `apps/mooncellarhub-tauri/tools/linux-dist/build.sh`:
+собирает Tauri 2 AppImage (с бандлом `webkit2gtk-4.1`) внутри `podman`-образа
+`localhost/mooncellar-tauri-build:latest` и копирует готовый файл в `dist/`.
 
-Сам бинарник линкуется только с `libc`/`libm`/`libgcc_s` — OpenGL, X11 и
-Wayland подгружаются в рантайме, поэтому в AppImage не нужно тащить
-библиотеки: достаточно обычного десктопного Linux с GL-драйвером. Если FUSE
-недоступен, запуск идёт через `APPIMAGE_EXTRACT_AND_RUN=1`.
+Для сборки legacy-варианта на `egui` (`dist/MoonCellarHub-<версия>-x86_64.AppImage`):
 
-При первом запуске AppImage сам обновляет `MoonCellarHub.desktop`, подставляя путь к
-файлу AppImage (переменная `APPIMAGE`), а не ко временно смонтированному
-бинарнику — ярлык в меню продолжает работать после перемещения файла.
+```bash
+./packaging/appimage/build.sh --egui
+```
 
 ## Лицензия
 

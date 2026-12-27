@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Builds a single-file AppImage of MoonCellarHub.
+# Builds the MoonCellarHub AppImage (Tauri 2 by default; pass --egui for the legacy egui build).
 #
-# Requires: cargo, curl, and (optionally) netpbm for resizing the icon.
-# Produces: dist/MoonCellarHub-<version>-x86_64.AppImage
+# Produces: dist/MoonCellarHub_<version>_amd64.AppImage (Tauri 2)
 set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+if [ "${1:-}" != "--egui" ]; then
+    exec "$root/apps/mooncellarhub-tauri/tools/linux-dist/build.sh" "$@"
+fi
 
 # cargo is often installed in ~/.cargo/bin, which a non-login shell misses.
 if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
     PATH="$HOME/.cargo/bin:$PATH"
 fi
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
 version="$(awk -F'"' '/^version/ {print $2; exit}' Cargo.toml)"
