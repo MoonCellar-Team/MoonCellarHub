@@ -241,6 +241,10 @@ const en = {
   "packages.legendaryPathWarnSuffix": " environment variable. MoonCellarHub can launch Legendary right away, but to run it from a terminal add the line below to your shell config (",
   "packages.legendaryPathWarnOr": " or ",
   "packages.legendaryPathWarnEnd": "):",
+  "packages.winetricksInstall": "Install Winetricks",
+  "packages.winetricksUpdate": "Update Winetricks",
+  "packages.winetricksToastTitle": "Winetricks installed",
+  "packages.winetricksPathWarnSuffix": " environment variable. MoonCellarHub can launch Winetricks right away, but to run it from a terminal add the line below to your shell config (",
 
   // Wine / UMU page
   "wine.title": "Prefixes, runners & UMU",
@@ -273,6 +277,9 @@ const en = {
   "wine.commandPlaceholder": "Command, .exe or .reg (e.g. winecfg)",
   "wine.winetricksUmuPlaceholder": "winetricks args (leave empty to open window)",
   "wine.winetricksPlaceholder": "winetricks args (e.g. dxvk corefonts)",
+  "wine.winetricksNotInstalled": "Winetricks is not installed — install it on Packages → Tools",
+  "wine.winetricksMissingBadge": "winetricks: not installed",
+  "wine.installWinetricksBtn": "Install in Packages",
   "wine.noPrefixes": "No {kind} prefixes yet.",
   "wine.runBtn": "Run",
   "wine.runnersTitle": "Runners ({count})",
@@ -585,6 +592,10 @@ const ru: Record<MessageKey, string> = {
   "packages.legendaryPathWarnSuffix": ". MoonCellarHub сможет запускать Legendary сразу, но для запуска из терминала добавьте строку ниже в конфиг оболочки (",
   "packages.legendaryPathWarnOr": " или ",
   "packages.legendaryPathWarnEnd": "):",
+  "packages.winetricksInstall": "Установить Winetricks",
+  "packages.winetricksUpdate": "Обновить Winetricks",
+  "packages.winetricksToastTitle": "Winetricks установлен",
+  "packages.winetricksPathWarnSuffix": ". MoonCellarHub сможет запускать Winetricks сразу, но для запуска из терминала добавьте строку ниже в конфиг оболочки (",
 
   // Wine / UMU page
   "wine.title": "Префиксы, раннеры и UMU",
@@ -617,6 +628,9 @@ const ru: Record<MessageKey, string> = {
   "wine.commandPlaceholder": "Команда, .exe или .reg (например winecfg)",
   "wine.winetricksUmuPlaceholder": "Аргументы winetricks (если пусто — откроется окно)",
   "wine.winetricksPlaceholder": "Аргументы winetricks (например dxvk corefonts)",
+  "wine.winetricksNotInstalled": "Winetricks не установлен — установите его в «Пакеты» → «Инструменты»",
+  "wine.winetricksMissingBadge": "winetricks: не установлен",
+  "wine.installWinetricksBtn": "Установить в «Пакетах»",
   "wine.noPrefixes": "Префиксов {kind} пока нет.",
   "wine.runBtn": "Запустить",
   "wine.runnersTitle": "Раннеры ({count})",

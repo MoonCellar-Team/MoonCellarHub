@@ -142,12 +142,14 @@ pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
+        crate::window_state::apply_pending_maximize(&window);
         let _ = window.set_focus();
     }
 }
 
 pub fn hide_main_window(app: &AppHandle) -> bool {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        crate::window_state::flush(app);
         return window.hide().is_ok();
     }
     false
@@ -158,16 +160,19 @@ pub fn toggle_main_window(app: &AppHandle) {
         let visible = window.is_visible().unwrap_or(false);
         let minimized = window.is_minimized().unwrap_or(false);
         if visible && !minimized {
+            crate::window_state::flush(app);
             let _ = window.hide();
         } else {
             let _ = window.unminimize();
             let _ = window.show();
+            crate::window_state::apply_pending_maximize(&window);
             let _ = window.set_focus();
         }
     }
 }
 
 pub fn request_quit(app: &AppHandle) {
+    crate::window_state::flush(app);
     app.state::<TrayState>().mark_exiting();
     app.exit(0);
 }

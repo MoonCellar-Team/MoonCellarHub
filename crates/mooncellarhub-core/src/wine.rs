@@ -80,8 +80,12 @@ pub fn prefix_command(
     }
 }
 
-/// Proton prefixes live one level deeper than the runner expects, and
-/// winetricks needs an absolute path to `wine64` instead of the `proton` stub.
+/// Builds the shell command to run `winetricks` for the given runner kind:
+/// - `umu`: runs through `umu-run` (`GAMEID="winetricks-gui"` when args are empty,
+///   or `umu-run winetricks <args>` otherwise).
+/// - `proton`: runs through the Proton launcher (`<proton> run "$@"`) via a temporary
+///   `WINE` wrapper with `STEAM_COMPAT_*` and Proton's `WINESERVER`.
+/// - `wine`: runs `winetricks` directly with `WINEPREFIX` and `WINE`.
 pub fn winetricks_command(
     paths: &HubPaths,
     kind: &str,
@@ -89,40 +93,105 @@ pub fn winetricks_command(
     runner: &str,
     args: &str,
 ) -> String {
+    let args = args.trim();
     if kind == "umu" {
         let proton = crate::umu::normalize_proton_path(runner, paths);
         let umu_bin = crate::umu::umu_run_command_path(paths);
-        let args = args.trim();
+        let path_prefix = match crate::packages::resolve_winetricks(paths) {
+            Some((bin, false)) => bin
+                .parent()
+                .map(|dir| format!("PATH=\"{}:$PATH\" ", dir.display()))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         if args.is_empty() {
             return format!(
-                "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" GAMEID=\"winetricks-gui\" STORE=\"none\" PROTONPATH=\"{}\" \"{}\" \"\"",
-                prefix, proton, umu_bin
+                "{}UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" GAMEID=\"winetricks-gui\" STORE=\"none\" PROTONPATH=\"{}\" \"{}\" \"\"",
+                path_prefix, prefix, proton, umu_bin
             );
         }
         return format!(
-            "UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" winetricks {}",
-            prefix, proton, umu_bin, args
+            "{}UMU_USE_STEAM=1 UMU_CONTAINER_NSENTER=1 WINEPREFIX=\"{}\" PROTONPATH=\"{}\" \"{}\" winetricks {}",
+            path_prefix, prefix, proton, umu_bin, args
         );
     }
-    let (real_prefix, real_runner) = if kind == "proton" {
-        let wine64 = find_wine64(runner).unwrap_or_else(|| runner.to_string());
-        (format!("{}/pfx", prefix), wine64)
-    } else {
-        (prefix.to_string(), runner.to_string())
-    };
-    let _ = paths;
-    let args = args.trim();
+
+    let winetricks_bin = crate::packages::winetricks_command_path(paths);
+    if kind == "proton" {
+        let proton_bin = resolve_proton_executable(runner);
+        let proton_wine = find_proton_wine(&proton_bin);
+        let wineserver = Path::new(&proton_bin)
+            .parent()
+            .and_then(|dir| crate::umu::find_wineserver(&dir.to_string_lossy()));
+
+        let wrapper_body = match proton_wine {
+            Some(wb) => format!(
+                "#!/bin/sh\nif [ \"${{1:-}}\" = \"--version\" ]; then exec \"{}\" --version; fi\nexec \"{}\" run \"$@\"",
+                wb, proton_bin
+            ),
+            None => format!("#!/bin/sh\nexec \"{}\" run \"$@\"", proton_bin),
+        };
+        let escaped_body = wrapper_body.replace('\'', "'\\''");
+
+        let mut env_parts = vec![
+            format!("STEAM_COMPAT_CLIENT_INSTALL_PATH=\"{}\"", steam_compat_path(paths)),
+            format!("STEAM_COMPAT_DATA_PATH=\"{}\"", prefix),
+            format!("WINEPREFIX=\"{}/pfx\"", prefix),
+            "WINE=\"$wt_wrap/wine\"".to_string(),
+        ];
+        if let Some(ws) = wineserver {
+            env_parts.push(format!("WINESERVER=\"{}\"", ws));
+        }
+        let invoke = if args.is_empty() {
+            format!("{} {}", env_parts.join(" "), winetricks_bin)
+        } else {
+            format!("{} {} {}", env_parts.join(" "), winetricks_bin, args)
+        };
+        return format!(
+            "wt_wrap=$(mktemp -d) && trap 'rm -rf \"$wt_wrap\"' EXIT && printf '%s\\n' '{}' > \"$wt_wrap/wine\" && chmod +x \"$wt_wrap/wine\" && {}",
+            escaped_body, invoke
+        );
+    }
+
     if args.is_empty() {
         format!(
-            "WINEPREFIX=\"{}\" WINE=\"{}\" winetricks",
-            real_prefix, real_runner
+            "WINEPREFIX=\"{}\" WINE=\"{}\" {}",
+            prefix, runner, winetricks_bin
         )
     } else {
         format!(
-            "WINEPREFIX=\"{}\" WINE=\"{}\" winetricks {}",
-            real_prefix, real_runner, args
+            "WINEPREFIX=\"{}\" WINE=\"{}\" {} {}",
+            prefix, runner, winetricks_bin, args
         )
     }
+}
+
+fn resolve_proton_executable(runner: &str) -> String {
+    let p = Path::new(runner);
+    if p.is_dir() {
+        let candidate = p.join("proton");
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    runner.to_string()
+}
+
+fn find_proton_wine(proton_bin: &str) -> Option<String> {
+    if let Some(dir) = Path::new(proton_bin).parent() {
+        for rel in [
+            "files/bin/wine",
+            "dist/bin/wine",
+            "files/bin/wine64",
+            "dist/bin/wine64",
+        ] {
+            let cand = dir.join(rel);
+            if cand.is_file() {
+                return Some(cand.to_string_lossy().into_owned());
+            }
+        }
+    }
+    find_wine64(proton_bin)
 }
 
 /// `wine64` inside a Proton runner directory (first match, like the original
@@ -305,21 +374,32 @@ mod tests {
     }
 
     #[test]
-    fn winetricks_appends_pfx_for_proton() {
+    fn winetricks_runs_through_proton_wrapper() {
         let paths = HubPaths::with_root("/tmp/mooncellarhub-test-wine");
-        let dir = std::env::temp_dir().join("mooncellarhub-test-proton/bin");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("wine64"), b"x").unwrap();
+        let root = std::env::temp_dir().join("mooncellarhub-test-proton-wrap");
+        let bin_dir = root.join("files/bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(root.join("proton"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(bin_dir.join("wine"), b"x").unwrap();
+        std::fs::write(bin_dir.join("wineserver"), b"x").unwrap();
+
         let cmd = winetricks_command(
             &paths,
             "proton",
             "/p",
-            &dir.join("proton").to_string_lossy(),
+            &root.join("proton").to_string_lossy(),
             "vcrun2019",
         );
+        assert!(cmd.contains("STEAM_COMPAT_CLIENT_INSTALL_PATH="));
+        assert!(cmd.contains("STEAM_COMPAT_DATA_PATH=\"/p\""));
         assert!(cmd.contains("WINEPREFIX=\"/p/pfx\""));
-        assert!(cmd.contains("wine64"));
+        assert!(cmd.contains("WINE=\"$wt_wrap/wine\""));
+        assert!(cmd.contains("WINESERVER=\""));
+        assert!(cmd.contains("proton\" run \"$@\""));
+        assert!(cmd.contains("files/bin/wine\" --version"));
         assert!(cmd.ends_with("winetricks vcrun2019"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

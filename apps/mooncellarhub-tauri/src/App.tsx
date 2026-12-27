@@ -36,6 +36,7 @@ import type {
   ProtonRelease,
   ReleaseAsset,
   TrayStatus,
+  WinetricksInstallResult,
 } from "./types";
 
 const EMPTY_STATE: AppState = {
@@ -69,6 +70,15 @@ const EMPTY_STATE: AppState = {
   legendaryAccountId: null,
   legendaryDefaultDir: "~/Games",
   legendaryStatus: {
+    installed: false,
+    binaryPath: null,
+    version: null,
+    inPath: false,
+    installDir: "~/.local/bin",
+    installDirInPath: false,
+    pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+  },
+  winetricksStatus: {
     installed: false,
     binaryPath: null,
     version: null,
@@ -352,6 +362,49 @@ export function App() {
     }
   };
 
+  const installWinetricks = async (): Promise<WinetricksInstallResult | null> => {
+    setBusy(true);
+    setProgress(null);
+    try {
+      const res = await invokeOrFallback<WinetricksInstallResult>(
+        "winetricks_install",
+        undefined,
+        () => ({
+          version: "preview",
+          binaryPath: "~/.local/bin/winetricks",
+          installDir: "~/.local/bin",
+          inPath: false,
+          pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+        }),
+      );
+      if (res.inPath) {
+        pushToast(
+          "Winetricks",
+          t("packages.legendaryToastInstalled", {
+            version: res.version,
+            dir: res.installDir,
+          }),
+          "check",
+        );
+      } else {
+        pushToast(
+          t("packages.winetricksToastTitle"),
+          t("packages.legendaryToastAddPath", { dir: res.installDir }),
+          "bolt",
+        );
+      }
+      await reload();
+      return res;
+    } catch (err) {
+      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
+      pushToast(t("common.error"), String(err), "bolt");
+      return null;
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
   return (
     <main className="mc-shell">
       <header className="mc-header">
@@ -488,6 +541,7 @@ export function App() {
           umu={state.umu}
           luxtorpeda={state.luxtorpeda}
           legendary={state.legendaryStatus}
+          winetricks={state.winetricksStatus}
           busy={busy}
           onUpdateSettings={() => runTask(t("task.catalog"), "update_settings_catalog")}
           onInstallGit={(name) => runTask(t("task.gitPackage"), "install_git_package", { name })}
@@ -521,6 +575,7 @@ export function App() {
             runTask("Luxtorpeda", "luxtorpeda_install_release", { asset })
           }
           onLegendaryInstall={installLegendary}
+          onWinetricksInstall={installWinetricks}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />
@@ -531,6 +586,7 @@ export function App() {
           prefixes={state.prefixes}
           runners={state.runners}
           umu={state.umu}
+          winetricksAvailable={state.system.tools.winetricks}
           busy={busy}
           onCreatePrefix={(kind, arch, name, prefix, runner) =>
             runTask(t("task.prefix"), "prefix_create", { kind, arch, name, prefix, runner })

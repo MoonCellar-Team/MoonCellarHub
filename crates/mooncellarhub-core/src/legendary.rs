@@ -257,9 +257,9 @@ pub fn path_export_hint(dir: &Path, home: &Path) -> String {
 }
 
 /// Resolves the `legendary` binary path and whether it is reachable via `PATH`.
-pub fn resolve_binary(paths: &HubPaths) -> Option<(PathBuf, bool)> {
+pub(crate) fn resolve_user_binary(paths: &HubPaths, name: &str) -> Option<(PathBuf, bool)> {
     if !paths.is_sandboxed() {
-        if let Some(found) = shell::which("legendary") {
+        if let Some(found) = shell::which(name) {
             return Some((PathBuf::from(found), true));
         }
     }
@@ -272,12 +272,17 @@ pub fn resolve_binary(paths: &HubPaths) -> Option<(PathBuf, bool)> {
         common_user_bin_dirs(paths.home(), xdg_bin_home.as_deref())
     };
     for dir in fallback_dirs {
-        let candidate = dir.join("legendary");
+        let candidate = dir.join(name);
         if candidate.is_file() {
             return Some((candidate, false));
         }
     }
     None
+}
+
+/// Resolves the `legendary` binary path and whether it is reachable via `PATH`.
+pub fn resolve_binary(paths: &HubPaths) -> Option<(PathBuf, bool)> {
+    resolve_user_binary(paths, "legendary")
 }
 
 /// Command prefix to invoke `legendary` in shell commands.

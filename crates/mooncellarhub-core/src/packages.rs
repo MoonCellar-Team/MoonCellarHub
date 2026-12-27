@@ -2,6 +2,7 @@
 //! release archives (DXVK binaries, GE-Proton, GE-Wine, Luxtorpeda).
 
 use crate::http;
+use crate::legendary;
 use crate::model::{GitPackage, PackagesFile, ReleaseAsset, ReleasePackage};
 use crate::paths::HubPaths;
 use crate::shell::{self, Output};
@@ -9,7 +10,13 @@ use crate::Reporter;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+pub const WINETRICKS_LATEST_API: &str =
+    "https://api.github.com/repos/Winetricks/winetricks/releases/latest";
+pub const WINETRICKS_RAW_BASE: &str =
+    "https://raw.githubusercontent.com/Winetricks/winetricks";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +24,177 @@ pub struct LuxtorpedaStatus {
     pub installed: bool,
     pub path: Option<String>,
     pub compatibility_dir: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WinetricksStatus {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub version: Option<String>,
+    pub in_path: bool,
+    pub install_dir: String,
+    pub install_dir_in_path: bool,
+    pub path_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WinetricksInstallResult {
+    pub version: String,
+    pub binary_path: String,
+    pub install_dir: String,
+    pub in_path: bool,
+    pub path_hint: Option<String>,
+}
+
+/// Resolves the `winetricks` executable and whether it is reachable via `PATH`.
+pub fn resolve_winetricks(paths: &HubPaths) -> Option<(PathBuf, bool)> {
+    legendary::resolve_user_binary(paths, "winetricks")
+}
+
+/// True when `winetricks` is available either in `PATH` or in a managed user bin directory.
+pub fn winetricks_available(paths: &HubPaths) -> bool {
+    resolve_winetricks(paths).is_some()
+}
+
+/// Shell-ready command for invoking `winetricks` (bare name when in `PATH`,
+/// quoted absolute path otherwise).
+pub fn winetricks_command_path(paths: &HubPaths) -> String {
+    match resolve_winetricks(paths) {
+        Some((_, true)) | None => "winetricks".to_string(),
+        Some((path, false)) => format!("\"{}\"", path.display()),
+    }
+}
+
+pub fn winetricks_status(paths: &HubPaths) -> WinetricksStatus {
+    let (install_dir, install_dir_in_path) = legendary::resolve_install_dir(paths);
+    let resolved = resolve_winetricks(paths);
+    let version = fs::read_to_string(paths.root().join(".winetricks-version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    match resolved {
+        Some((bin, in_path)) => {
+            let path_hint = if !in_path {
+                bin.parent()
+                    .map(|dir| legendary::path_export_hint(dir, paths.home()))
+            } else {
+                None
+            };
+            WinetricksStatus {
+                installed: true,
+                binary_path: Some(bin.to_string_lossy().into_owned()),
+                version,
+                in_path,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+        None => {
+            let path_hint = if !install_dir_in_path {
+                Some(legendary::path_export_hint(&install_dir, paths.home()))
+            } else {
+                None
+            };
+            WinetricksStatus {
+                installed: false,
+                binary_path: None,
+                version: None,
+                in_path: false,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+    }
+}
+
+/// Downloads the latest `winetricks` script from `Winetricks/winetricks` into
+/// a user bin directory on `PATH` (or `~/.local/bin` by default).
+pub fn install_winetricks(
+    paths: &HubPaths,
+    reporter: &dyn Reporter,
+) -> Result<WinetricksInstallResult> {
+    reporter.log("Checking latest winetricks release from Winetricks/winetricks...");
+    let (version, download_url) = match http::get_json(WINETRICKS_LATEST_API, None) {
+        Ok(json) => {
+            if let Some(tag) = json["tag_name"].as_str().filter(|s| !s.trim().is_empty()) {
+                let tag = tag.trim().to_string();
+                let url = format!("{WINETRICKS_RAW_BASE}/{tag}/src/winetricks");
+                (tag, url)
+            } else {
+                (
+                    "master".to_string(),
+                    format!("{WINETRICKS_RAW_BASE}/master/src/winetricks"),
+                )
+            }
+        }
+        Err(err) => {
+            reporter.log(&format!(
+                "Failed to query winetricks releases ({err}); falling back to master branch"
+            ));
+            (
+                "master".to_string(),
+                format!("{WINETRICKS_RAW_BASE}/master/src/winetricks"),
+            )
+        }
+    };
+
+    let (install_dir, in_path) = legendary::resolve_install_dir(paths);
+    fs::create_dir_all(&install_dir)
+        .with_context(|| format!("failed to create directory {}", install_dir.display()))?;
+
+    let tmp_path = install_dir.join(".winetricks.download.tmp");
+    let dest_path = install_dir.join("winetricks");
+    let _ = fs::remove_file(&tmp_path);
+
+    reporter.log(&format!(
+        "Downloading winetricks ({version}) into {}...",
+        install_dir.display()
+    ));
+    http::download(&download_url, &tmp_path, reporter)?;
+
+    let head = fs::read(&tmp_path)
+        .with_context(|| format!("failed to verify downloaded {}", tmp_path.display()))?;
+    if !head.starts_with(b"#!") {
+        let _ = fs::remove_file(&tmp_path);
+        bail!("downloaded winetricks file is not a valid shell script");
+    }
+
+    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("failed to chmod {}", tmp_path.display()))?;
+    fs::rename(&tmp_path, &dest_path)
+        .with_context(|| format!("failed to save {}", dest_path.display()))?;
+
+    let _ = fs::create_dir_all(paths.root());
+    let _ = fs::write(paths.root().join(".winetricks-version"), format!("{version}\n"));
+
+    let path_hint = if !in_path {
+        let hint = legendary::path_export_hint(&install_dir, paths.home());
+        reporter.log(&format!(
+            "Directory {} is not in PATH. Add it to your shell config: {}",
+            install_dir.display(),
+            hint
+        ));
+        Some(hint)
+    } else {
+        reporter.log(&format!(
+            "winetricks {version} installed to {} (directory is already in PATH)",
+            dest_path.display()
+        ));
+        None
+    };
+
+    Ok(WinetricksInstallResult {
+        version,
+        binary_path: dest_path.to_string_lossy().into_owned(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        in_path,
+        path_hint,
+    })
 }
 
 /// The 10 most recent releases of a repository, filtered by asset extension.
@@ -406,5 +584,39 @@ mod tests {
             package_dir_name("https://github.com/doitsujin/dxvk.git"),
             "dxvk"
         );
+    }
+
+    #[test]
+    fn winetricks_status_detects_sandboxed_binary_and_command_path() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-winetricks-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = HubPaths::with_root(&root);
+
+        assert!(!winetricks_available(&paths));
+        assert_eq!(winetricks_command_path(&paths), "winetricks");
+
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let bin = bin_dir.join("winetricks");
+        fs::write(&bin, "#!/bin/sh\necho ok\n").unwrap();
+        fs::write(root.join(".winetricks-version"), "20250102\n").unwrap();
+
+        assert!(winetricks_available(&paths));
+        assert_eq!(
+            winetricks_command_path(&paths),
+            format!("\"{}\"", bin.display())
+        );
+        let status = winetricks_status(&paths);
+        assert!(status.installed);
+        assert_eq!(status.version.as_deref(), Some("20250102"));
+        assert_eq!(
+            status.binary_path.as_deref(),
+            Some(bin.to_string_lossy().as_ref())
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

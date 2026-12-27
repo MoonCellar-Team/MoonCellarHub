@@ -161,6 +161,24 @@ export interface LegendaryInstallResult {
   pathHint: string | null;
 }
 
+export interface WinetricksStatus {
+  installed: boolean;
+  binaryPath: string | null;
+  version: string | null;
+  inPath: boolean;
+  installDir: string;
+  installDirInPath: boolean;
+  pathHint: string | null;
+}
+
+export interface WinetricksInstallResult {
+  version: string;
+  binaryPath: string;
+  installDir: string;
+  inPath: boolean;
+  pathHint: string | null;
+}
+
 export interface LuxtorpedaStatus {
   installed: boolean;
   path: string | null;
@@ -264,6 +282,7 @@ export interface AppState {
   legendaryAccountId: string | null;
   legendaryDefaultDir: string;
   legendaryStatus: LegendaryStatus;
+  winetricksStatus: WinetricksStatus;
   luxtorpeda: LuxtorpedaStatus;
   umu: UmuStatus;
   faugusSources: FaugusSource[];

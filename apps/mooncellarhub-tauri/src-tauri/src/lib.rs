@@ -1,5 +1,6 @@
 mod gamepad;
 mod tray;
+mod window_state;
 
 use mooncellarhub_core::launcher_ops::GenerateKind;
 use mooncellarhub_core::model::{
@@ -107,6 +108,7 @@ struct AppStateDto {
     legendary_account_id: Option<String>,
     legendary_default_dir: String,
     legendary_status: legendary::LegendaryStatus,
+    winetricks_status: packages::WinetricksStatus,
     luxtorpeda: packages::LuxtorpedaStatus,
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
@@ -364,6 +366,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
 
         let umu_status = umu::status(&paths);
         let legendary_status = legendary::status(&paths);
+        let winetricks_status = packages::winetricks_status(&paths);
         let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
@@ -384,6 +387,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             legendary_account_id: legendary::account_id(&paths),
             legendary_default_dir: legendary::default_install_base(&paths),
             legendary_status,
+            winetricks_status,
             luxtorpeda,
             umu: umu_status,
             faugus_sources,
@@ -770,6 +774,17 @@ async fn legendary_install(app: AppHandle) -> Result<legendary::LegendaryInstall
 }
 
 #[tauri::command]
+async fn winetricks_install(app: AppHandle) -> Result<packages::WinetricksInstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        packages::install_winetricks(&paths, &reporter).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn prefix_create(
     app: AppHandle,
     kind: String,
@@ -868,6 +883,12 @@ async fn run_winetricks(
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
+        if !packages::winetricks_available(&paths) {
+            return Err(tr("winetricks is not installed", "winetricks не установлен").to_string());
+        }
+        if kind == "umu" && umu::resolve_umu_run(&paths).is_none() {
+            return Err(tr("umu-run is not installed", "umu-run не установлен").to_string());
+        }
         let reporter = TauriReporter { app };
         let full = wine::winetricks_command(&paths, &kind, &prefix, &runner, &args);
         run_streaming(&full, &reporter)?;
@@ -1635,12 +1656,17 @@ async fn legacy_import_hlu(
 pub fn run() {
     tauri::Builder::default()
         .manage(tray::TrayState::default())
+        .manage(window_state::WindowState::default())
         .setup(|app| {
+            window_state::restore(app);
             tray::setup(app);
             gamepad::spawn(app.handle().clone());
             Ok(())
         })
-        .on_window_event(tray::handle_window_event)
+        .on_window_event(|window, event| {
+            window_state::handle_window_event(window, event);
+            tray::handle_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             load_state,
             copy_to_clipboard,
@@ -1663,6 +1689,7 @@ pub fn run() {
             luxtorpeda_install_latest,
             luxtorpeda_install_release,
             legendary_install,
+            winetricks_install,
             prefix_create,
             prefix_delete,
             prefix_run,
