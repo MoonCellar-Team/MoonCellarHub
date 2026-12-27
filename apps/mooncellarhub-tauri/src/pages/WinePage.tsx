@@ -1,14 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, Scrollbar, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
-import type { PrefixLists, ProtonRelease, UmuStatus } from "../types";
-
-const PROTON_SOURCES: Array<{ id: string; label: string; latestName: string }> = [
-  { id: "ge", label: "GE-Proton", latestName: "Proton-GE Latest" },
-  { id: "cachyos", label: "Proton-CachyOS", latestName: "Proton-CachyOS Latest" },
-  { id: "dw", label: "DW-Proton", latestName: "DW-Proton Latest" },
-  { id: "wineland", label: "Proton-Wineland", latestName: "Proton-Wineland Latest" },
-];
+import { Box, Button, Input, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
+import type { PrefixLists, UmuStatus } from "../types";
 
 const QUICK_UMU_COMMANDS = ["winecfg", "regedit", "taskmgr", "explorer", "wineserver -k"];
 
@@ -25,14 +18,7 @@ export function WinePage({
   onInstallVkd3d,
   onAddRunner,
   onDeleteRunner,
-  onUmuInstall,
-  onUmuInstallComponents,
-  onUmuSetupAll,
-  onUmuFetchProtonReleases,
-  onUmuInstallProtonLatest,
-  onUmuInstallProtonRelease,
-  onUmuRemoveProton,
-  onNotify,
+  onOpenPackages,
 }: {
   prefixes: PrefixLists;
   runners: PrefixLists;
@@ -46,14 +32,7 @@ export function WinePage({
   onInstallVkd3d: (prefix: string, runner: string, git: boolean) => void;
   onAddRunner: (kind: string, name: string, path: string) => void;
   onDeleteRunner: (kind: string, index: number, removeDir: boolean) => void;
-  onUmuInstall: (force: boolean) => void;
-  onUmuInstallComponents: (force: boolean) => void;
-  onUmuSetupAll: (force: boolean) => void;
-  onUmuFetchProtonReleases: (source: string) => Promise<ProtonRelease[]>;
-  onUmuInstallProtonLatest: (source: string) => void;
-  onUmuInstallProtonRelease: (source: string, release: ProtonRelease, asLatest: boolean) => void;
-  onUmuRemoveProton: (path: string) => void;
-  onNotify: (title: string, text: string) => void;
+  onOpenPackages: () => void;
 }) {
   const { t } = useI18n();
   const [kindIdx, setKindIdx] = useState(0);
@@ -69,29 +48,12 @@ export function WinePage({
   const [newRunnerName, setNewRunnerName] = useState("");
   const [newRunnerPath, setNewRunnerPath] = useState("");
 
-  // UMU Proton manager state
   const [selectedUmuProton, setSelectedUmuProton] = useState("");
-  const [protonSourceIdx, setProtonSourceIdx] = useState(0);
-  const [protonReleases, setProtonReleases] = useState<Record<string, ProtonRelease[]>>({});
-  const [loadingReleases, setLoadingReleases] = useState(false);
 
-  const activeProtonSource = PROTON_SOURCES[protonSourceIdx];
   const activeRunner =
     kind === "umu"
       ? selectedUmuProton || umu.protonTools[0]?.path || runners.proton[0]?.path || "GE-Proton"
       : runnerList[0]?.path || (kind === "wine" ? "wine" : "");
-
-  const loadProtonReleases = async (sourceId: string) => {
-    setLoadingReleases(true);
-    try {
-      const list = await onUmuFetchProtonReleases(sourceId);
-      setProtonReleases((prev) => ({ ...prev, [sourceId]: list }));
-    } catch (err) {
-      onNotify(t("wine.protonReleasesToast"), String(err));
-    } finally {
-      setLoadingReleases(false);
-    }
-  };
 
   return (
     <Box>
@@ -102,121 +64,27 @@ export function WinePage({
 
       {kind === "umu" && (
         <>
-          <SectionTitle>{t("wine.umuSection")}</SectionTitle>
-          <div className="mch-list">
-            <div className="mch-list-row">
-              <div className="mch-list-row__main">
-                <div className="mc-row">
-                  <span className="mch-list-row__title">umu-run</span>
-                  <StatusBadge tone={umu.installed ? "positive" : "attention"}>
-                    {umu.installed ? umu.umuVersion || t("common.installed") : t("common.notInstalled")}
-                  </StatusBadge>
-                  {umu.managed && <StatusBadge tone="accent">{t("wine.managed")}</StatusBadge>}
-                </div>
-                <span className="mch-list-row__sub">
-                  {umu.umuPath || t("wine.umuDownloadHint")}
-                </span>
-              </div>
-              <div className="mc-row">
-                <Button kind="accent" onClick={() => onUmuInstall(false)} disabled={busy}>
-                  {umu.managed ? t("wine.umuUpdate") : t("wine.umuInstall")}
-                </Button>
-                <Button kind="ghost" onClick={() => onUmuSetupAll(false)} disabled={busy}>
-                  {t("wine.umuInstallAll")}
-                </Button>
-              </div>
-            </div>
-
-            <div className="mch-list-row">
-              <div className="mch-list-row__main">
-                <div className="mc-row">
-                  <span className="mch-list-row__title">{t("wine.anticheatTitle")}</span>
-                  <StatusBadge tone={umu.eacInstalled ? "positive" : "attention"}>
-                    EAC: {umu.eacInstalled ? "OK" : t("wine.missing")}
-                  </StatusBadge>
-                  <StatusBadge tone={umu.beInstalled ? "positive" : "attention"}>
-                    BattlEye: {umu.beInstalled ? "OK" : t("wine.missing")}
-                  </StatusBadge>
-                  {umu.componentsVersion && <StatusBadge>{umu.componentsVersion}</StatusBadge>}
-                </div>
-                <span className="mch-list-row__sub">
-                  {t("wine.anticheatHint")}
-                </span>
-              </div>
-              <Button onClick={() => onUmuInstallComponents(false)} disabled={busy}>
-                {umu.eacInstalled && umu.beInstalled ? t("wine.anticheatUpdate") : t("wine.anticheatInstall")}
-              </Button>
-            </div>
-          </div>
-
-          <SectionTitle>{t("wine.protonManagerTitle", { count: umu.protonTools.length })}</SectionTitle>
-          <p className="mc-caption">
-            {t("wine.installDirLabel")} <code>{umu.compatibilityDir}</code>
-          </p>
-
-          <div className="mc-row">
-            {PROTON_SOURCES.map((src) => (
-              <Button
-                key={src.id}
-                kind="accent"
-                onClick={() => onUmuInstallProtonLatest(src.id)}
-                disabled={busy}
-              >
-                {t("wine.updateLatest", { name: src.latestName })}
-              </Button>
-            ))}
-          </div>
-
           <div className="mc-row mc-row--between">
-            <Segmented
-              items={PROTON_SOURCES.map((s) => s.label)}
-              current={protonSourceIdx}
-              onChange={setProtonSourceIdx}
-            />
-            <Button
-              onClick={() => loadProtonReleases(activeProtonSource.id)}
-              disabled={busy || loadingReleases}
-            >
-              {loadingReleases
-                ? t("common.loading")
-                : t("wine.showReleases", { label: activeProtonSource.label })}
+            <div className="mc-row">
+              <StatusBadge tone={umu.installed ? "positive" : "attention"}>
+                umu-run: {umu.installed ? umu.umuVersion || t("common.installed") : t("common.notInstalled")}
+              </StatusBadge>
+              <StatusBadge tone={umu.eacInstalled ? "positive" : "attention"}>
+                EAC: {umu.eacInstalled ? "OK" : t("wine.missing")}
+              </StatusBadge>
+              <StatusBadge tone={umu.beInstalled ? "positive" : "attention"}>
+                BattlEye: {umu.beInstalled ? "OK" : t("wine.missing")}
+              </StatusBadge>
+            </div>
+            <Button kind="ghost" onClick={onOpenPackages}>
+              {t("wine.openPackagesBtn")}
             </Button>
           </div>
 
-          {protonReleases[activeProtonSource.id] && (
-            <Scrollbar maxHeight={200} contentClassName="mch-list">
-              {protonReleases[activeProtonSource.id].slice(0, 12).map((rel) => (
-                <div key={rel.url} className="mch-list-row">
-                  <div className="mch-list-row__main">
-                    <div className="mc-row">
-                      <span className="mch-list-row__title">{rel.tag}</span>
-                      {rel.installed && <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>}
-                    </div>
-                    <span className="mch-list-row__sub">{rel.assetName}</span>
-                  </div>
-                  <div className="mc-row">
-                    <Button
-                      onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, false)}
-                      disabled={busy}
-                    >
-                      {t("common.install")}
-                    </Button>
-                    <Button
-                      kind="ghost"
-                      onClick={() => onUmuInstallProtonRelease(activeProtonSource.id, rel, true)}
-                      disabled={busy}
-                    >
-                      {t("wine.asLatest")}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </Scrollbar>
-          )}
-
+          <SectionTitle>{t("wine.activeProtonTitle", { count: umu.protonTools.length })}</SectionTitle>
           {umu.protonTools.length === 0 ? (
             <p className="mc-caption">
-              {t("wine.noProtonTools")}
+              {t("wine.noProtonToolsInPackages")}
             </p>
           ) : (
             <div className="mch-list">
@@ -241,15 +109,6 @@ export function WinePage({
                     >
                       {t("common.select")}
                     </Button>
-                    {tool.removable && (
-                      <Button
-                        kind="danger"
-                        onClick={() => onUmuRemoveProton(tool.path)}
-                        disabled={busy}
-                      >
-                        {t("common.delete")}
-                      </Button>
-                    )}
                   </div>
                 </div>
               ))}

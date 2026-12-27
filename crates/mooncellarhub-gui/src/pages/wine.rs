@@ -265,18 +265,6 @@ fn runner_section(app: &mut App, ui: &mut Ui, kind: &str, title: &str) {
         ui.horizontal(|ui| {
             widgets::section(ui, title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kind == "wine" {
-                    if widgets::secondary(ui, "Install GE-Wine").clicked() {
-                        app.execute(Task::InstallLatest("GE-Wine".to_string()));
-                    }
-                } else {
-                    if widgets::secondary(ui, "Install Luxtorpeda").clicked() {
-                        app.execute(Task::InstallLatest("Luxtorpeda".to_string()));
-                    }
-                    if widgets::secondary(ui, "Install GE-Proton").clicked() {
-                        app.execute(Task::InstallLatest("GE-Proton".to_string()));
-                    }
-                }
                 if widgets::secondary(ui, "Add runner").clicked() {
                     app.dialog = Some(Dialog {
                         title: format!("Add {} runner", kind),

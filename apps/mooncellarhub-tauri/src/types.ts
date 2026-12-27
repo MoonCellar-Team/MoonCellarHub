@@ -143,6 +143,30 @@ export interface UmuStatus {
   protonTools: CompatTool[];
 }
 
+export interface LegendaryStatus {
+  installed: boolean;
+  binaryPath: string | null;
+  version: string | null;
+  inPath: boolean;
+  installDir: string;
+  installDirInPath: boolean;
+  pathHint: string | null;
+}
+
+export interface LegendaryInstallResult {
+  version: string;
+  binaryPath: string;
+  installDir: string;
+  inPath: boolean;
+  pathHint: string | null;
+}
+
+export interface LuxtorpedaStatus {
+  installed: boolean;
+  path: string | null;
+  compatibilityDir: string;
+}
+
 export interface FaugusSource {
   kind: string;
   label: string;
@@ -239,6 +263,8 @@ export interface AppState {
   legendarySignedIn: boolean;
   legendaryAccountId: string | null;
   legendaryDefaultDir: string;
+  legendaryStatus: LegendaryStatus;
+  luxtorpeda: LuxtorpedaStatus;
   umu: UmuStatus;
   faugusSources: FaugusSource[];
   legacyHlu: LegacyHluSource | null;

@@ -106,6 +106,8 @@ struct AppStateDto {
     legendary_signed_in: bool,
     legendary_account_id: Option<String>,
     legendary_default_dir: String,
+    legendary_status: legendary::LegendaryStatus,
+    luxtorpeda: packages::LuxtorpedaStatus,
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
     legacy_hlu: Option<legacy_import::LegacyHluSource>,
@@ -351,6 +353,8 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         }
 
         let umu_status = umu::status(&paths);
+        let legendary_status = legendary::status(&paths);
+        let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
@@ -369,6 +373,8 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             legendary_signed_in: legendary::signed_in(&paths),
             legendary_account_id: legendary::account_id(&paths),
             legendary_default_dir: legendary::default_install_base(&paths),
+            legendary_status,
+            luxtorpeda,
             umu: umu_status,
             faugus_sources,
             legacy_hlu,
@@ -659,6 +665,99 @@ async fn install_latest_package(app: AppHandle, name: String) -> Result<String, 
 }
 
 #[tauri::command]
+async fn luxtorpeda_fetch_releases(app: AppHandle) -> Result<Vec<ReleaseAssetDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).unwrap_or_default();
+        let pkg = packages::luxtorpeda_package(&pkgs);
+        reporter.log(&if tray::is_ru() {
+            format!("Загрузка релизов {}/{}", pkg.author, pkg.git_name)
+        } else {
+            format!("Fetching releases {}/{}", pkg.author, pkg.git_name)
+        });
+        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+            .map_err(|e| e.to_string())?;
+        Ok(assets
+            .into_iter()
+            .map(|a| ReleaseAssetDto {
+                name: a.name,
+                url: a.url,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn luxtorpeda_install_latest(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).unwrap_or_default();
+        let pkg = packages::luxtorpeda_package(&pkgs);
+        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+            .map_err(|e| e.to_string())?;
+        let asset = assets
+            .first()
+            .ok_or_else(|| {
+                if tray::is_ru() {
+                    "Релизы для Luxtorpeda не найдены".to_string()
+                } else {
+                    "No Luxtorpeda releases found".to_string()
+                }
+            })?;
+        packages::install_release(&paths, "Luxtorpeda", &pkg, asset, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(if tray::is_ru() {
+            "Luxtorpeda установлен".to_string()
+        } else {
+            "Luxtorpeda installed".to_string()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn luxtorpeda_install_release(
+    app: AppHandle,
+    asset: ReleaseAssetDto,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let pkgs = store::load_packages(&paths).unwrap_or_default();
+        let pkg = packages::luxtorpeda_package(&pkgs);
+        let rel = ReleaseAsset {
+            name: asset.name,
+            url: asset.url,
+        };
+        packages::install_release(&paths, "Luxtorpeda", &pkg, &rel, &reporter)
+            .map_err(|e| e.to_string())?;
+        Ok(if tray::is_ru() {
+            "Luxtorpeda установлен".to_string()
+        } else {
+            "Luxtorpeda installed".to_string()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_install(app: AppHandle) -> Result<legendary::LegendaryInstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        legendary::install_latest(&paths, &reporter).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn prefix_create(
     app: AppHandle,
     kind: String,
@@ -877,7 +976,8 @@ async fn runner_delete(kind: String, index: usize, remove_dir: bool) -> Result<S
 #[tauri::command]
 async fn legendary_list(installed: bool) -> Result<Vec<LegendGameDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let games = legendary::list_games(installed).map_err(|e| e.to_string())?;
+        let paths = paths_or_err()?;
+        let games = legendary::list_games_in(&paths, installed).map_err(|e| e.to_string())?;
         Ok(games
             .into_iter()
             .map(|g| LegendGameDto {
@@ -893,7 +993,8 @@ async fn legendary_list(installed: bool) -> Result<Vec<LegendGameDto>, String> {
 #[tauri::command]
 async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        legendary::info(&app_name).map_err(|e| e.to_string())
+        let paths = paths_or_err()?;
+        legendary::info_in(&paths, &app_name).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -907,6 +1008,7 @@ async fn legendary_action(
     path: Option<String>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
         let reporter = TauriReporter { app };
         let app_id = app_name.unwrap_or_default();
         let dir = path.unwrap_or_default();
@@ -934,8 +1036,9 @@ async fn legendary_action(
                 })
             }
         };
+        let bin = legendary::command_path(&paths);
         let cmd = action
-            .command()
+            .command_for(&bin)
             .ok_or_else(|| {
                 if tray::is_ru() {
                     format!("Не хватает аргументов для {}", action.label())
@@ -1499,6 +1602,10 @@ pub fn run() {
             fetch_package_releases,
             install_release_package,
             install_latest_package,
+            luxtorpeda_fetch_releases,
+            luxtorpeda_install_latest,
+            luxtorpeda_install_release,
+            legendary_install,
             prefix_create,
             prefix_delete,
             prefix_run,

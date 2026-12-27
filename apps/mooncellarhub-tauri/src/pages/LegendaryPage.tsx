@@ -2,10 +2,11 @@ import { useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
 import { Box, Button, Input, SectionTitle, StatusBadge } from "../mooncellar-ui";
-import type { LegendGame } from "../types";
+import type { LegendGame, LegendaryStatus } from "../types";
 
 export function LegendaryPage({
   available,
+  status,
   signedIn,
   accountId,
   defaultDir,
@@ -13,9 +14,11 @@ export function LegendaryPage({
   onFetchGames,
   onFetchInfo,
   onAction,
+  onOpenPackages,
   onCopy,
 }: {
   available: boolean;
+  status: LegendaryStatus;
   signedIn: boolean;
   accountId: string | null;
   defaultDir: string;
@@ -23,6 +26,7 @@ export function LegendaryPage({
   onFetchGames: (installed: boolean) => Promise<LegendGame[]>;
   onFetchInfo: (appName: string) => Promise<unknown>;
   onAction: (kind: string, appName?: string, path?: string) => void;
+  onOpenPackages: () => void;
   onCopy: (text: string) => void;
 }) {
   const { t } = useI18n();
@@ -43,6 +47,9 @@ export function LegendaryPage({
           <StatusBadge tone={available ? "positive" : "negative"}>
             {available ? t("legendary.found") : t("legendary.notInstalled")}
           </StatusBadge>
+          {available && !status.inPath && (
+            <StatusBadge tone="attention">{t("legendary.outsidePath")}</StatusBadge>
+          )}
           <StatusBadge tone={signedIn ? "positive" : "attention"}>
             {signedIn
               ? t("legendary.signedIn", { account: accountId ?? t("legendary.active") })
@@ -50,6 +57,17 @@ export function LegendaryPage({
           </StatusBadge>
         </div>
       </div>
+
+      {!available && (
+        <div className="mc-row mc-row--between">
+          <p className="mc-caption">
+            {t("legendary.installInPackagesHint")}
+          </p>
+          <Button kind="ghost" onClick={onOpenPackages}>
+            {t("legendary.goToPackages")}
+          </Button>
+        </div>
+      )}
 
       <div className="mc-row">
         <Button kind="accent" onClick={() => load(true)} disabled={busy || !available}>

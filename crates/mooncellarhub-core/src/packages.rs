@@ -7,8 +7,17 @@ use crate::paths::HubPaths;
 use crate::shell::{self, Output};
 use crate::Reporter;
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LuxtorpedaStatus {
+    pub installed: bool,
+    pub path: Option<String>,
+    pub compatibility_dir: String,
+}
 
 /// The 10 most recent releases of a repository, filtered by asset extension.
 pub fn fetch_releases(
@@ -226,6 +235,12 @@ fn install_release_folders(
             break;
         }
     }
+    if target.is_none() && relative.starts_with("compatibilitytools.d/") {
+        let tool_name = relative
+            .strip_prefix("compatibilitytools.d/")
+            .unwrap_or(name);
+        target = Some(paths.primary_compatibility_dir().join(tool_name));
+    }
     let Some(target) = target else {
         bail!("none of the install folders exist: {}", folders.join(", "));
     };
@@ -273,6 +288,53 @@ fn patch_compatibility_tool(dir: &Path, name: &str) -> Result<()> {
     }
     fs::write(&vdf, lines.join("\n") + "\n")?;
     Ok(())
+}
+
+/// Built-in descriptor for Luxtorpeda so it can be installed even before
+/// `packages.json` has been downloaded from upstream.
+pub fn luxtorpeda_package(packages: &PackagesFile) -> ReleasePackage {
+    if let Some(pkg) = packages.release.get("Luxtorpeda") {
+        return pkg.clone();
+    }
+    ReleasePackage {
+        author: "luxtorpeda-dev".to_string(),
+        git_name: "luxtorpeda".to_string(),
+        extension: "tar.xz".to_string(),
+        flags: vec!["archive".to_string(), "install".to_string()],
+        path: Some("compatibilitytools.d/name".to_string()),
+        folders: Some(vec![
+            "home_dir/.steam/root".to_string(),
+            "home_dir/.var/app/com.valvesoftware.Steam/.steam/root".to_string(),
+        ]),
+    }
+}
+
+pub fn luxtorpeda_status(paths: &HubPaths) -> LuxtorpedaStatus {
+    let compatibility_dir = paths
+        .primary_compatibility_dir()
+        .to_string_lossy()
+        .into_owned();
+    for dir in paths.steam_compatibility_dirs() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let path = entry.path();
+            if name.contains("luxtorpeda") && path.is_dir() && path.join("compatibilitytool.vdf").is_file() {
+                return LuxtorpedaStatus {
+                    installed: true,
+                    path: Some(path.to_string_lossy().into_owned()),
+                    compatibility_dir,
+                };
+            }
+        }
+    }
+    LuxtorpedaStatus {
+        installed: false,
+        path: None,
+        compatibility_dir,
+    }
 }
 
 /// Installs a release package into the configured Steam/compatibilitytools.d.

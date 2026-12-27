@@ -1,6 +1,6 @@
 //! Steam launch options builder.
 
-use crate::app::{App, Task};
+use crate::app::App;
 use crate::theme::*;
 use crate::widgets;
 use egui::{RichText, Ui};
@@ -106,9 +106,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 if widgets::primary(ui, "Copy to clipboard").clicked() {
                     ui.ctx().copy_text(text.clone());
                     app.flash_success("launch options copied");
-                }
-                if widgets::secondary(ui, "Install Luxtorpeda").clicked() {
-                    app.execute(Task::InstallLatest("Luxtorpeda".to_string()));
                 }
                 ui.label(
                     RichText::new("Paste it into Properties > Launch Options.")
