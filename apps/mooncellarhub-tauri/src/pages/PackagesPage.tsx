@@ -253,7 +253,9 @@ export function PackagesPage({
               {t("wine.noProtonTools")}
             </p>
           ) : (
-            <div className="mch-list">
+            <>
+              <SectionTitle>{t("packages.installedTitle")}</SectionTitle>
+              <div className="mch-list">
               {umu.protonTools.map((tool) => (
                 <div key={tool.path} className="mch-list-row">
                   <div className="mch-list-row__main">
@@ -276,7 +278,8 @@ export function PackagesPage({
                   )}
                 </div>
               ))}
-            </div>
+              </div>
+            </>
           )}
         </>
       )}
