@@ -35,6 +35,7 @@ export function SteamPage({
   const [selected, setSelected] = useState<LauncherSetting[]>([]);
   const [launchLine, setLaunchLine] = useState("%command%");
   const [filter, setFilter] = useState("");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [selectedGameId, setSelectedGameId] = useState<string>("");
 
   useEffect(() => {
@@ -83,17 +84,33 @@ export function SteamPage({
         </p>
       ) : (
         catalog.map((group) => {
+          const q = filter.trim().toLowerCase();
           const items = group.settings.filter((def) => {
             if (!isSettingAllowedFor(def, "steam")) return false;
-            const q = filter.trim().toLowerCase();
             if (!q) return true;
             return def.name.toLowerCase().includes(q) || def.text.toLowerCase().includes(q);
           });
           if (items.length === 0) return null;
+          const isOpen = Boolean(q) || Boolean(openGroups[group.name]);
+          const activeCount = items.filter((def) => Boolean(getValue(def.name))).length;
           return (
             <div key={group.name} className="mch-list">
-              <StatusBadge tone="accent">{group.name}</StatusBadge>
-              {items.map((def) => {
+              <button
+                type="button"
+                data-mc-focusable=""
+                aria-expanded={isOpen}
+                className={`mch-category-toggle${isOpen ? " mch-category-toggle--open" : ""}`}
+                onClick={() =>
+                  setOpenGroups((prev) => ({ ...prev, [group.name]: !prev[group.name] }))
+                }
+              >
+                <span>{group.name}</span>
+                <span className="mch-category-toggle__meta">
+                  <span>{activeCount > 0 ? `${activeCount} / ${items.length}` : items.length}</span>
+                  <span className="mch-category-toggle__chevron" aria-hidden="true">▾</span>
+                </span>
+              </button>
+              {isOpen && items.map((def) => {
                 const currentVal = getValue(def.name);
                 const enabled = Boolean(currentVal);
                 const inputBased = isSettingInputBased(def);

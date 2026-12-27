@@ -10,7 +10,6 @@ import {
   Scrollbar,
   SectionTitle,
   Segmented,
-  StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
 import {
@@ -68,6 +67,7 @@ export function EditorPage({
   const { t } = useI18n();
   const [preview, setPreview] = useState("");
   const [filter, setFilter] = useState("");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [localIconPath, setLocalIconPath] = useState("");
 
   // SteamGridDB picker modal state
@@ -517,17 +517,33 @@ export function EditorPage({
         </div>
 
         {catalog.map((group) => {
+          const q = filter.trim().toLowerCase();
           const items = group.settings.filter((s) => {
             if (!isSettingAllowedFor(s, draft.info.type, draft.info.runnerType)) return false;
-            const q = filter.trim().toLowerCase();
             if (!q) return true;
             return s.name.toLowerCase().includes(q) || s.text.toLowerCase().includes(q);
           });
           if (items.length === 0) return null;
+          const isOpen = Boolean(q) || Boolean(openGroups[group.name]);
+          const activeCount = items.filter((def) => Boolean(getSettingValue(def.name))).length;
           return (
             <div key={group.name} className="mch-list">
-              <StatusBadge tone="accent">{group.name}</StatusBadge>
-              {items.map((def) => {
+              <button
+                type="button"
+                data-mc-focusable=""
+                aria-expanded={isOpen}
+                className={`mch-category-toggle${isOpen ? " mch-category-toggle--open" : ""}`}
+                onClick={() =>
+                  setOpenGroups((prev) => ({ ...prev, [group.name]: !prev[group.name] }))
+                }
+              >
+                <span>{group.name}</span>
+                <span className="mch-category-toggle__meta">
+                  <span>{activeCount > 0 ? `${activeCount} / ${items.length}` : items.length}</span>
+                  <span className="mch-category-toggle__chevron" aria-hidden="true">▾</span>
+                </span>
+              </button>
+              {isOpen && items.map((def) => {
                 const currentVal = getSettingValue(def.name);
                 const enabled = Boolean(currentVal);
                 const inputBased = isSettingInputBased(def);
