@@ -108,7 +108,7 @@ function newLauncherDraft(): Launcher {
 export function App() {
   const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState(0);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [headerView, setHeaderView] = useState<"settings" | "logs" | null>(null);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -126,7 +126,6 @@ export function App() {
     t("tab.wineUmu"),
     t("tab.legendary"),
     t("tab.steam"),
-    logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs"),
   ];
 
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
@@ -270,16 +269,16 @@ export function App() {
 
   useGamepadNav({
     onPrevTab: () => {
-      setSettingsOpen(false);
+      setHeaderView(null);
       setTab((t) => (t - 1 + tabs.length) % tabs.length);
     },
     onNextTab: () => {
-      setSettingsOpen(false);
+      setHeaderView(null);
       setTab((t) => (t + 1) % tabs.length);
     },
     onBack: () => {
-      if (settingsOpen) {
-        setSettingsOpen(false);
+      if (headerView) {
+        setHeaderView(null);
       } else {
         setTab(0);
       }
@@ -364,8 +363,15 @@ export function App() {
             {busy ? t("shell.busy") : state.dataDir}
           </StatusBadge>
           <Button
-            kind={settingsOpen ? "accent" : "ghost"}
-            onClick={() => setSettingsOpen((open) => !open)}
+            kind={headerView === "logs" ? "accent" : "ghost"}
+            onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
+          >
+            <Icon name="bolt" size={16} />
+            {logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs")}
+          </Button>
+          <Button
+            kind={headerView === "settings" ? "accent" : "ghost"}
+            onClick={() => setHeaderView((view) => (view === "settings" ? null : "settings"))}
           >
             <Icon name="sliders" size={16} />
             {t("shell.settings")}
@@ -375,16 +381,16 @@ export function App() {
 
       <Segmented
         items={tabs}
-        current={settingsOpen ? -1 : tab}
+        current={headerView ? -1 : tab}
         onChange={(next) => {
-          setSettingsOpen(false);
+          setHeaderView(null);
           setTab(next);
         }}
         showShoulders
         ariaLabel={t("shell.sectionsAria")}
       />
 
-      {settingsOpen && (
+      {headerView === "settings" && (
         <SettingsPage
           locale={locale}
           dataDir={state.dataDir}
@@ -395,11 +401,21 @@ export function App() {
           onSetCloseToTray={setCloseToTray}
           onQuit={quitApp}
           onCopy={copyText}
-          onBack={() => setSettingsOpen(false)}
+          onBack={() => setHeaderView(null)}
         />
       )}
 
-      {!settingsOpen && tab === 0 && (
+      {headerView === "logs" && (
+        <LogsPage
+          logs={logs}
+          progress={progress}
+          onCopy={copyText}
+          onClear={() => setLogs([])}
+          onBack={() => setHeaderView(null)}
+        />
+      )}
+
+      {!headerView && tab === 0 && (
         <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
@@ -433,7 +449,7 @@ export function App() {
         />
       )}
 
-      {!settingsOpen && tab === 1 && (
+      {!headerView && tab === 1 && (
         <EditorPage
           draft={draft}
           previousName={editingName}
@@ -464,7 +480,7 @@ export function App() {
         />
       )}
 
-      {!settingsOpen && tab === 2 && (
+      {!headerView && tab === 2 && (
         <PackagesPage
           packages={state.packages}
           umu={state.umu}
@@ -508,7 +524,7 @@ export function App() {
         />
       )}
 
-      {!settingsOpen && tab === 3 && (
+      {!headerView && tab === 3 && (
         <WinePage
           prefixes={state.prefixes}
           runners={state.runners}
@@ -542,7 +558,7 @@ export function App() {
         />
       )}
 
-      {!settingsOpen && tab === 4 && (
+      {!headerView && tab === 4 && (
         <LegendaryPage
           available={state.system.tools.legendary}
           status={state.legendaryStatus}
@@ -584,20 +600,11 @@ export function App() {
         />
       )}
 
-      {!settingsOpen && tab === 5 && (
+      {!headerView && tab === 5 && (
         <SteamPage
           system={state.system}
           catalog={state.settingsCatalog}
           onCopy={copyText}
-        />
-      )}
-
-      {!settingsOpen && tab === 6 && (
-        <LogsPage
-          logs={logs}
-          progress={progress}
-          onCopy={copyText}
-          onClear={() => setLogs([])}
         />
       )}
 

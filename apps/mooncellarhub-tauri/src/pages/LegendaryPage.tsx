@@ -52,13 +52,15 @@ export function LegendaryPage({
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authCode, setAuthCode] = useState("");
   const requestSeqRef = useRef(0);
+  const requestedTabsRef = useRef<Record<ListTab, boolean>>({ 0: false, 1: false });
   const onFetchGamesRef = useRef(onFetchGames);
   onFetchGamesRef.current = onFetchGames;
 
   const loadTab = useCallback(async (tab: ListTab) => {
     const seq = ++requestSeqRef.current;
+    requestedTabsRef.current[tab] = true;
     setLoadingTab(tab);
-    setErrorByTab((prev) => ({ ...prev, [tab]: null }));
+    setErrorByTab((prev) => (prev[tab] === null ? prev : { ...prev, [tab]: null }));
     try {
       const list = await onFetchGamesRef.current(tab === 0);
       if (requestSeqRef.current !== seq) return;
@@ -75,17 +77,18 @@ export function LegendaryPage({
 
   useEffect(() => {
     if (!signedIn) {
-      setGamesByTab((prev) => ({ ...prev, 1: null }));
-      setErrorByTab((prev) => ({ ...prev, 1: null }));
+      requestedTabsRef.current[1] = false;
+      setGamesByTab((prev) => (prev[1] === null ? prev : { ...prev, 1: null }));
+      setErrorByTab((prev) => (prev[1] === null ? prev : { ...prev, 1: null }));
     }
   }, [signedIn]);
 
   useEffect(() => {
     if (!available) return;
     if (listTab === 1 && !signedIn) return;
-    if (gamesByTab[listTab] !== null || errorByTab[listTab] !== null) return;
+    if (requestedTabsRef.current[listTab]) return;
     void loadTab(listTab);
-  }, [available, signedIn, listTab, gamesByTab, errorByTab, loadTab]);
+  }, [available, signedIn, listTab, loadTab]);
 
   const submitAuth = async () => {
     if (!authCode.trim() || busy) return;
@@ -93,6 +96,7 @@ export function LegendaryPage({
     if (ok) {
       setAuthCode("");
       setAuthModalOpen(false);
+      requestedTabsRef.current[1] = false;
       setGamesByTab((prev) => ({ ...prev, 1: null }));
     }
   };

@@ -6,11 +6,13 @@ export function LogsPage({
   progress,
   onCopy,
   onClear,
+  onBack,
 }: {
   logs: string[];
   progress: { fraction: number; label: string } | null;
   onCopy: (text: string) => void;
   onClear: () => void;
+  onBack: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -23,6 +25,9 @@ export function LogsPage({
           </Button>
           <Button kind="ghost" onClick={onClear} disabled={logs.length === 0}>
             {t("logs.clear")}
+          </Button>
+          <Button kind="ghost" onClick={onBack}>
+            {t("common.back")}
           </Button>
         </div>
       </div>
