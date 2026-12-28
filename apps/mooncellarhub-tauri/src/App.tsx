@@ -578,7 +578,7 @@ export function App() {
     <main className="mc-shell">
       <header className="mc-header">
         <div className="mc-brand-bar">
-          <BrandLogo variant="text" alt="MoonCellarHub" />
+          <BrandLogo brand="mooncellarhub" variant="text" />
         </div>
         <div className="mch-header-actions">
           {busy && <StatusBadge tone="attention">{t("shell.busy")}</StatusBadge>}
