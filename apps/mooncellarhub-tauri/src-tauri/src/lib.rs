@@ -1,4 +1,5 @@
 mod gamepad;
+mod mooncellar_cmd;
 mod process_manager;
 mod tray;
 mod window_state;
@@ -496,6 +497,10 @@ async fn save_launcher(
     if let Some((prev, curr)) = rename_info {
         app.state::<process_manager::ProcessManager>()
             .rename_running(&prev, &curr);
+    }
+    if let Ok(paths) = paths_or_err() {
+        app.state::<process_manager::ProcessManager>()
+            .refresh_presence(paths);
     }
     tray::refresh_menu(&app, load_launcher_names());
     Ok(message)
@@ -2106,6 +2111,25 @@ pub fn run() {
             lutris_import_games,
             legacy_preview_import,
             legacy_import_hlu,
+            mooncellar_cmd::get_mooncellar_config,
+            mooncellar_cmd::save_mooncellar_config,
+            mooncellar_cmd::mooncellar_search_games,
+            mooncellar_cmd::mooncellar_resolve_game,
+            mooncellar_cmd::mooncellar_start_device_auth,
+            mooncellar_cmd::mooncellar_poll_device_token,
+            mooncellar_cmd::mooncellar_sign_out,
+            mooncellar_cmd::mooncellar_sync_artwork,
+            mooncellar_cmd::mooncellar_add_source,
+            mooncellar_cmd::mooncellar_remove_source,
+            mooncellar_cmd::mooncellar_toggle_source,
+            mooncellar_cmd::mooncellar_sync_source,
+            mooncellar_cmd::mooncellar_sync_all_sources,
+            mooncellar_cmd::mooncellar_match_releases,
+            mooncellar_cmd::mooncellar_download_release,
+            mooncellar_cmd::mooncellar_has_aria2c,
+            mooncellar_cmd::mooncellar_scan_executables,
+            mooncellar_cmd::mooncellar_toggle_launcher_private,
+            mooncellar_cmd::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonCellarHub Tauri application");

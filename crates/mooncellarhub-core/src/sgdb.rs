@@ -187,6 +187,22 @@ impl IconFetcher {
         Ok(json["data"].get(0).and_then(|item| item["id"].as_u64()))
     }
 
+    pub fn game_by_steam_app_id(&self, steam_app_id: u64) -> Result<Option<SgdbGame>> {
+        let url = format!("{}/games/steam/{}", API, steam_app_id);
+        let Ok(json) = http::get_json(&url, Some(&self.auth())) else {
+            return Ok(None);
+        };
+        let data = &json["data"];
+        let (Some(id), Some(name)) = (data["id"].as_u64(), data["name"].as_str()) else {
+            return Ok(None);
+        };
+        Ok(Some(SgdbGame {
+            id,
+            name: name.to_string(),
+            verified: data["verified"].as_bool().unwrap_or(false),
+        }))
+    }
+
     pub fn icon_url(&self, game_id: u64) -> Result<Option<String>> {
         let url = format!("{}/icons/game/{}", API, game_id);
         let json = http::get_json(&url, Some(&self.auth()))

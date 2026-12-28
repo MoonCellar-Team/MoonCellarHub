@@ -398,6 +398,9 @@ export function LaunchersPage({
                           {running.stopping ? t("launchers.stopping") : t("launchers.running")}
                         </StatusBadge>
                       )}
+                      {launcher.info.mooncellarPrivate && (
+                        <StatusBadge tone="attention">{t("mc.privateBadge")}</StatusBadge>
+                      )}
                       <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
                     </div>
                   </div>

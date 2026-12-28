@@ -28,6 +28,10 @@ export interface LauncherInfo {
   preLaunch?: string;
   postLaunch?: string;
   sgdbId?: number;
+  mooncellarId?: string;
+  mooncellarSlug?: string;
+  mooncellarName?: string;
+  mooncellarPrivate?: boolean;
 }
 
 export interface LauncherSetting {
@@ -520,4 +524,102 @@ export function parseMarkup(text: string): Array<{ text: string; tone?: "cyan" |
     out.push({ text: text.slice(last) });
   }
   return out;
+}
+
+export type SourceKind = "url" | "file";
+export type TorrentHandler = "system" | "aria2c";
+
+export interface MoonCellarAccount {
+  id: string;
+  userName: string;
+  avatar?: string;
+}
+
+export interface DownloadSource {
+  id: string;
+  name: string;
+  kind: SourceKind;
+  location: string;
+  enabled: boolean;
+  lastSyncedUnix?: number;
+  itemCount: number;
+}
+
+export interface MoonCellarConfig {
+  apiBaseUrl: string;
+  webBaseUrl: string;
+  authToken?: string;
+  account?: MoonCellarAccount;
+  scrobblingEnabled: boolean;
+  adultConsent: boolean;
+  defaultDownloadDir?: string;
+  torrentHandler: TorrentHandler;
+  sources: DownloadSource[];
+}
+
+export interface MoonCellarGame {
+  id: string;
+  slug: string;
+  name: string;
+  cover?: string;
+  bannerImage?: string;
+  backgroundImage?: string;
+  artworks: string[];
+  screenshots: string[];
+  summary?: string;
+  steamAppId?: number;
+  releaseYear?: number;
+}
+
+export interface MoonCellarSearchResult {
+  results: MoonCellarGame[];
+  total: number;
+}
+
+export interface DeviceCodeResponse {
+  deviceCode: string;
+  userCode: string;
+  verificationUrl: string;
+  verificationUrlComplete: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface DeviceTokenPoll {
+  status: string;
+  token?: string;
+  account?: MoonCellarAccount;
+}
+
+export interface ArtworkSyncResult {
+  fromMooncellar: string[];
+  fromSgdb: string[];
+  sgdbId?: number;
+}
+
+export interface SourceRelease {
+  title: string;
+  uris: string[];
+  uploadDate?: string;
+  fileSize?: string;
+  mooncellarSlug?: string;
+  mooncellarId?: string;
+  steamAppId?: number;
+  version?: string;
+  platform?: string;
+  executableHint?: string;
+}
+
+export interface MatchedRelease {
+  sourceId: string;
+  sourceName: string;
+  score: number;
+  release: SourceRelease;
+}
+
+export interface DownloadOutcome {
+  status: "completed" | "handedOff" | string;
+  installDir: string;
+  executables: string[];
+  message?: string;
 }

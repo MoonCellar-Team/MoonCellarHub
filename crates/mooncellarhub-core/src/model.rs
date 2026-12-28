@@ -142,6 +142,38 @@ pub struct LauncherInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub sgdb_id: Option<u64>,
+    /// Optional MoonCellar game MongoDB ID linked to this launcher.
+    #[serde(
+        default,
+        rename = "mooncellarId",
+        alias = "mooncellar_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mooncellar_id: Option<String>,
+    /// Optional MoonCellar game slug linked to this launcher.
+    #[serde(
+        default,
+        rename = "mooncellarSlug",
+        alias = "mooncellar_slug",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mooncellar_slug: Option<String>,
+    /// Cached display name of the linked MoonCellar game.
+    #[serde(
+        default,
+        rename = "mooncellarName",
+        alias = "mooncellar_name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mooncellar_name: Option<String>,
+    /// When true, launching this game never reports playing status to MoonCellar.
+    #[serde(
+        default,
+        rename = "mooncellarPrivate",
+        alias = "mooncellar_private",
+        skip_serializing_if = "is_false"
+    )]
+    pub mooncellar_private: bool,
 }
 
 impl LauncherInfo {

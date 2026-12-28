@@ -13,12 +13,35 @@ use std::time::Duration;
 
 const UA: &str = "MoonCellarHub/0.1";
 
-/// GET returning the body as text. Errors include the curl message.
-pub fn get_text(url: &str, authorization: Option<&str>) -> Result<String> {
+/// HTTP request returning the body as text. Errors include the curl message.
+pub fn request_text(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    authorization: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<String> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sSL", "--fail", "--max-time", "60", "-A", UA]);
+    let timeout = timeout_secs.max(1).to_string();
+    cmd.args([
+        "-sSL",
+        "--fail-with-body",
+        "--max-time",
+        &timeout,
+        "-A",
+        UA,
+        "-X",
+        method,
+    ]);
     if let Some(token) = authorization {
         cmd.args(["-H", &format!("Authorization: {}", token)]);
+    }
+    for (k, v) in extra_headers {
+        cmd.args(["-H", &format!("{}: {}", k, v)]);
+    }
+    if let Some(payload) = body {
+        cmd.args(["-H", "Content-Type: application/json", "--data-raw", payload]);
     }
     cmd.arg(url)
         .stdin(Stdio::null())
@@ -30,13 +53,21 @@ pub fn get_text(url: &str, authorization: Option<&str>) -> Result<String> {
         .output()
         .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
     if !out.status.success() {
+        let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let detail = stderr
+        let detail = stdout
             .trim()
             .lines()
-            .last()
-            .map(str::trim)
+            .next()
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                stderr
+                    .trim()
+                    .lines()
+                    .last()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .map(str::to_string)
             .unwrap_or_else(|| format!("exit status {}", out.status));
         bail!("request failed for {}: {}", url, detail);
@@ -44,10 +75,54 @@ pub fn get_text(url: &str, authorization: Option<&str>) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// GET returning the body as text. Errors include the curl message.
+pub fn get_text(url: &str, authorization: Option<&str>) -> Result<String> {
+    request_text("GET", url, None, authorization, &[], 60)
+}
+
 /// GET returning parsed JSON.
 pub fn get_json(url: &str, authorization: Option<&str>) -> Result<serde_json::Value> {
-    let text = get_text(url, authorization)?;
+    get_json_with_headers(url, authorization, &[], 60)
+}
+
+/// GET with extra headers returning parsed JSON.
+pub fn get_json_with_headers(
+    url: &str,
+    authorization: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<serde_json::Value> {
+    let text = request_text("GET", url, None, authorization, extra_headers, timeout_secs)?;
     serde_json::from_str(&text).map_err(|err| anyhow::anyhow!("invalid JSON from {}: {}", url, err))
+}
+
+/// POST JSON returning parsed JSON (or `Value::Null` on empty 204/200 response).
+pub fn post_json(
+    url: &str,
+    body: &serde_json::Value,
+    authorization: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<serde_json::Value> {
+    let serialized = serde_json::to_string(body)?;
+    let text = request_text(
+        "POST",
+        url,
+        Some(&serialized),
+        authorization,
+        extra_headers,
+        timeout_secs,
+    )?;
+    if text.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|err| anyhow::anyhow!("invalid JSON from {}: {}", url, err))
+}
+
+/// DELETE request ignoring empty response body.
+pub fn delete(url: &str, authorization: Option<&str>, timeout_secs: u64) -> Result<()> {
+    let _ = request_text("DELETE", url, None, authorization, &[], timeout_secs)?;
+    Ok(())
 }
 
 /// Downloads a URL directly into `dest` using `curl` with clean host environment.

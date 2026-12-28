@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { MoonCellarLinkModal } from "../components/MoonCellarLinkModal";
 import { SgdbModal } from "../components/SgdbModal";
 import { SteamExportModal } from "../components/SteamExportModal";
 import { useI18n } from "../lib/i18n";
@@ -23,10 +24,12 @@ import {
   isSettingInputBased,
   parseMarkup,
   type ArtworkKind,
+  type ArtworkSyncResult,
   type ArtworkUpdateResult,
   type CompatTool,
   type Launcher,
   type LauncherArtwork,
+  type MoonCellarGame,
   type PrefixLists,
   type RetroCore,
   type SettingGroup,
@@ -80,6 +83,8 @@ export function EditorPage({
   onCopy,
   onArtworkUpdated,
   onNotify,
+  mooncellarWebUrl,
+  onReload,
 }: {
   draft: Launcher;
   previousName: string | null;
@@ -104,6 +109,8 @@ export function EditorPage({
     sgdbGameId?: number | null,
   ) => void;
   onNotify: (title: string, text: string) => void;
+  mooncellarWebUrl?: string;
+  onReload?: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState("");
@@ -113,10 +120,12 @@ export function EditorPage({
   const [localPosterPath, setLocalPosterPath] = useState("");
   const [localBannerPath, setLocalBannerPath] = useState("");
 
-  // SteamGridDB & Steam export modals
+  // SteamGridDB, MoonCellar & Steam export modals
   const [sgdbOpen, setSgdbOpen] = useState(false);
   const [sgdbKind, setSgdbKind] = useState<ArtworkKind>("poster");
   const [steamExportOpen, setSteamExportOpen] = useState(false);
+  const [mcLinkOpen, setMcLinkOpen] = useState(false);
+  const [mcSyncing, setMcSyncing] = useState(false);
 
   const [umuDbOpen, setUmuDbOpen] = useState(false);
   const [umuDbQuery, setUmuDbQuery] = useState("");
@@ -287,6 +296,71 @@ export function EditorPage({
   const openSgdbPicker = (kind: ArtworkKind) => {
     setSgdbKind(kind);
     setSgdbOpen(true);
+  };
+
+  const syncMooncellarArtwork = async (
+    gameInput: string,
+    targetLauncherName?: string,
+    existingSgdbId?: number,
+    overwrite = true,
+  ) => {
+    const name = (targetLauncherName ?? draft.name).trim();
+    if (!name) {
+      onNotify(t("editor.iconToastTitle"), t("editor.iconEnterNameFirst"));
+      return;
+    }
+    setMcSyncing(true);
+    try {
+      const res = await invokeOrFallback<ArtworkSyncResult>(
+        "mooncellar_sync_artwork",
+        {
+          launcherName: name,
+          gameInput,
+          existingSgdbId: existingSgdbId ?? draft.info.sgdbId ?? null,
+          overwrite,
+          fallbackSgdb: true,
+        },
+        () => ({ fromMooncellar: [], fromSgdb: [] }),
+      );
+      if (res.sgdbId && res.sgdbId !== draft.info.sgdbId) {
+        onChange({ ...draft, info: { ...draft.info, sgdbId: res.sgdbId } });
+      }
+      if (res.fromMooncellar.length > 0 || res.fromSgdb.length > 0) {
+        onNotify(
+          "MoonCellar",
+          t("mc.syncArtworkDone", {
+            mc: res.fromMooncellar.length,
+            sgdb: res.fromSgdb.length,
+          }),
+        );
+      } else {
+        onNotify("MoonCellar", t("mc.syncArtworkEmpty"));
+      }
+      if (onReload) {
+        await onReload();
+      }
+    } catch (err) {
+      onNotify(t("artwork.errorTitle"), String(err));
+    } finally {
+      setMcSyncing(false);
+    }
+  };
+
+  const handleLinkMooncellarGame = (game: MoonCellarGame, autoSyncArtwork: boolean) => {
+    const nextName = draft.name.trim() ? draft.name : game.name;
+    onChange({
+      ...draft,
+      name: nextName,
+      info: {
+        ...draft.info,
+        mooncellarId: game.id,
+        mooncellarSlug: game.slug,
+        mooncellarName: game.name,
+      },
+    });
+    if (autoSyncArtwork) {
+      void syncMooncellarArtwork(game.slug, nextName, draft.info.sgdbId, true);
+    }
   };
 
   const resolvedIconSrc = iconSrc || artworkSrc(artwork?.icon, artworkRev);
@@ -515,6 +589,92 @@ export function EditorPage({
             </div>
           </div>
         </div>
+
+        <SectionTitle>{t("mc.linkSection")}</SectionTitle>
+        <div className="mch-list-row">
+          <div className="mch-list-row__main">
+            {draft.info.mooncellarSlug || draft.info.mooncellarId ? (
+              <>
+                <span className="mch-list-row__title">
+                  {draft.info.mooncellarName || draft.info.mooncellarSlug || draft.info.mooncellarId}
+                </span>
+                <span className="mch-list-row__sub">
+                  {draft.info.mooncellarSlug ?? ""}
+                  {draft.info.mooncellarSlug && draft.info.mooncellarId ? " · " : ""}
+                  {draft.info.mooncellarId ?? ""}
+                </span>
+              </>
+            ) : (
+              <span className="mch-list-row__sub">{t("mc.notLinked")}</span>
+            )}
+          </div>
+          <div className="mc-row">
+            <Button kind="accent" disabled={busy} onClick={() => setMcLinkOpen(true)}>
+              {draft.info.mooncellarSlug || draft.info.mooncellarId
+                ? t("mc.changeLink")
+                : t("mc.linkButton")}
+            </Button>
+            {(draft.info.mooncellarSlug || draft.info.mooncellarId) && (
+              <>
+                <Button
+                  kind="ghost"
+                  disabled={busy || mcSyncing || !draft.name.trim()}
+                  onClick={() =>
+                    void syncMooncellarArtwork(
+                      draft.info.mooncellarSlug || draft.info.mooncellarId || "",
+                    )
+                  }
+                >
+                  {mcSyncing ? t("shell.busy") : t("mc.syncArtwork")}
+                </Button>
+                {draft.info.mooncellarSlug && (
+                  <Button
+                    kind="ghost"
+                    onClick={() => {
+                      const base = (mooncellarWebUrl || "https://mooncellar.space").replace(
+                        /\/+$/,
+                        "",
+                      );
+                      const url = `${base}/games/${draft.info.mooncellarSlug}`;
+                      void invokeOrFallback("open_external_url", { url }, () => {
+                        window.open(url, "_blank", "noopener,noreferrer");
+                      });
+                    }}
+                  >
+                    {t("mc.openOnSite")}
+                  </Button>
+                )}
+                <Button
+                  kind="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    onChange({
+                      ...draft,
+                      info: {
+                        ...draft.info,
+                        mooncellarId: undefined,
+                        mooncellarSlug: undefined,
+                        mooncellarName: undefined,
+                      },
+                    })
+                  }
+                >
+                  {t("mc.unlink")}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+        <ToggleSwitch
+          label={t("mc.privateModeLabel")}
+          checked={Boolean(draft.info.mooncellarPrivate)}
+          onChange={(mooncellarPrivate) =>
+            onChange({
+              ...draft,
+              info: { ...draft.info, mooncellarPrivate },
+            })
+          }
+        />
 
         <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
         <Segmented
@@ -890,6 +1050,14 @@ export function EditorPage({
           );
         })}
       </Box>
+
+      <MoonCellarLinkModal
+        open={mcLinkOpen}
+        initialQuery={draft.info.mooncellarName || draft.name}
+        onClose={() => setMcLinkOpen(false)}
+        onSelect={handleLinkMooncellarGame}
+        onNotify={onNotify}
+      />
 
       <SgdbModal
         open={sgdbOpen}

@@ -7,7 +7,7 @@
 //! fork into a new session (e.g. `wineserver`, `umu-run`, or sub-launchers).
 
 use mooncellarhub_core::paths::HubPaths;
-use mooncellarhub_core::{shell, store};
+use mooncellarhub_core::{mooncellar, shell, store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -25,6 +25,7 @@ pub const EVENT_PLAYTIME_UPDATED: &str = "mooncellarhub-playtime-updated";
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const PLAYTIME_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
+const PRESENCE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(45);
 const STOP_GRACE_PERIOD: Duration = Duration::from_secs(3);
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -144,6 +145,16 @@ impl ProcessManager {
             cfg.add_playtime(&name, delta);
         }
         let _ = store::save_app_config(paths, &cfg);
+        clear_presence_sync(paths);
+    }
+
+    /// Re-evaluates MoonCellar presence based on currently running launchers,
+    /// global scrobbling setting, and per-launcher private mode.
+    pub fn refresh_presence(&self, paths: HubPaths) {
+        let inner = Arc::clone(&self.inner);
+        std::thread::spawn(move || {
+            sync_presence_for_running(&inner, &paths);
+        });
     }
 
     pub fn spawn_launcher(
@@ -212,6 +223,7 @@ impl ProcessManager {
             guard.insert(launcher_name.to_string(), entry);
         }
         emit_running_snapshot(app, &self.inner);
+        self.refresh_presence(paths.clone());
 
         let inner = Arc::clone(&self.inner);
         let app_handle = app.clone();
@@ -321,6 +333,7 @@ fn monitor_process(
 ) {
     let mut child_exited = false;
     let mut last_flush = Instant::now();
+    let mut last_presence = Instant::now();
 
     loop {
         if !child_exited {
@@ -339,6 +352,15 @@ fn monitor_process(
         if last_flush.elapsed() >= PLAYTIME_FLUSH_INTERVAL {
             last_flush = Instant::now();
             flush_entry_playtime(&inner, &app, &paths, &run_id);
+        }
+
+        if last_presence.elapsed() >= PRESENCE_HEARTBEAT_INTERVAL {
+            last_presence = Instant::now();
+            let inner_bg = Arc::clone(&inner);
+            let paths_bg = paths.clone();
+            std::thread::spawn(move || {
+                sync_presence_for_running(&inner_bg, &paths_bg);
+            });
         }
 
         std::thread::sleep(POLL_INTERVAL);
@@ -377,6 +399,70 @@ fn monitor_process(
     }
 
     emit_running_snapshot(&app, &inner);
+    sync_presence_for_running(&inner, &paths);
+}
+
+fn sync_presence_for_running(
+    inner: &Arc<Mutex<BTreeMap<String, RunningEntry>>>,
+    paths: &HubPaths,
+) {
+    let cfg = mooncellar::load_config(paths).unwrap_or_default();
+    let Some(token) = cfg.auth_token.as_deref().filter(|t| !t.trim().is_empty()) else {
+        return;
+    };
+    let client = mooncellar::MoonCellarClient::from_config(&cfg);
+    if !cfg.scrobbling_enabled {
+        let _ = client.clear_presence(token);
+        return;
+    }
+
+    // Pick the most recently started non-stopping running launcher that is linked
+    // to MoonCellar and not in private mode.
+    let mut active_names: Vec<(u64, String)> = inner
+        .lock()
+        .map(|guard| {
+            guard
+                .values()
+                .filter(|e| !e.stopping)
+                .map(|e| (e.started_at_unix, e.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    active_names.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let launchers = store::load_launchers(paths).unwrap_or_default();
+    for (_, name) in active_names {
+        if let Some(launcher) = launchers.iter().find(|l| l.name == name) {
+            if launcher.info.mooncellar_private {
+                continue;
+            }
+            let game_id = launcher
+                .info
+                .mooncellar_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty());
+            let slug = launcher
+                .info
+                .mooncellar_slug
+                .as_deref()
+                .filter(|s| !s.trim().is_empty());
+            if game_id.is_some() || slug.is_some() {
+                let _ = client.send_presence_heartbeat(token, game_id, slug);
+                return;
+            }
+        }
+    }
+
+    let _ = client.clear_presence(token);
+}
+
+fn clear_presence_sync(paths: &HubPaths) {
+    let cfg = mooncellar::load_config(paths).unwrap_or_default();
+    let Some(token) = cfg.auth_token.as_deref().filter(|t| !t.trim().is_empty()) else {
+        return;
+    };
+    let client = mooncellar::MoonCellarClient::from_config(&cfg);
+    let _ = client.clear_presence(token);
 }
 
 fn flush_entry_playtime(

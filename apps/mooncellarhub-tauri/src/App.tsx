@@ -24,6 +24,7 @@ import { EditorPage } from "./pages/EditorPage";
 import { LaunchersPage } from "./pages/LaunchersPage";
 import { LegendaryPage } from "./pages/LegendaryPage";
 import { LogsPage } from "./pages/LogsPage";
+import { MoonCellarPage } from "./pages/MoonCellarPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SteamPage } from "./pages/SteamPage";
@@ -35,6 +36,8 @@ import type {
   LauncherArtwork,
   LegendGame,
   LegendaryInstallResult,
+  MoonCellarConfig,
+  MoonCellarGame,
   PlaytimeUpdatedEvent,
   ProtonRelease,
   ReleaseAsset,
@@ -138,6 +141,29 @@ export function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
   const [artworkRev, setArtworkRev] = useState(0);
+  const [mooncellarConfig, setMooncellarConfig] = useState<MoonCellarConfig>({
+    apiBaseUrl: "https://api.mooncellar.space",
+    webBaseUrl: "https://mooncellar.space",
+    scrobblingEnabled: true,
+    adultConsent: false,
+    torrentHandler: "system",
+    sources: [],
+  });
+
+  useEffect(() => {
+    void invokeOrFallback<MoonCellarConfig>(
+      "get_mooncellar_config",
+      undefined,
+      () => ({
+        apiBaseUrl: "https://api.mooncellar.space",
+        webBaseUrl: "https://mooncellar.space",
+        scrobblingEnabled: true,
+        adultConsent: false,
+        torrentHandler: "system",
+        sources: [],
+      }),
+    ).then(setMooncellarConfig);
+  }, []);
 
   const handleArtworkUpdated = useCallback(
     (
@@ -183,6 +209,7 @@ export function App() {
     t("tab.wineUmu"),
     t("tab.legendary"),
     t("tab.steam"),
+    t("tab.mooncellar"),
   ];
 
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
@@ -602,10 +629,13 @@ export function App() {
           gpu={state.system.gpu}
           tray={tray}
           isTauri={isTauriRuntime()}
+          mooncellarConfig={mooncellarConfig}
           onChangeLocale={changeLanguage}
           onSetCloseToTray={setCloseToTray}
+          onMooncellarConfigChanged={setMooncellarConfig}
           onQuit={quitApp}
           onCopy={copyText}
+          onNotify={(title, text) => pushToast(title, text)}
           onBack={() => setHeaderView(null)}
         />
       )}
@@ -696,6 +726,11 @@ export function App() {
           onCopy={copyText}
           onArtworkUpdated={handleArtworkUpdated}
           onNotify={(title, text) => pushToast(title, text)}
+          mooncellarWebUrl={mooncellarConfig.webBaseUrl}
+          onReload={async () => {
+            await reload();
+            setArtworkRev((r) => r + 1);
+          }}
         />
       )}
 
@@ -827,6 +862,41 @@ export function App() {
           system={state.system}
           catalog={state.settingsCatalog}
           onCopy={copyText}
+        />
+      )}
+
+      {!headerView && tab === 6 && (
+        <MoonCellarPage
+          config={mooncellarConfig}
+          busy={busy}
+          onOpenSettings={() => setHeaderView("settings")}
+          onCreateInEditor={(game: MoonCellarGame) => {
+            setDraft({
+              name: game.name,
+              info: {
+                type: "umu",
+                category: "Game",
+                mooncellarId: game.id,
+                mooncellarSlug: game.slug,
+                mooncellarName: game.name,
+                mooncellarPrivate: false,
+              },
+              settings: [],
+            });
+            setEditingName(null);
+            setTab(1);
+          }}
+          onSaveLauncher={async (launcher: Launcher) => {
+            await runTask(t("task.save"), "save_launcher", {
+              launcher,
+              previousName: null,
+            });
+          }}
+          onReload={async () => {
+            await reload();
+            setArtworkRev((r) => r + 1);
+          }}
+          onNotify={(title, text) => pushToast(title, text)}
         />
       )}
 

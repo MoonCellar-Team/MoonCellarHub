@@ -88,6 +88,18 @@ impl HubPaths {
         self.root.join("app_config.json")
     }
 
+    pub fn mooncellar_config_file(&self) -> PathBuf {
+        self.root.join("mooncellar.json")
+    }
+
+    pub fn sources_cache_dir(&self) -> PathBuf {
+        self.root.join("Cache").join("sources")
+    }
+
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.root.join("Downloads")
+    }
+
     pub fn scripts(&self) -> PathBuf {
         self.root.join("Scripts")
     }
