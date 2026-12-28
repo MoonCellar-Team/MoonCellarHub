@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "mooncellarhub-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "mooncellarhub-tauri"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gilrs",

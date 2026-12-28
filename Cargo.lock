@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "mooncellarhub-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "mooncellarhub-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eframe",
