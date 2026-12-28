@@ -50,6 +50,47 @@ pub fn get_json(url: &str, authorization: Option<&str>) -> Result<serde_json::Va
     serde_json::from_str(&text).map_err(|err| anyhow::anyhow!("invalid JSON from {}: {}", url, err))
 }
 
+/// Downloads a URL directly into `dest` using `curl` with clean host environment.
+pub fn download_file(url: &str, dest: &Path) -> Result<()> {
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sSL",
+        "--fail",
+        "--max-time",
+        "60",
+        "-A",
+        UA,
+        "-o",
+        &dest.to_string_lossy(),
+        url,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+
+    let out = cmd
+        .output()
+        .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(dest);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr
+            .trim()
+            .lines()
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("exit status {}", out.status));
+        bail!("download failed for {}: {}", url, detail);
+    }
+    Ok(())
+}
+
 fn remote_size(url: &str) -> Option<u64> {
     let mut cmd = Command::new("curl");
     cmd.args(["-sIL", "--max-time", "30", "-A", UA, url])

@@ -96,6 +96,26 @@ impl HubPaths {
         self.root.join("Icons")
     }
 
+    pub fn artwork(&self) -> PathBuf {
+        self.root.join("Artwork")
+    }
+
+    pub fn banners(&self) -> PathBuf {
+        self.artwork().join("banners")
+    }
+
+    pub fn posters(&self) -> PathBuf {
+        self.artwork().join("posters")
+    }
+
+    pub fn heroes(&self) -> PathBuf {
+        self.artwork().join("heroes")
+    }
+
+    pub fn logos(&self) -> PathBuf {
+        self.artwork().join("logos")
+    }
+
     pub fn packages(&self) -> PathBuf {
         self.root.join("Packages")
     }
@@ -260,6 +280,42 @@ impl HubPaths {
     pub fn is_flatpak_steam(&self) -> bool {
         !self.home.join(".steam/steam").exists()
             && self.home.join(".var/app/com.valvesoftware.Steam").exists()
+    }
+
+    /// Candidate Steam `userdata` directories (native Steam + Flatpak Steam).
+    /// Sandboxed runs stay inside `<root>/steam/userdata` so tests never touch real Steam.
+    pub fn steam_userdata_dirs(&self) -> Vec<PathBuf> {
+        if self.is_sandboxed() {
+            return vec![self.root.join("steam/userdata")];
+        }
+        let mut candidates = Vec::new();
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(xdg).join("Steam/userdata"));
+        }
+        candidates.push(self.home.join(".local/share/Steam/userdata"));
+        candidates.push(self.home.join(".steam/steam/userdata"));
+        candidates.push(self.home.join(".steam/root/userdata"));
+        candidates.push(
+            self.home
+                .join(".var/app/com.valvesoftware.Steam/.local/share/Steam/userdata"),
+        );
+        candidates.push(
+            self.home
+                .join(".var/app/com.valvesoftware.Steam/.steam/steam/userdata"),
+        );
+
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for dir in candidates {
+            if !dir.is_dir() {
+                continue;
+            }
+            let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if seen.insert(key) {
+                out.push(dir);
+            }
+        }
+        out
     }
 }
 

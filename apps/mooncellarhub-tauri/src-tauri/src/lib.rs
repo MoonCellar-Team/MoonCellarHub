@@ -3,14 +3,14 @@ mod process_manager;
 mod tray;
 mod window_state;
 
-use mooncellarhub_core::launcher_ops::GenerateKind;
+use mooncellarhub_core::launcher_ops::{ArtworkKind, GenerateKind};
 use mooncellarhub_core::model::{
     Launcher, LauncherSetting, NamedPath, PackagesFile, PrefixLists, ReleaseAsset,
     SettingGroup,
 };
 use mooncellarhub_core::{
-    command, detect, faugus_import, http, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, sgdb, shell, store, umu, update, wine, HubPaths, Reporter,
+    command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
+    packages, sgdb, shell, steam_shortcuts, store, umu, update, wine, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -95,11 +95,53 @@ struct SystemInfoDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct LauncherArtworkDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    banner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hero: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtworkUpdateDto {
+    artwork: LauncherArtworkDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_data_url: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SgdbDownloadAllResultDto {
+    artwork: LauncherArtworkDto,
+    downloaded: Vec<ArtworkKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_data_url: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddToSteamResponseDto {
+    result: steam_shortcuts::AddToSteamResult,
+    artwork: LauncherArtworkDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_data_url: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AppStateDto {
     data_dir: String,
     language: String,
     launchers: Vec<Launcher>,
     launcher_icons: HashMap<String, String>,
+    launcher_artwork: HashMap<String, LauncherArtworkDto>,
     launcher_playtime: BTreeMap<String, u64>,
     running_launchers: Vec<process_manager::RunningLauncherDto>,
     settings_catalog: Vec<SettingGroup>,
@@ -117,23 +159,7 @@ struct AppStateDto {
     faugus_sources: Vec<faugus_import::FaugusSource>,
     lutris_sources: Vec<lutris_import::LutrisSource>,
     legacy_hlu: Option<legacy_import::LegacyHluSource>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SgdbGameDto {
-    id: u64,
-    name: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SgdbIconDto {
-    id: u64,
-    url: String,
-    thumb: String,
-    width: u64,
-    height: u64,
+    steam_accounts: Vec<steam_shortcuts::SteamAccount>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,21 +228,17 @@ fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
     Some(format!("data:{mime};base64,{}", b64_encode(&bytes)))
 }
 
-fn percent_encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
+fn collect_launcher_artwork(paths: &HubPaths, name: &str) -> LauncherArtworkDto {
+    let path_str = |kind| {
+        launcher_ops::find_artwork(paths, name, kind).map(|p| p.to_string_lossy().into_owned())
+    };
+    LauncherArtworkDto {
+        icon: path_str(ArtworkKind::Icon),
+        poster: path_str(ArtworkKind::Poster),
+        banner: path_str(ArtworkKind::Banner),
+        hero: path_str(ArtworkKind::Hero),
+        logo: path_str(ArtworkKind::Logo),
     }
-    out
-}
-
-fn icon_dest_for_name(paths: &HubPaths, name: &str) -> std::path::PathBuf {
-    paths.icons().join(format!("{name}.ico"))
 }
 
 fn paths_or_err() -> Result<HubPaths, String> {
@@ -358,11 +380,21 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         };
 
         let mut launcher_icons = HashMap::new();
+        let mut launcher_artwork = HashMap::new();
         for launcher in &launchers {
             if let Some(p) = launcher_ops::find_icon(&paths, &launcher.name) {
                 if let Some(url) = read_icon_data_url(&p) {
                     launcher_icons.insert(launcher.name.clone(), url);
                 }
+            }
+            let art = collect_launcher_artwork(&paths, &launcher.name);
+            if art.icon.is_some()
+                || art.poster.is_some()
+                || art.banner.is_some()
+                || art.hero.is_some()
+                || art.logo.is_some()
+            {
+                launcher_artwork.insert(launcher.name.clone(), art);
             }
         }
 
@@ -373,6 +405,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let faugus_sources = faugus_import::detect_installations(&paths);
         let lutris_sources = lutris_import::detect_installations(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
+        let steam_accounts = steam_shortcuts::list_steam_accounts(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
         let language = mooncellarhub_core::model::normalize_language(&cfg.language).to_string();
         let launcher_playtime = cfg.launcher_playtime;
@@ -382,6 +415,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             language,
             launchers,
             launcher_icons,
+            launcher_artwork,
             launcher_playtime,
             running_launchers,
             settings_catalog,
@@ -399,6 +433,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             faugus_sources,
             lutris_sources,
             legacy_hlu,
+            steam_accounts,
         })
     })
     .await
@@ -438,6 +473,7 @@ async fn save_launcher(
         let name = launcher.name.clone();
         if let Some(prev) = previous_name.as_deref() {
             if prev != name {
+                launcher_ops::rename_all_artwork(&paths, prev, &name);
                 let mut cfg = store::load_app_config(&paths).unwrap_or_default();
                 cfg.rename_recent_launcher(prev, &name);
                 cfg.rename_launcher_playtime(prev, &name);
@@ -1220,68 +1256,66 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn sgdb_search(query: String) -> Result<Vec<SgdbGameDto>, String> {
+async fn sgdb_search(query: String) -> Result<Vec<sgdb::SgdbGame>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let q = query.trim();
-        if q.is_empty() {
-            return Ok(Vec::new());
-        }
         let fetcher = sgdb::IconFetcher::new();
-        let auth = format!("Bearer {}", fetcher.token);
-        let url = format!(
-            "https://www.steamgriddb.com/api/v2/search/autocomplete/{}",
-            percent_encode(q)
-        );
-        let json = http::get_json(&url, Some(&auth)).map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        if let Some(arr) = json["data"].as_array() {
-            for item in arr.iter().take(12) {
-                if let (Some(id), Some(name)) = (item["id"].as_u64(), item["name"].as_str()) {
-                    out.push(SgdbGameDto {
-                        id,
-                        name: name.to_string(),
-                    });
-                }
-            }
-        }
-        Ok(out)
+        fetcher.search_games(&query, 12).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn sgdb_icons(game_id: u64) -> Result<Vec<SgdbIconDto>, String> {
+async fn sgdb_icons(game_id: u64) -> Result<Vec<sgdb::SgdbAsset>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let fetcher = sgdb::IconFetcher::new();
-        let auth = format!("Bearer {}", fetcher.token);
-        let url = format!("https://www.steamgriddb.com/api/v2/icons/game/{game_id}");
-        let json = http::get_json(&url, Some(&auth)).map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        if let Some(arr) = json["data"].as_array() {
-            for item in arr.iter().take(16) {
-                let Some(id) = item["id"].as_u64() else {
-                    continue;
-                };
-                let full = item["url"].as_str().unwrap_or_default();
-                let thumb = item["thumb"].as_str().unwrap_or(full);
-                if full.is_empty() && thumb.is_empty() {
-                    continue;
-                }
-                out.push(SgdbIconDto {
-                    id,
-                    url: if full.is_empty() {
-                        thumb.to_string()
-                    } else {
-                        full.to_string()
-                    },
-                    thumb: thumb.to_string(),
-                    width: item["width"].as_u64().unwrap_or(0),
-                    height: item["height"].as_u64().unwrap_or(0),
-                });
-            }
+        fetcher
+            .list_assets(game_id, ArtworkKind::Icon, 16)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sgdb_assets(game_id: u64, kind: ArtworkKind) -> Result<Vec<sgdb::SgdbAsset>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let fetcher = sgdb::IconFetcher::new();
+        fetcher
+            .list_assets(game_id, kind, 24)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sgdb_download_all_artwork(
+    name: String,
+    game_id: u64,
+    overwrite: bool,
+) -> Result<SgdbDownloadAllResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
         }
-        Ok(out)
+        let paths = paths_or_err()?;
+        let fetcher = sgdb::IconFetcher::new();
+        let downloaded = fetcher
+            .download_all_artwork(&paths, name, game_id, overwrite, &ArtworkKind::ALL)
+            .map_err(|e| e.to_string())?;
+        let artwork = collect_launcher_artwork(&paths, name);
+        let icon_data_url = launcher_ops::find_icon(&paths, name).and_then(|p| read_icon_data_url(&p));
+        Ok(SgdbDownloadAllResultDto {
+            artwork,
+            downloaded,
+            icon_data_url,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1299,23 +1333,8 @@ async fn set_launcher_icon_url(name: String, url: String) -> Result<String, Stri
             .to_string());
         }
         let paths = paths_or_err()?;
-        launcher_ops::remove_icons_for(&paths, name);
-        let dest = icon_dest_for_name(&paths, name);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let out = shell::run(&format!(
-            "curl -sSL --fail --max-time 60 -A \"MoonCellarHub/0.1\" -o \"{}\" \"{}\"",
-            dest.display(),
-            url
-        ));
-        if !out.ok() {
-            return Err(if tray::is_ru() {
-                format!("Не удалось скачать иконку: {}", out.error_line())
-            } else {
-                format!("Failed to download icon: {}", out.error_line())
-            });
-        }
+        let dest = launcher_ops::save_artwork_from_url(&paths, name, ArtworkKind::Icon, &url)
+            .map_err(|e| e.to_string())?;
         read_icon_data_url(&dest).ok_or_else(|| {
             tr(
                 "Icon was downloaded, but could not be read",
@@ -1340,35 +1359,9 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
             .to_string());
         }
         let src = std::path::Path::new(file_path.trim());
-        if !src.is_file() {
-            return Err(if tray::is_ru() {
-                format!("Файл не найден: {}", src.display())
-            } else {
-                format!("File not found: {}", src.display())
-            });
-        }
         let paths = paths_or_err()?;
-        let ext = src
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .filter(|e| launcher_ops::ICON_EXTENSIONS.contains(&e.as_str()))
-            .unwrap_or_else(|| "ico".to_string());
-        let dest = paths.icons().join(format!("{name}.{ext}"));
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let same_file = dest.exists()
-            && std::fs::canonicalize(src).ok() == std::fs::canonicalize(&dest).ok();
-        if !same_file {
-            let tmp = paths.icons().join(format!(".{name}.{ext}.tmp"));
-            std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
-            launcher_ops::remove_icons_for(&paths, name);
-            if let Err(err) = std::fs::rename(&tmp, &dest) {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(err.to_string());
-            }
-        }
+        let dest = launcher_ops::save_artwork_from_file(&paths, name, ArtworkKind::Icon, src)
+            .map_err(|e| e.to_string())?;
         read_icon_data_url(&dest).ok_or_else(|| {
             tr(
                 "File was copied, but could not be read",
@@ -1376,6 +1369,180 @@ async fn set_launcher_icon_file(name: String, file_path: String) -> Result<Strin
             )
             .to_string()
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_launcher_artwork_url(
+    name: String,
+    kind: ArtworkKind,
+    url: String,
+) -> Result<ArtworkUpdateDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
+        }
+        let paths = paths_or_err()?;
+        let dest = launcher_ops::save_artwork_from_url(&paths, name, kind, &url)
+            .map_err(|e| e.to_string())?;
+        let icon_data_url = if kind == ArtworkKind::Icon {
+            read_icon_data_url(&dest)
+        } else {
+            None
+        };
+        Ok(ArtworkUpdateDto {
+            artwork: collect_launcher_artwork(&paths, name),
+            icon_data_url,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_launcher_artwork_file(
+    name: String,
+    kind: ArtworkKind,
+    file_path: String,
+) -> Result<ArtworkUpdateDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
+        }
+        let paths = paths_or_err()?;
+        let src = std::path::Path::new(file_path.trim());
+        let dest = launcher_ops::save_artwork_from_file(&paths, name, kind, src)
+            .map_err(|e| e.to_string())?;
+        let icon_data_url = if kind == ArtworkKind::Icon {
+            read_icon_data_url(&dest)
+        } else {
+            None
+        };
+        Ok(ArtworkUpdateDto {
+            artwork: collect_launcher_artwork(&paths, name),
+            icon_data_url,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn remove_launcher_artwork(
+    name: String,
+    kind: ArtworkKind,
+) -> Result<LauncherArtworkDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(tr(
+                "Enter a launcher name first",
+                "Сначала укажите название лаунчера",
+            )
+            .to_string());
+        }
+        let paths = paths_or_err()?;
+        launcher_ops::remove_artwork_for(&paths, name, kind);
+        Ok(collect_launcher_artwork(&paths, name))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn steam_accounts() -> Result<Vec<steam_shortcuts::SteamAccount>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(steam_shortcuts::list_steam_accounts(&paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn steam_shortcut_status(
+    name: String,
+) -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let Some(launcher) = launchers.iter().find(|l| l.name == name) else {
+            return Ok(Vec::new());
+        };
+        Ok(steam_shortcuts::check_launcher_in_steam(&paths, launcher))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn add_launcher_to_steam(
+    app: AppHandle,
+    name: String,
+    options: steam_shortcuts::AddToSteamOptions,
+) -> Result<AddToSteamResponseDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let idx = launchers
+            .iter()
+            .position(|l| l.name == name)
+            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
+        let sgdb = sgdb::IconFetcher::new();
+        let result = steam_shortcuts::add_launcher_to_steam(
+            &paths,
+            &launchers[idx],
+            &options,
+            &sgdb,
+            &reporter,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(game_id) = result.sgdb_game_id {
+            if launchers[idx].info.sgdb_id != Some(game_id) {
+                launchers[idx].info.sgdb_id = Some(game_id);
+                let _ = store::save_launchers(&paths, &launchers);
+            }
+        }
+        let artwork = collect_launcher_artwork(&paths, &name);
+        let icon_data_url =
+            launcher_ops::find_icon(&paths, &name).and_then(|p| read_icon_data_url(&p));
+        Ok(AddToSteamResponseDto {
+            result,
+            artwork,
+            icon_data_url,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn remove_launcher_from_steam(
+    name: String,
+    account_id: Option<String>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let launcher = launchers
+            .iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
+        steam_shortcuts::remove_launcher_from_steam(&paths, launcher, account_id.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1792,8 +1959,17 @@ pub fn run() {
             copy_to_clipboard,
             sgdb_search,
             sgdb_icons,
+            sgdb_assets,
+            sgdb_download_all_artwork,
             set_launcher_icon_url,
             set_launcher_icon_file,
+            set_launcher_artwork_url,
+            set_launcher_artwork_file,
+            remove_launcher_artwork,
+            steam_accounts,
+            steam_shortcut_status,
+            add_launcher_to_steam,
+            remove_launcher_from_steam,
             preview_command,
             preview_steam_options,
             save_launcher,

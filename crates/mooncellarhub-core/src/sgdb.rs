@@ -1,17 +1,45 @@
-//! SteamGridDB icon lookup used when generating `.desktop` files.
+//! SteamGridDB client for icons, posters, banners, heroes, and logos.
 
 use crate::http;
+use crate::launcher_ops::{self, ArtworkKind};
+use crate::paths::HubPaths;
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Public API key shipped with MoonCellarHub, overridable with `MOONCELLARHUB_SGDB_TOKEN`.
 const DEFAULT_TOKEN: &str = "4b651cdf8aaa440703430ad6c1a318fd";
 const API: &str = "https://www.steamgriddb.com/api/v2";
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbGame {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SgdbAsset {
+    pub id: u64,
+    pub url: String,
+    pub thumb: String,
+    pub width: u64,
+    pub height: u64,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub style: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct IconFetcher {
     pub token: String,
 }
+
+pub type SgdbClient = IconFetcher;
 
 impl Default for IconFetcher {
     fn default() -> Self {
@@ -30,6 +58,126 @@ impl IconFetcher {
 
     fn auth(&self) -> String {
         format!("Bearer {}", self.token)
+    }
+
+    pub fn search_games(&self, query: &str, limit: usize) -> Result<Vec<SgdbGame>> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/search/autocomplete/{}", API, encode(q));
+        let json = http::get_json(&url, Some(&self.auth()))
+            .with_context(|| format!("SteamGridDB search failed for {}", q))?;
+        let mut out = Vec::new();
+        if let Some(arr) = json["data"].as_array() {
+            for item in arr.iter().take(limit) {
+                if let (Some(id), Some(name)) = (item["id"].as_u64(), item["name"].as_str()) {
+                    out.push(SgdbGame {
+                        id,
+                        name: name.to_string(),
+                        verified: item["verified"].as_bool().unwrap_or(false),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_assets(
+        &self,
+        game_id: u64,
+        kind: ArtworkKind,
+        limit: usize,
+    ) -> Result<Vec<SgdbAsset>> {
+        let url = asset_endpoint(game_id, kind);
+        let json = http::get_json(&url, Some(&self.auth()))
+            .with_context(|| format!("SteamGridDB {} list failed for {}", kind.as_str(), game_id))?;
+        let mut out = Vec::new();
+        if let Some(arr) = json["data"].as_array() {
+            for item in arr.iter().take(limit) {
+                let Some(id) = item["id"].as_u64() else {
+                    continue;
+                };
+                let full = item["url"].as_str().unwrap_or_default();
+                let thumb = item["thumb"].as_str().unwrap_or(full);
+                if full.is_empty() && thumb.is_empty() {
+                    continue;
+                }
+                out.push(SgdbAsset {
+                    id,
+                    url: if full.is_empty() {
+                        thumb.to_string()
+                    } else {
+                        full.to_string()
+                    },
+                    thumb: thumb.to_string(),
+                    width: item["width"].as_u64().unwrap_or(0),
+                    height: item["height"].as_u64().unwrap_or(0),
+                    mime: item["mime"].as_str().unwrap_or_default().to_string(),
+                    style: item["style"].as_str().unwrap_or_default().to_string(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Picks the best static artwork URL for `kind`.
+    pub fn best_asset_url(&self, game_id: u64, kind: ArtworkKind) -> Result<Option<String>> {
+        let assets = self.list_assets(game_id, kind, 12)?;
+        let best = assets
+            .iter()
+            .find(|a| !a.mime.eq_ignore_ascii_case("image/webp") || kind != ArtworkKind::Icon)
+            .or_else(|| assets.first());
+        Ok(best.map(|a| {
+            if kind == ArtworkKind::Icon && !a.thumb.is_empty() {
+                a.thumb.clone()
+            } else {
+                a.url.clone()
+            }
+        }))
+    }
+
+    /// Downloads all requested artwork kinds for `launcher_name` from SteamGridDB `game_id`.
+    /// Returns the list of kinds that were downloaded.
+    pub fn download_all_artwork(
+        &self,
+        paths: &HubPaths,
+        launcher_name: &str,
+        game_id: u64,
+        overwrite: bool,
+        kinds: &[ArtworkKind],
+    ) -> Result<Vec<ArtworkKind>> {
+        let mut downloaded = Vec::new();
+        let mut first_err: Option<anyhow::Error> = None;
+        for &kind in kinds {
+            if !overwrite && launcher_ops::find_artwork(paths, launcher_name, kind).is_some() {
+                continue;
+            }
+            match self.best_asset_url(game_id, kind) {
+                Ok(Some(url)) => {
+                    match launcher_ops::save_artwork_from_url(paths, launcher_name, kind, &url) {
+                        Ok(_) => downloaded.push(kind),
+                        Err(err) => {
+                            if first_err.is_none() {
+                                first_err = Some(err);
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            }
+        }
+        if downloaded.is_empty() {
+            if let Some(err) = first_err {
+                return Err(err);
+            }
+        }
+        Ok(downloaded)
     }
 
     pub fn search_game_id(&self, name: &str) -> Result<Option<u64>> {
@@ -62,22 +210,24 @@ impl IconFetcher {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        curl_into(&url, dest)?;
+        http::download_file(&url, dest)?;
         Ok(true)
     }
 }
 
-/// Icon downloads are small; a plain curl with `--output` is enough.
-fn curl_into(url: &str, dest: &Path) -> Result<()> {
-    let out = crate::shell::run(&format!(
-        "curl -sSL --fail --max-time 60 -A \"MoonCellarHub/0.1\" -o \"{}\" \"{}\"",
-        dest.display(),
-        url
-    ));
-    if out.ok() {
-        Ok(())
-    } else {
-        anyhow::bail!("icon download failed: {}", out.error_line())
+fn asset_endpoint(game_id: u64, kind: ArtworkKind) -> String {
+    match kind {
+        ArtworkKind::Icon => format!("{}/icons/game/{}", API, game_id),
+        ArtworkKind::Poster => format!(
+            "{}/grids/game/{}?dimensions=600x900,342x482,660x930&types=static",
+            API, game_id
+        ),
+        ArtworkKind::Banner => format!(
+            "{}/grids/game/{}?dimensions=920x430,460x215&types=static",
+            API, game_id
+        ),
+        ArtworkKind::Hero => format!("{}/heroes/game/{}?types=static", API, game_id),
+        ArtworkKind::Logo => format!("{}/logos/game/{}?types=static", API, game_id),
     }
 }
 

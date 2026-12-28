@@ -32,6 +32,7 @@ import type {
   AppState,
   ForceKillSummary,
   Launcher,
+  LauncherArtwork,
   LegendGame,
   LegendaryInstallResult,
   PlaytimeUpdatedEvent,
@@ -47,6 +48,7 @@ const EMPTY_STATE: AppState = {
   language: "en",
   launchers: [],
   launcherIcons: {},
+  launcherArtwork: {},
   launcherPlaytime: {},
   runningLaunchers: [],
   settingsCatalog: [],
@@ -111,6 +113,7 @@ const EMPTY_STATE: AppState = {
   faugusSources: [],
   lutrisSources: [],
   legacyHlu: null,
+  steamAccounts: [],
 };
 
 function newLauncherDraft(): Launcher {
@@ -134,6 +137,44 @@ export function App() {
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
+  const [artworkRev, setArtworkRev] = useState(0);
+
+  const handleArtworkUpdated = useCallback(
+    (
+      name: string,
+      artwork: LauncherArtwork,
+      iconDataUrl?: string | null,
+      sgdbGameId?: number | null,
+    ) => {
+      setArtworkRev((r) => r + 1);
+      setState((prev) => {
+        const nextIcons = { ...prev.launcherIcons };
+        if (iconDataUrl === "") {
+          delete nextIcons[name];
+        } else if (iconDataUrl) {
+          nextIcons[name] = iconDataUrl;
+        }
+        const nextLaunchers =
+          typeof sgdbGameId === "number"
+            ? prev.launchers.map((l) =>
+                l.name === name ? { ...l, info: { ...l.info, sgdbId: sgdbGameId } } : l,
+              )
+            : prev.launchers;
+        return {
+          ...prev,
+          launchers: nextLaunchers,
+          launcherIcons: nextIcons,
+          launcherArtwork: { ...prev.launcherArtwork, [name]: artwork },
+        };
+      });
+      if (typeof sgdbGameId === "number") {
+        setDraft((prev) =>
+          prev.name.trim() === name ? { ...prev, info: { ...prev.info, sgdbId: sgdbGameId } } : prev,
+        );
+      }
+    },
+    [],
+  );
 
   const tabs = [
     t("tab.launchers"),
@@ -583,8 +624,11 @@ export function App() {
         <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
+          launcherArtwork={state.launcherArtwork}
+          artworkRev={artworkRev}
           launcherPlaytime={state.launcherPlaytime}
           runningLaunchers={state.runningLaunchers}
+          steamAccounts={state.steamAccounts}
           faugusSources={state.faugusSources}
           lutrisSources={state.lutrisSources}
           legacyHlu={state.legacyHlu}
@@ -617,6 +661,7 @@ export function App() {
           onImportLegacy={async (options) => {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });
           }}
+          onArtworkUpdated={handleArtworkUpdated}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />
@@ -627,6 +672,12 @@ export function App() {
           draft={draft}
           previousName={editingName}
           iconSrc={state.launcherIcons[draft.name] ?? (editingName ? state.launcherIcons[editingName] : undefined)}
+          artwork={
+            state.launcherArtwork[draft.name] ??
+            (editingName ? state.launcherArtwork[editingName] : undefined)
+          }
+          artworkRev={artworkRev}
+          steamAccounts={state.steamAccounts}
           catalog={state.settingsCatalog}
           prefixes={state.prefixes}
           runners={state.runners}
@@ -643,12 +694,7 @@ export function App() {
           }}
           onCancel={() => setTab(0)}
           onCopy={copyText}
-          onIconUpdated={(name, dataUrl) => {
-            setState((prev) => ({
-              ...prev,
-              launcherIcons: { ...prev.launcherIcons, [name]: dataUrl },
-            }));
-          }}
+          onArtworkUpdated={handleArtworkUpdated}
           onNotify={(title, text) => pushToast(title, text)}
         />
       )}

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
+import { SteamExportModal } from "../components/SteamExportModal";
 import { useI18n } from "../lib/i18n";
+import { artworkSrc } from "../lib/tauri";
 import {
   Box,
   Button,
   Icon,
   Input,
   Modal,
+  Segmented,
   StatusBadge,
   ToggleSwitch,
 } from "../mooncellar-ui";
@@ -14,12 +17,28 @@ import type {
   FaugusImportOptions,
   FaugusSource,
   Launcher,
+  LauncherArtwork,
   LegacyHluSource,
   LegacyImportOptions,
   LutrisImportOptions,
   LutrisSource,
   RunningLauncher,
+  SteamAccount,
 } from "../types";
+
+type LaunchersViewMode = "list" | "posters" | "banners";
+const VIEW_MODES: LaunchersViewMode[] = ["list", "posters", "banners"];
+const VIEW_STORAGE_KEY = "mooncellarhub.launchersView";
+
+function loadViewMode(): LaunchersViewMode {
+  try {
+    const raw = window.localStorage.getItem(VIEW_STORAGE_KEY);
+    if (raw === "list" || raw === "posters" || raw === "banners") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "list";
+}
 
 function formatPlaytime(
   totalSeconds: number,
@@ -52,8 +71,11 @@ function formatPlaytime(
 export function LaunchersPage({
   launchers,
   launcherIcons,
+  launcherArtwork,
+  artworkRev,
   launcherPlaytime,
   runningLaunchers,
+  steamAccounts,
   faugusSources,
   lutrisSources,
   legacyHlu,
@@ -68,13 +90,17 @@ export function LaunchersPage({
   onImportFaugus,
   onImportLutris,
   onImportLegacy,
+  onArtworkUpdated,
   onCopy,
   onNotify,
 }: {
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
+  launcherArtwork: Record<string, LauncherArtwork>;
+  artworkRev: number;
   launcherPlaytime: Record<string, number>;
   runningLaunchers: RunningLauncher[];
+  steamAccounts: SteamAccount[];
   faugusSources: FaugusSource[];
   lutrisSources: LutrisSource[];
   legacyHlu: LegacyHluSource | null;
@@ -89,12 +115,20 @@ export function LaunchersPage({
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLutris: (options: LutrisImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
+  onArtworkUpdated: (
+    name: string,
+    artwork: LauncherArtwork,
+    iconDataUrl?: string | null,
+    sgdbGameId?: number | null,
+  ) => void;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<LaunchersViewMode>(loadViewMode);
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
+  const [steamTarget, setSteamTarget] = useState<Launcher | null>(null);
   const [delScripts, setDelScripts] = useState(true);
   const [delDesktop, setDelDesktop] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
@@ -103,6 +137,16 @@ export function LaunchersPage({
   const [openInfoName, setOpenInfoName] = useState<string | null>(null);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
   const toolbarRef = useRef<HTMLDivElement>(null);
+
+  const changeViewMode = (idx: number) => {
+    const next = VIEW_MODES[idx] ?? "list";
+    setViewMode(next);
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const runningByName = useMemo(() => {
     const map = new Map<string, RunningLauncher>();
@@ -299,12 +343,204 @@ export function LaunchersPage({
           placeholder={t("launchers.searchPlaceholder")}
         />
 
+        <div className="mc-row mc-row--between">
+          <span className="mc-caption">
+            {t("launchers.countLabel", { count: filtered.length })}
+          </span>
+          <Segmented
+            items={[
+              t("launchers.viewList"),
+              t("launchers.viewPosters"),
+              t("launchers.viewBanners"),
+            ]}
+            current={Math.max(0, VIEW_MODES.indexOf(viewMode))}
+            onChange={changeViewMode}
+          />
+        </div>
+
         {filtered.length === 0 ? (
           <p className="mc-caption">
             {launchers.length === 0
               ? t("launchers.empty")
               : t("launchers.emptyFilter")}
           </p>
+        ) : viewMode === "posters" ? (
+          <div className="mch-poster-grid">
+            {filtered.map((launcher) => {
+              const art = launcherArtwork[launcher.name];
+              const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+              const posterSrc =
+                artworkSrc(art?.poster, artworkRev) || artworkSrc(art?.banner, artworkRev);
+              const running = runningByName.get(launcher.name);
+              const totalPlaytimeSeconds = running
+                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                : (launcherPlaytime[launcher.name] ?? 0);
+              return (
+                <div
+                  key={launcher.name}
+                  className={`mch-poster-card${running ? " mch-poster-card--running" : ""}`}
+                >
+                  <div className="mch-poster-card__media">
+                    {posterSrc ? (
+                      <img src={posterSrc} alt="" draggable={false} />
+                    ) : iconSrc ? (
+                      <div className="mch-poster-card__fallback">
+                        <img className="mch-icon-thumb mch-icon-thumb--lg" src={iconSrc} alt="" draggable={false} />
+                      </div>
+                    ) : (
+                      <div className="mch-poster-card__fallback">
+                        <div className="mch-icon-thumb mch-icon-thumb--lg">HUB</div>
+                      </div>
+                    )}
+                    <div className="mch-poster-card__badges">
+                      {running && (
+                        <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                          {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                        </StatusBadge>
+                      )}
+                      <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
+                    </div>
+                  </div>
+                  <div className="mch-poster-card__body">
+                    <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
+                      {launcher.name}
+                    </span>
+                    <div className="mch-launcher-meta">
+                      {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
+                      <span
+                        className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
+                        title={t("launchers.playtimeTitle")}
+                      >
+                        <Icon name="clock" size={12} />
+                        {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                      </span>
+                    </div>
+                    <div className="mch-card-actions">
+                      {running ? (
+                        <Button kind="danger" onClick={() => onStop(launcher.name)}>
+                          <Icon name="stop" size={14} />
+                          {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
+                        </Button>
+                      ) : (
+                        <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
+                          <Icon name="play" size={14} />
+                          {t("launchers.run")}
+                        </Button>
+                      )}
+                      <Button onClick={() => onEdit(launcher)} disabled={busy}>
+                        {t("launchers.edit")}
+                      </Button>
+                      <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
+                        Steam
+                      </Button>
+                      <Button
+                        kind="danger"
+                        onClick={() => {
+                          setDeleteTarget(launcher);
+                          setDelScripts(true);
+                          setDelDesktop(true);
+                        }}
+                        disabled={busy}
+                      >
+                        {t("common.delete")}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : viewMode === "banners" ? (
+          <div className="mch-banner-grid">
+            {filtered.map((launcher) => {
+              const art = launcherArtwork[launcher.name];
+              const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+              const bannerSrc =
+                artworkSrc(art?.banner, artworkRev) ||
+                artworkSrc(art?.hero, artworkRev) ||
+                artworkSrc(art?.poster, artworkRev);
+              const running = runningByName.get(launcher.name);
+              const totalPlaytimeSeconds = running
+                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                : (launcherPlaytime[launcher.name] ?? 0);
+              return (
+                <div
+                  key={launcher.name}
+                  className={`mch-banner-card${running ? " mch-banner-card--running" : ""}`}
+                >
+                  <div className="mch-banner-card__media">
+                    {bannerSrc ? (
+                      <img src={bannerSrc} alt="" draggable={false} />
+                    ) : (
+                      <div className="mch-banner-card__fallback" />
+                    )}
+                    <div className="mch-banner-card__scrim" />
+                    <div className="mch-banner-card__overlay">
+                      {iconSrc ? (
+                        <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
+                      ) : (
+                        <div className="mch-icon-thumb">HUB</div>
+                      )}
+                      <div className="mch-list-row__main">
+                        <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
+                          {launcher.name}
+                        </span>
+                        <div className="mch-launcher-meta">
+                          {running && (
+                            <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                              {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                            </StatusBadge>
+                          )}
+                          <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
+                          {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
+                          <span
+                            className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
+                            title={t("launchers.playtimeTitle")}
+                          >
+                            <Icon name="clock" size={12} />
+                            {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mch-banner-card__footer">
+                    {running ? (
+                      <Button kind="danger" onClick={() => onStop(launcher.name)}>
+                        <Icon name="stop" size={14} />
+                        {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
+                      </Button>
+                    ) : (
+                      <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
+                        <Icon name="play" size={14} />
+                        {t("launchers.run")}
+                      </Button>
+                    )}
+                    <Button onClick={() => onEdit(launcher)} disabled={busy}>
+                      {t("launchers.edit")}
+                    </Button>
+                    <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
+                      Steam
+                    </Button>
+                    <Button onClick={() => onGenerate("all", launcher.name)} disabled={busy}>
+                      {t("launchers.build")}
+                    </Button>
+                    <Button
+                      kind="danger"
+                      onClick={() => {
+                        setDeleteTarget(launcher);
+                        setDelScripts(true);
+                        setDelDesktop(true);
+                      }}
+                      disabled={busy}
+                    >
+                      {t("common.delete")}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="mch-list">
             {filtered.map((launcher) => {
@@ -414,6 +650,9 @@ export function LaunchersPage({
                     <Button onClick={() => onEdit(launcher)} disabled={busy}>
                       {t("launchers.edit")}
                     </Button>
+                    <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
+                      Steam
+                    </Button>
                     <Button onClick={() => onGenerate("all", launcher.name)} disabled={busy}>
                       {t("launchers.build")}
                     </Button>
@@ -484,6 +723,17 @@ export function LaunchersPage({
         onImportFaugus={onImportFaugus}
         onImportLutris={onImportLutris}
         onImportLegacy={onImportLegacy}
+        onNotify={onNotify}
+      />
+
+      <SteamExportModal
+        open={Boolean(steamTarget)}
+        launcher={steamTarget}
+        artwork={steamTarget ? launcherArtwork[steamTarget.name] : undefined}
+        artworkRev={artworkRev}
+        steamAccounts={steamAccounts}
+        onClose={() => setSteamTarget(null)}
+        onArtworkUpdated={onArtworkUpdated}
         onNotify={onNotify}
       />
     </>

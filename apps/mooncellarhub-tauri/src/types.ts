@@ -27,6 +27,7 @@ export interface LauncherInfo {
   runtime?: string;
   preLaunch?: string;
   postLaunch?: string;
+  sgdbId?: number;
 }
 
 export interface LauncherSetting {
@@ -339,6 +340,7 @@ export interface AppState {
   language?: string;
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
+  launcherArtwork: Record<string, LauncherArtwork>;
   launcherPlaytime: Record<string, number>;
   runningLaunchers: RunningLauncher[];
   settingsCatalog: SettingGroup[];
@@ -356,6 +358,7 @@ export interface AppState {
   faugusSources: FaugusSource[];
   lutrisSources: LutrisSource[];
   legacyHlu: LegacyHluSource | null;
+  steamAccounts: SteamAccount[];
 }
 
 export interface ReleaseAsset {
@@ -388,6 +391,7 @@ export interface TrayStatus {
 export interface SgdbGame {
   id: number;
   name: string;
+  verified?: boolean;
 }
 
 export interface SgdbIcon {
@@ -396,6 +400,67 @@ export interface SgdbIcon {
   thumb: string;
   width: number;
   height: number;
+  mime?: string;
+  style?: string;
+}
+
+export type ArtworkKind = "icon" | "poster" | "banner" | "hero" | "logo";
+
+export interface LauncherArtwork {
+  icon?: string;
+  poster?: string;
+  banner?: string;
+  hero?: string;
+  logo?: string;
+}
+
+export interface ArtworkUpdateResult {
+  artwork: LauncherArtwork;
+  iconDataUrl?: string | null;
+}
+
+export interface SgdbDownloadAllResult {
+  artwork: LauncherArtwork;
+  downloaded: ArtworkKind[];
+  iconDataUrl?: string;
+}
+
+export interface SteamAccount {
+  id: string;
+  personaName?: string | null;
+  accountName?: string | null;
+  mostRecent: boolean;
+  userdataDir: string;
+  isFlatpak: boolean;
+}
+
+export interface SteamShortcutStatus {
+  accountId: string;
+  appId: number;
+  present: boolean;
+}
+
+export interface AddToSteamOptions {
+  accountId?: string;
+  downloadSgdb: boolean;
+  overwriteArtwork: boolean;
+  sgdbGameId?: number;
+}
+
+export interface AddToSteamResult {
+  accountId: string;
+  accountLabel: string;
+  appId: number;
+  updatedExisting: boolean;
+  sgdbGameId?: number | null;
+  installedArtworks: ArtworkKind[];
+  downloadedArtworks: ArtworkKind[];
+}
+
+export interface AddToSteamResponse {
+  result: AddToSteamResult;
+  artwork: LauncherArtwork;
+  iconDataUrl?: string | null;
 }
 
 export function isSettingInputBased(def: SettingDef): boolean {

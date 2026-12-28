@@ -134,6 +134,14 @@ pub struct LauncherInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub post_launch: Option<String>,
+    /// Optional SteamGridDB game ID remembered for artwork downloads and Steam export.
+    #[serde(
+        default,
+        rename = "sgdbId",
+        alias = "sgdb_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sgdb_id: Option<u64>,
 }
 
 impl LauncherInfo {

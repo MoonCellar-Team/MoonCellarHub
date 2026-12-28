@@ -6,6 +6,7 @@ use crate::paths::HubPaths;
 use crate::sgdb::IconFetcher;
 use crate::Reporter;
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -55,13 +56,62 @@ pub fn icon_path(paths: &HubPaths, launcher: &Launcher) -> PathBuf {
 }
 
 pub const ICON_EXTENSIONS: [&str; 6] = ["ico", "png", "svg", "jpg", "jpeg", "webp"];
+pub const ARTWORK_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "ico", "svg"];
 
-/// Finds an existing cached icon for `launcher_name` regardless of extension
-/// (`.ico` first for backwards compatibility with `hlu-js`, then `.png`, `.svg`, etc.).
-pub fn find_icon(paths: &HubPaths, launcher_name: &str) -> Option<PathBuf> {
-    let icons_dir = paths.icons();
-    for ext in ICON_EXTENSIONS {
-        let candidate = icons_dir.join(format!("{}.{}", launcher_name, ext));
+/// Supported launcher artwork slots (local cache + SteamGridDB + Steam grid).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtworkKind {
+    Icon,
+    Poster,
+    Banner,
+    Hero,
+    Logo,
+}
+
+impl ArtworkKind {
+    pub const ALL: [ArtworkKind; 5] = [
+        ArtworkKind::Icon,
+        ArtworkKind::Poster,
+        ArtworkKind::Banner,
+        ArtworkKind::Hero,
+        ArtworkKind::Logo,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArtworkKind::Icon => "icon",
+            ArtworkKind::Poster => "poster",
+            ArtworkKind::Banner => "banner",
+            ArtworkKind::Hero => "hero",
+            ArtworkKind::Logo => "logo",
+        }
+    }
+
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            ArtworkKind::Icon => &ICON_EXTENSIONS,
+            _ => &ARTWORK_EXTENSIONS,
+        }
+    }
+}
+
+/// Directory where a given artwork kind is stored.
+pub fn artwork_dir(paths: &HubPaths, kind: ArtworkKind) -> PathBuf {
+    match kind {
+        ArtworkKind::Icon => paths.icons(),
+        ArtworkKind::Poster => paths.posters(),
+        ArtworkKind::Banner => paths.banners(),
+        ArtworkKind::Hero => paths.heroes(),
+        ArtworkKind::Logo => paths.logos(),
+    }
+}
+
+/// Finds an existing cached artwork file for `launcher_name` and `kind`.
+pub fn find_artwork(paths: &HubPaths, launcher_name: &str, kind: ArtworkKind) -> Option<PathBuf> {
+    let dir = artwork_dir(paths, kind);
+    for ext in kind.extensions() {
+        let candidate = dir.join(format!("{}.{}", launcher_name, ext));
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -69,15 +119,166 @@ pub fn find_icon(paths: &HubPaths, launcher_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Removes any previously cached icons for `launcher_name` across all known extensions.
-pub fn remove_icons_for(paths: &HubPaths, launcher_name: &str) {
-    let icons_dir = paths.icons();
-    for ext in ICON_EXTENSIONS {
-        let candidate = icons_dir.join(format!("{}.{}", launcher_name, ext));
+/// Removes any cached artwork files for `launcher_name` and `kind`.
+pub fn remove_artwork_for(paths: &HubPaths, launcher_name: &str, kind: ArtworkKind) {
+    let dir = artwork_dir(paths, kind);
+    for ext in kind.extensions() {
+        let candidate = dir.join(format!("{}.{}", launcher_name, ext));
         if candidate.is_file() {
             fs::remove_file(candidate).ok();
         }
     }
+}
+
+/// Removes all artwork slots (icon, poster, banner, hero, logo) for `launcher_name`.
+pub fn remove_all_artwork_for(paths: &HubPaths, launcher_name: &str) {
+    for kind in ArtworkKind::ALL {
+        remove_artwork_for(paths, launcher_name, kind);
+    }
+}
+
+/// Renames all cached artwork files when a launcher is renamed.
+pub fn rename_all_artwork(paths: &HubPaths, old_name: &str, new_name: &str) {
+    if old_name.is_empty() || new_name.is_empty() || old_name == new_name {
+        return;
+    }
+    for kind in ArtworkKind::ALL {
+        if find_artwork(paths, new_name, kind).is_some() {
+            remove_artwork_for(paths, old_name, kind);
+            continue;
+        }
+        let dir = artwork_dir(paths, kind);
+        for ext in kind.extensions() {
+            let old_path = dir.join(format!("{}.{}", old_name, ext));
+            if old_path.is_file() {
+                let new_path = dir.join(format!("{}.{}", new_name, ext));
+                let _ = fs::rename(old_path, new_path);
+            }
+        }
+    }
+}
+
+/// Sniffs a file extension from image magic bytes.
+pub fn sniff_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8") {
+        Some("jpg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"\x00\x00\x01\x00") {
+        Some("ico")
+    } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
+        Some("svg")
+    } else {
+        None
+    }
+}
+
+fn url_extension(url: &str) -> Option<String> {
+    let clean = url.split('?').next().unwrap_or(url);
+    let clean = clean.split('#').next().unwrap_or(clean);
+    let ext = Path::new(clean)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())?;
+    if ARTWORK_EXTENSIONS.contains(&ext.as_str()) {
+        Some(ext)
+    } else {
+        None
+    }
+}
+
+/// Copies a local image file into the launcher's artwork slot atomically.
+pub fn save_artwork_from_file(
+    paths: &HubPaths,
+    launcher_name: &str,
+    kind: ArtworkKind,
+    src: &Path,
+) -> Result<PathBuf> {
+    let name = launcher_name.trim();
+    if name.is_empty() {
+        anyhow::bail!("launcher name is empty");
+    }
+    if !src.is_file() {
+        anyhow::bail!("file not found: {}", src.display());
+    }
+    let dir = artwork_dir(paths, kind);
+    fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+
+    let default_ext = if kind == ArtworkKind::Icon { "ico" } else { "png" };
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .filter(|e| ARTWORK_EXTENSIONS.contains(&e.as_str()))
+        .or_else(|| {
+            fs::read(src)
+                .ok()
+                .and_then(|b| sniff_image_extension(&b).map(str::to_string))
+        })
+        .unwrap_or_else(|| default_ext.to_string());
+
+    let dest = dir.join(format!("{}.{}", name, ext));
+    let same_file =
+        dest.exists() && fs::canonicalize(src).ok() == fs::canonicalize(&dest).ok();
+    if !same_file {
+        let tmp = dir.join(format!(".{}.{}.tmp", name, ext));
+        fs::copy(src, &tmp).with_context(|| format!("cannot copy {}", src.display()))?;
+        remove_artwork_for(paths, name, kind);
+        if let Err(err) = fs::rename(&tmp, &dest) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err).with_context(|| format!("cannot save {}", dest.display()));
+        }
+    }
+    Ok(dest)
+}
+
+/// Downloads an image from `url` into the launcher's artwork slot atomically.
+pub fn save_artwork_from_url(
+    paths: &HubPaths,
+    launcher_name: &str,
+    kind: ArtworkKind,
+    url: &str,
+) -> Result<PathBuf> {
+    let name = launcher_name.trim();
+    if name.is_empty() {
+        anyhow::bail!("launcher name is empty");
+    }
+    let dir = artwork_dir(paths, kind);
+    fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+
+    let tmp = dir.join(format!(".{}.{}.dl.tmp", name, kind.as_str()));
+    crate::http::download_file(url, &tmp)?;
+    let bytes = fs::read(&tmp).with_context(|| format!("cannot read {}", tmp.display()))?;
+    if bytes.is_empty() {
+        let _ = fs::remove_file(&tmp);
+        anyhow::bail!("downloaded artwork is empty");
+    }
+    let default_ext = if kind == ArtworkKind::Icon { "ico" } else { "png" };
+    let ext = sniff_image_extension(&bytes)
+        .map(str::to_string)
+        .or_else(|| url_extension(url))
+        .unwrap_or_else(|| default_ext.to_string());
+
+    let dest = dir.join(format!("{}.{}", name, ext));
+    remove_artwork_for(paths, name, kind);
+    if let Err(err) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("cannot save {}", dest.display()));
+    }
+    Ok(dest)
+}
+
+/// Finds an existing cached icon for `launcher_name` regardless of extension
+/// (`.ico` first for backwards compatibility with `hlu-js`, then `.png`, `.svg`, etc.).
+pub fn find_icon(paths: &HubPaths, launcher_name: &str) -> Option<PathBuf> {
+    find_artwork(paths, launcher_name, ArtworkKind::Icon)
+}
+
+/// Removes any previously cached icons for `launcher_name` across all known extensions.
+pub fn remove_icons_for(paths: &HubPaths, launcher_name: &str) {
+    remove_artwork_for(paths, launcher_name, ArtworkKind::Icon);
 }
 
 pub fn script_text(paths: &HubPaths, launcher: &Launcher) -> String {

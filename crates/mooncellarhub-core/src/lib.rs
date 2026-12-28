@@ -18,6 +18,7 @@ pub mod paths;
 pub mod settings;
 pub mod sgdb;
 pub mod shell;
+pub mod steam_shortcuts;
 pub mod store;
 pub mod umu;
 pub mod update;

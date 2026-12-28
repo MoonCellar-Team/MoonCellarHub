@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { SgdbModal } from "../components/SgdbModal";
+import { SteamExportModal } from "../components/SteamExportModal";
 import { useI18n } from "../lib/i18n";
-import { invokeOrFallback } from "../lib/tauri";
+import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
   Input,
   Modal,
-  Scrollbar,
   SectionTitle,
   Segmented,
   Select,
@@ -21,13 +22,15 @@ import {
   isSettingAllowedFor,
   isSettingInputBased,
   parseMarkup,
+  type ArtworkKind,
+  type ArtworkUpdateResult,
   type CompatTool,
   type Launcher,
+  type LauncherArtwork,
   type PrefixLists,
   type RetroCore,
   type SettingGroup,
-  type SgdbGame,
-  type SgdbIcon,
+  type SteamAccount,
   type UmuDatabaseEntry,
 } from "../types";
 
@@ -62,6 +65,9 @@ export function EditorPage({
   draft,
   previousName,
   iconSrc,
+  artwork,
+  artworkRev,
+  steamAccounts,
   catalog,
   prefixes,
   runners,
@@ -72,12 +78,15 @@ export function EditorPage({
   onSave,
   onCancel,
   onCopy,
-  onIconUpdated,
+  onArtworkUpdated,
   onNotify,
 }: {
   draft: Launcher;
   previousName: string | null;
   iconSrc?: string;
+  artwork?: LauncherArtwork;
+  artworkRev: number;
+  steamAccounts: SteamAccount[];
   catalog: SettingGroup[];
   prefixes: PrefixLists;
   runners: PrefixLists;
@@ -88,7 +97,12 @@ export function EditorPage({
   onSave: () => void;
   onCancel: () => void;
   onCopy: (text: string) => void;
-  onIconUpdated: (name: string, dataUrl: string) => void;
+  onArtworkUpdated: (
+    name: string,
+    artwork: LauncherArtwork,
+    iconDataUrl?: string | null,
+    sgdbGameId?: number | null,
+  ) => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
@@ -96,14 +110,13 @@ export function EditorPage({
   const [filter, setFilter] = useState("");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [localIconPath, setLocalIconPath] = useState("");
+  const [localPosterPath, setLocalPosterPath] = useState("");
+  const [localBannerPath, setLocalBannerPath] = useState("");
 
-  // SteamGridDB picker modal state
+  // SteamGridDB & Steam export modals
   const [sgdbOpen, setSgdbOpen] = useState(false);
-  const [sgdbQuery, setSgdbQuery] = useState("");
-  const [sgdbGames, setSgdbGames] = useState<SgdbGame[]>([]);
-  const [sgdbSelectedGame, setSgdbSelectedGame] = useState<SgdbGame | null>(null);
-  const [sgdbIcons, setSgdbIcons] = useState<SgdbIcon[]>([]);
-  const [sgdbLoading, setSgdbLoading] = useState(false);
+  const [sgdbKind, setSgdbKind] = useState<ArtworkKind>("poster");
+  const [steamExportOpen, setSteamExportOpen] = useState(false);
 
   const [umuDbOpen, setUmuDbOpen] = useState(false);
   const [umuDbQuery, setUmuDbQuery] = useState("");
@@ -235,90 +248,50 @@ export function EditorPage({
     }
   };
 
-  const applyLocalIcon = async () => {
+  const applyLocalArtwork = async (kind: ArtworkKind, rawPath: string) => {
     if (!draft.name.trim()) {
       onNotify(t("editor.iconToastTitle"), t("editor.iconEnterNameFirst"));
       return;
     }
+    const filePath = rawPath.trim();
+    if (!filePath) return;
+    const name = draft.name.trim();
     try {
-      const dataUrl = await invokeOrFallback<string>(
-        "set_launcher_icon_file",
-        { name: draft.name.trim(), filePath: localIconPath.trim() },
-        () => "",
+      const updated = await invokeOrFallback<ArtworkUpdateResult>(
+        "set_launcher_artwork_file",
+        { name, kind, filePath },
+        () => ({ artwork: {} }),
       );
-      if (dataUrl) {
-        onIconUpdated(draft.name.trim(), dataUrl);
-        onNotify(t("editor.iconSetTitle"), t("editor.iconCopiedFrom", { path: localIconPath.trim() }));
-      }
+      onArtworkUpdated(name, updated.artwork, updated.iconDataUrl);
+      onNotify(t("artwork.toastTitle"), t("editor.iconCopiedFrom", { path: filePath }));
     } catch (err) {
-      onNotify(t("editor.iconErrorTitle"), String(err));
+      onNotify(t("artwork.errorTitle"), String(err));
     }
   };
 
-  const searchSgdb = async (q: string) => {
-    if (!q.trim()) return;
-    setSgdbLoading(true);
-    setSgdbSelectedGame(null);
-    setSgdbIcons([]);
+  const clearArtwork = async (kind: ArtworkKind) => {
+    const name = draft.name.trim();
+    if (!name) return;
     try {
-      const games = await invokeOrFallback<SgdbGame[]>("sgdb_search", { query: q.trim() }, () => []);
-      setSgdbGames(games);
-      if (games.length === 0) {
-        onNotify("SteamGridDB", t("editor.sgdbNoGames"));
-      }
+      const nextArt = await invokeOrFallback<LauncherArtwork>(
+        "remove_launcher_artwork",
+        { name, kind },
+        () => ({}),
+      );
+      onArtworkUpdated(name, nextArt, kind === "icon" ? "" : undefined);
     } catch (err) {
-      onNotify(t("editor.sgdbErrorTitle"), String(err));
-    } finally {
-      setSgdbLoading(false);
+      onNotify(t("artwork.errorTitle"), String(err));
     }
   };
 
-  const loadSgdbIcons = async (game: SgdbGame) => {
-    setSgdbSelectedGame(game);
-    setSgdbLoading(true);
-    try {
-      const icons = await invokeOrFallback<SgdbIcon[]>(
-        "sgdb_icons",
-        { gameId: game.id },
-        () => [],
-      );
-      setSgdbIcons(icons);
-      if (icons.length === 0) {
-        onNotify("SteamGridDB", t("editor.sgdbNoIcons", { name: game.name }));
-      }
-    } catch (err) {
-      onNotify(t("editor.sgdbErrorTitle"), String(err));
-    } finally {
-      setSgdbLoading(false);
-    }
+  const openSgdbPicker = (kind: ArtworkKind) => {
+    setSgdbKind(kind);
+    setSgdbOpen(true);
   };
 
-  const pickSgdbIcon = async (icon: SgdbIcon) => {
-    if (!draft.name.trim()) {
-      onNotify(t("editor.iconToastTitle"), t("editor.iconEnterNameFirst"));
-      return;
-    }
-    setSgdbLoading(true);
-    try {
-      const dataUrl = await invokeOrFallback<string>(
-        "set_launcher_icon_url",
-        { name: draft.name.trim(), url: icon.thumb || icon.url },
-        () => "",
-      );
-      if (dataUrl) {
-        onIconUpdated(draft.name.trim(), dataUrl);
-        onNotify(
-          t("editor.iconSetTitle"),
-          t("editor.sgdbDownloadedFor", { name: draft.name.trim() }),
-        );
-        setSgdbOpen(false);
-      }
-    } catch (err) {
-      onNotify(t("editor.iconDownloadErrorTitle"), String(err));
-    } finally {
-      setSgdbLoading(false);
-    }
-  };
+  const resolvedIconSrc = iconSrc || artworkSrc(artwork?.icon, artworkRev);
+  const resolvedPosterSrc = artworkSrc(artwork?.poster, artworkRev);
+  const resolvedBannerSrc = artworkSrc(artwork?.banner, artworkRev);
 
   const searchUmuDb = async (query: string, forceRefresh = false) => {
     setUmuDbLoading(true);
@@ -397,37 +370,144 @@ export function EditorPage({
           </div>
         </div>
 
-        <SectionTitle>{t("editor.iconSection")}</SectionTitle>
-        <div className="mc-row">
-          {iconSrc ? (
-            <img className="mch-icon-thumb mch-icon-thumb--lg" src={iconSrc} alt="" draggable={false} />
-          ) : (
-            <div className="mch-icon-thumb mch-icon-thumb--lg">HUB</div>
-          )}
-          <Input
-            value={localIconPath}
-            onChange={setLocalIconPath}
-            placeholder={t("editor.iconPathPlaceholder")}
-          />
-          <Button onClick={applyLocalIcon} disabled={busy || !localIconPath.trim() || !draft.name.trim()}>
-            {t("editor.iconFromFile")}
-          </Button>
-          <Button
-            kind="accent"
-            disabled={busy || !draft.name.trim()}
-            onClick={() => {
-              setSgdbQuery(draft.name.trim());
-              setSgdbGames([]);
-              setSgdbIcons([]);
-              setSgdbSelectedGame(null);
-              setSgdbOpen(true);
-              if (draft.name.trim()) {
-                searchSgdb(draft.name.trim());
-              }
-            }}
-          >
-            {t("editor.iconFindSgdb")}
-          </Button>
+        <div className="mc-row mc-row--between">
+          <SectionTitle>{t("artwork.sectionTitle")}</SectionTitle>
+          <div className="mc-row">
+            <Button
+              kind="accent"
+              disabled={busy || !draft.name.trim()}
+              onClick={() => openSgdbPicker("poster")}
+            >
+              {t("artwork.openSgdb")}
+            </Button>
+            {previousName && draft.name.trim() === previousName && (
+              <Button
+                disabled={busy || !draft.name.trim()}
+                onClick={() => setSteamExportOpen(true)}
+              >
+                {t("steamExport.openBtn")}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="mch-artwork-grid">
+          <div className="mch-artwork-card">
+            <div className="mch-artwork-card__head">
+              <span className="mch-field-label">{t("artwork.icon")}</span>
+              <div className="mc-row">
+                <Button
+                  disabled={busy || !draft.name.trim()}
+                  onClick={() => openSgdbPicker("icon")}
+                >
+                  SteamGridDB
+                </Button>
+                {resolvedIconSrc && (
+                  <Button kind="ghost" disabled={busy} onClick={() => void clearArtwork("icon")}>
+                    {t("artwork.clear")}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className="mch-artwork-preview mch-artwork-preview--icon">
+              {resolvedIconSrc ? (
+                <img src={resolvedIconSrc} alt="" draggable={false} />
+              ) : (
+                <span>HUB</span>
+              )}
+            </div>
+            <div className="mc-row">
+              <Input
+                value={localIconPath}
+                onChange={setLocalIconPath}
+                placeholder={t("editor.iconPathPlaceholder")}
+              />
+              <Button
+                onClick={() => void applyLocalArtwork("icon", localIconPath)}
+                disabled={busy || !localIconPath.trim() || !draft.name.trim()}
+              >
+                {t("editor.iconFromFile")}
+              </Button>
+            </div>
+          </div>
+
+          <div className="mch-artwork-card">
+            <div className="mch-artwork-card__head">
+              <span className="mch-field-label">{t("artwork.poster")}</span>
+              <div className="mc-row">
+                <Button
+                  disabled={busy || !draft.name.trim()}
+                  onClick={() => openSgdbPicker("poster")}
+                >
+                  SteamGridDB
+                </Button>
+                {resolvedPosterSrc && (
+                  <Button kind="ghost" disabled={busy} onClick={() => void clearArtwork("poster")}>
+                    {t("artwork.clear")}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className="mch-artwork-preview mch-artwork-preview--poster">
+              {resolvedPosterSrc ? (
+                <img src={resolvedPosterSrc} alt="" draggable={false} />
+              ) : (
+                <span>600×900</span>
+              )}
+            </div>
+            <div className="mc-row">
+              <Input
+                value={localPosterPath}
+                onChange={setLocalPosterPath}
+                placeholder={t("artwork.posterPathPlaceholder")}
+              />
+              <Button
+                onClick={() => void applyLocalArtwork("poster", localPosterPath)}
+                disabled={busy || !localPosterPath.trim() || !draft.name.trim()}
+              >
+                {t("editor.iconFromFile")}
+              </Button>
+            </div>
+          </div>
+
+          <div className="mch-artwork-card">
+            <div className="mch-artwork-card__head">
+              <span className="mch-field-label">{t("artwork.banner")}</span>
+              <div className="mc-row">
+                <Button
+                  disabled={busy || !draft.name.trim()}
+                  onClick={() => openSgdbPicker("banner")}
+                >
+                  SteamGridDB
+                </Button>
+                {resolvedBannerSrc && (
+                  <Button kind="ghost" disabled={busy} onClick={() => void clearArtwork("banner")}>
+                    {t("artwork.clear")}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className="mch-artwork-preview mch-artwork-preview--banner">
+              {resolvedBannerSrc ? (
+                <img src={resolvedBannerSrc} alt="" draggable={false} />
+              ) : (
+                <span>920×430</span>
+              )}
+            </div>
+            <div className="mc-row">
+              <Input
+                value={localBannerPath}
+                onChange={setLocalBannerPath}
+                placeholder={t("artwork.bannerPathPlaceholder")}
+              />
+              <Button
+                onClick={() => void applyLocalArtwork("banner", localBannerPath)}
+                disabled={busy || !localBannerPath.trim() || !draft.name.trim()}
+              >
+                {t("editor.iconFromFile")}
+              </Button>
+            </div>
+          </div>
         </div>
 
         <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
@@ -805,74 +885,29 @@ export function EditorPage({
         })}
       </Box>
 
-      <Modal
+      <SgdbModal
         open={sgdbOpen}
-        title={t("editor.sgdbModalTitle")}
-        size="wide"
+        launcherName={draft.name}
+        initialKind={sgdbKind}
+        initialGameId={draft.info.sgdbId}
         onClose={() => setSgdbOpen(false)}
-        footer={
-          <Button kind="ghost" onClick={() => setSgdbOpen(false)}>
-            {t("common.close")}
-          </Button>
+        onArtworkUpdated={onArtworkUpdated}
+        onGameSelected={(sgdbId) =>
+          onChange({ ...draft, info: { ...draft.info, sgdbId } })
         }
-      >
-        <div className="mc-row">
-          <Input
-            value={sgdbQuery}
-            onChange={setSgdbQuery}
-            placeholder={t("editor.sgdbQueryPlaceholder")}
-          />
-          <Button kind="accent" onClick={() => searchSgdb(sgdbQuery)} disabled={sgdbLoading}>
-            {sgdbLoading ? t("editor.sgdbSearching") : t("editor.sgdbFind")}
-          </Button>
-        </div>
+        onNotify={onNotify}
+      />
 
-        {sgdbGames.length > 0 && (
-          <Scrollbar maxHeight={170} contentClassName="mch-list">
-            {sgdbGames.map((g) => (
-              <div key={g.id} className="mch-list-row">
-                <span className="mch-list-row__title">{g.name}</span>
-                <Button
-                  kind={sgdbSelectedGame?.id === g.id ? "accent" : "default"}
-                  onClick={() => loadSgdbIcons(g)}
-                  disabled={sgdbLoading}
-                >
-                  {t("editor.sgdbIconsBtn")}
-                </Button>
-              </div>
-            ))}
-          </Scrollbar>
-        )}
-
-        {sgdbSelectedGame && (
-          <>
-            <span className="mc-caption">
-              {t("editor.sgdbIconsFor", { name: sgdbSelectedGame.name })}
-            </span>
-            {sgdbIcons.length === 0 && !sgdbLoading ? (
-              <span className="mc-caption">{t("editor.sgdbIconsEmpty")}</span>
-            ) : (
-              <Scrollbar maxHeight={220} contentClassName="mch-icon-grid">
-                {sgdbIcons.map((icon) => (
-                  <button
-                    key={icon.id}
-                    type="button"
-                    data-mc-focusable=""
-                    className="mch-icon-pick"
-                    disabled={sgdbLoading}
-                    onClick={() => pickSgdbIcon(icon)}
-                  >
-                    <img src={icon.thumb} alt="" draggable={false} />
-                    <span>
-                      {icon.width}×{icon.height}
-                    </span>
-                  </button>
-                ))}
-              </Scrollbar>
-            )}
-          </>
-        )}
-      </Modal>
+      <SteamExportModal
+        open={steamExportOpen}
+        launcher={draft.name.trim() ? draft : null}
+        artwork={artwork}
+        artworkRev={artworkRev}
+        steamAccounts={steamAccounts}
+        onClose={() => setSteamExportOpen(false)}
+        onArtworkUpdated={onArtworkUpdated}
+        onNotify={onNotify}
+      />
 
       <Modal
         open={umuDbOpen}
