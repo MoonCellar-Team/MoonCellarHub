@@ -696,6 +696,18 @@
   gap: var(--gap-x2);
 }
 
+.mch-artwork-card__stage {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mch-artwork-card__footer {
+  margin-top: auto;
+}
+
 .mch-artwork-preview {
   width: 100%;
   border-radius: var(--radius-x2);
@@ -730,6 +742,7 @@
 
 .mch-artwork-preview--poster {
   aspect-ratio: 2 / 3;
+  height: 220px;
   max-height: 220px;
   margin: 0 auto;
   width: auto;

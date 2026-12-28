@@ -409,14 +409,16 @@ export function EditorPage({
                 )}
               </div>
             </div>
-            <div className="mch-artwork-preview mch-artwork-preview--icon">
-              {resolvedIconSrc ? (
-                <img src={resolvedIconSrc} alt="" draggable={false} />
-              ) : (
-                <span>HUB</span>
-              )}
+            <div className="mch-artwork-card__stage">
+              <div className="mch-artwork-preview mch-artwork-preview--icon">
+                {resolvedIconSrc ? (
+                  <img src={resolvedIconSrc} alt="" draggable={false} />
+                ) : (
+                  <span>HUB</span>
+                )}
+              </div>
             </div>
-            <div className="mc-row">
+            <div className="mc-row mch-artwork-card__footer">
               <Input
                 value={localIconPath}
                 onChange={setLocalIconPath}
@@ -448,14 +450,16 @@ export function EditorPage({
                 )}
               </div>
             </div>
-            <div className="mch-artwork-preview mch-artwork-preview--poster">
-              {resolvedPosterSrc ? (
-                <img src={resolvedPosterSrc} alt="" draggable={false} />
-              ) : (
-                <span>600×900</span>
-              )}
+            <div className="mch-artwork-card__stage">
+              <div className="mch-artwork-preview mch-artwork-preview--poster">
+                {resolvedPosterSrc ? (
+                  <img src={resolvedPosterSrc} alt="" draggable={false} />
+                ) : (
+                  <span>600×900</span>
+                )}
+              </div>
             </div>
-            <div className="mc-row">
+            <div className="mc-row mch-artwork-card__footer">
               <Input
                 value={localPosterPath}
                 onChange={setLocalPosterPath}
@@ -487,14 +491,16 @@ export function EditorPage({
                 )}
               </div>
             </div>
-            <div className="mch-artwork-preview mch-artwork-preview--banner">
-              {resolvedBannerSrc ? (
-                <img src={resolvedBannerSrc} alt="" draggable={false} />
-              ) : (
-                <span>920×430</span>
-              )}
+            <div className="mch-artwork-card__stage">
+              <div className="mch-artwork-preview mch-artwork-preview--banner">
+                {resolvedBannerSrc ? (
+                  <img src={resolvedBannerSrc} alt="" draggable={false} />
+                ) : (
+                  <span>920×430</span>
+                )}
+              </div>
             </div>
-            <div className="mc-row">
+            <div className="mc-row mch-artwork-card__footer">
               <Input
                 value={localBannerPath}
                 onChange={setLocalBannerPath}

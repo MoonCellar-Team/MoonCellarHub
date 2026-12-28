@@ -1938,13 +1938,97 @@ async fn legacy_import_hlu(
     Ok(summary)
 }
 
+fn percent_decode_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn serve_artwork_protocol(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+    let error_response = |status: u16, msg: &str| {
+        tauri::http::Response::builder()
+            .status(status)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(msg.as_bytes().to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+
+    let trimmed = uri_path.strip_prefix('/').unwrap_or(uri_path);
+    let mut decoded = percent_decode_path(trimmed);
+    if !decoded.starts_with('/') {
+        decoded.insert(0, '/');
+    }
+
+    let Ok(paths) = paths_or_err() else {
+        return error_response(500, "Failed to resolve hub paths");
+    };
+    let Ok(canon_root) = std::fs::canonicalize(paths.root()) else {
+        return error_response(404, "Hub root not found");
+    };
+    let Ok(canon_file) = std::fs::canonicalize(&decoded) else {
+        return error_response(404, "Artwork not found");
+    };
+    if !canon_file.starts_with(&canon_root) || !canon_file.is_file() {
+        return error_response(403, "Access denied");
+    }
+
+    let Ok(bytes) = std::fs::read(&canon_file) else {
+        return error_response(500, "Failed to read artwork");
+    };
+    let mime = match canon_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("svg") => "image/svg+xml",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    };
+
+    tauri::http::Response::builder()
+        .status(200)
+        .header("Content-Type", mime)
+        .header("Cache-Control", "no-store")
+        .header("Access-Control-Allow-Origin", "*")
+        .body(bytes)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("mchart", |_ctx, request| {
+            serve_artwork_protocol(request.uri().path())
+        })
         .manage(process_manager::ProcessManager::default())
         .manage(tray::TrayState::default())
         .manage(window_state::WindowState::default())
         .setup(|app| {
+            if let Ok(paths) = paths_or_err() {
+                let _ = app
+                    .asset_protocol_scope()
+                    .allow_directory(paths.root(), true);
+            }
             window_state::restore(app);
             tray::setup(app);
             gamepad::spawn(app.handle().clone());

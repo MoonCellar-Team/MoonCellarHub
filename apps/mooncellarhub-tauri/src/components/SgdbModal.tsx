@@ -196,6 +196,12 @@ export function SgdbModal({
         <Input
           value={query}
           onChange={setQuery}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !loading) {
+              e.preventDefault();
+              void search(query, kind);
+            }
+          }}
           placeholder={t("editor.sgdbQueryPlaceholder")}
         />
         <Button kind="accent" onClick={() => void search(query, kind)} disabled={loading}>

@@ -12,7 +12,7 @@ export function artworkSrc(path: string | undefined | null, rev = 0): string | u
   if (!isTauriRuntime()) {
     return path;
   }
-  const url = convertFileSrc(path);
+  const url = convertFileSrc(path, "mchart");
   return rev > 0 ? `${url}?v=${rev}` : url;
 }
 
