@@ -612,6 +612,7 @@ export function App() {
           onImportLegacy={async (options) => {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });
           }}
+          onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />
       )}

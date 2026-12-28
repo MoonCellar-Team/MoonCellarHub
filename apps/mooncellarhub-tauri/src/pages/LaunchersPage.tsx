@@ -64,6 +64,7 @@ export function LaunchersPage({
   onDelete,
   onImportFaugus,
   onImportLegacy,
+  onCopy,
   onNotify,
 }: {
   launchers: Launcher[];
@@ -82,6 +83,7 @@ export function LaunchersPage({
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
+  onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
@@ -92,6 +94,7 @@ export function LaunchersPage({
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<0 | 1>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
+  const [openInfoName, setOpenInfoName] = useState<string | null>(null);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
   const toolbarRef = useRef<HTMLDivElement>(null);
 
@@ -119,15 +122,20 @@ export function LaunchersPage({
   const legacyCount = legacyHlu?.launchersCount ?? 0;
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!openMenu && !openInfoName) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (toolbarRef.current && !toolbarRef.current.contains(event.target as Node)) {
+      const target = event.target as HTMLElement | null;
+      if (openMenu && toolbarRef.current && !toolbarRef.current.contains(target)) {
         setOpenMenu(null);
+      }
+      if (openInfoName && !target?.closest(".mch-info-popover-anchor")) {
+        setOpenInfoName(null);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpenMenu(null);
+        setOpenInfoName(null);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -136,7 +144,7 @@ export function LaunchersPage({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openMenu]);
+  }, [openMenu, openInfoName]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -281,10 +289,17 @@ export function LaunchersPage({
               const totalPlaytimeSeconds = running
                 ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
                 : (launcherPlaytime[launcher.name] ?? 0);
+              const targetPath =
+                launcher.info.exec ||
+                launcher.info.rom ||
+                launcher.info.id ||
+                launcher.info.executable ||
+                "";
+              const infoOpen = openInfoName === launcher.name;
               return (
                 <div
                   key={launcher.name}
-                  className={`mch-list-row${running ? " mch-list-row--running" : ""}`}
+                  className={`mch-list-row mch-list-row--launcher${running ? " mch-list-row--running" : ""}${infoOpen ? " mch-list-row--popover-open" : ""}`}
                 >
                   {iconSrc ? (
                     <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
@@ -292,8 +307,49 @@ export function LaunchersPage({
                     <div className="mch-icon-thumb">HUB</div>
                   )}
                   <div className="mch-list-row__main">
-                    <div className="mc-row">
-                      <span className="mch-list-row__title">{launcher.name}</span>
+                    <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
+                      {launcher.name}
+                    </span>
+                    <div className="mch-launcher-meta">
+                      <div className="mch-popover-anchor mch-info-popover-anchor">
+                        <button
+                          type="button"
+                          data-mc-focusable=""
+                          className={`mch-info-btn${infoOpen ? " mch-info-btn--open" : ""}`}
+                          title={t("launchers.infoTitle")}
+                          aria-label={t("launchers.infoTitle")}
+                          aria-expanded={infoOpen}
+                          onClick={() =>
+                            setOpenInfoName((prev) =>
+                              prev === launcher.name ? null : launcher.name,
+                            )
+                          }
+                        >
+                          <Icon name="info" size={14} />
+                        </button>
+                        {infoOpen && (
+                          <div className="mch-popover mch-info-popover" role="dialog">
+                            <div className="mch-info-popover__header">
+                              <span className="mch-info-popover__label">
+                                {t("launchers.pathLabel")}
+                              </span>
+                              {targetPath && (
+                                <button
+                                  type="button"
+                                  data-mc-focusable=""
+                                  className="mch-info-popover__copy"
+                                  onClick={() => onCopy(targetPath)}
+                                >
+                                  {t("common.copy")}
+                                </button>
+                              )}
+                            </div>
+                            <div className="mch-info-popover__path">
+                              {targetPath || "—"}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                       {running && (
                         <StatusBadge tone={running.stopping ? "attention" : "positive"}>
                           {running.stopping ? t("launchers.stopping") : t("launchers.running")}
@@ -314,15 +370,8 @@ export function LaunchersPage({
                         {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
                       </span>
                     </div>
-                    <span className="mch-list-row__sub">
-                      {launcher.info.exec ||
-                        launcher.info.rom ||
-                        launcher.info.id ||
-                        launcher.info.executable ||
-                        "—"}
-                    </span>
                   </div>
-                  <div className="mc-row">
+                  <div className="mch-launcher-actions">
                     {running ? (
                       <Button
                         kind="danger"
