@@ -10,8 +10,10 @@ import {
   Scrollbar,
   SectionTitle,
   Segmented,
+  Select,
   StatusBadge,
   ToggleSwitch,
+  type SelectOption,
 } from "../mooncellar-ui";
 import {
   buildSettingValue,
@@ -30,7 +32,18 @@ import {
 } from "../types";
 
 const TYPES = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
-const UMU_STORES = ["none", "egs", "gog", "ea", "battlenet", "ubisoft", "amazon"];
+const UMU_STORE_PRESETS: Array<{ value: string; label?: string; sub: string }> = [
+  { value: "none", sub: "none" },
+  { value: "egs", label: "Epic Games Store", sub: "egs" },
+  { value: "gog", label: "GOG", sub: "gog" },
+  { value: "ea", label: "EA App", sub: "ea" },
+  { value: "battlenet", label: "Battle.net", sub: "battlenet" },
+  { value: "ubisoft", label: "Ubisoft Connect", sub: "ubisoft" },
+  { value: "amazon", label: "Amazon Games", sub: "amazon" },
+  { value: "humble", label: "Humble Bundle", sub: "humble" },
+  { value: "itchio", label: "itch.io", sub: "itchio" },
+  { value: "zoomplatform", label: "ZOOM Platform", sub: "zoomplatform" },
+];
 const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scout", "umu-host"];
 
 function normalizeRunnerValue(value: string): string {
@@ -154,6 +167,19 @@ export function EditorPage({
         tool.source.toLowerCase().includes(q),
     );
   }, [protonFilter, sortedProtonTools]);
+
+  const storeOptions = useMemo<SelectOption[]>(() => {
+    const options: SelectOption[] = UMU_STORE_PRESETS.map((preset) => ({
+      value: preset.value,
+      label: preset.label ?? t("editor.storeNone"),
+      sub: preset.sub,
+    }));
+    const current = draft.info.store?.trim();
+    if (current && !options.some((opt) => opt.value === current)) {
+      options.unshift({ value: current, label: current });
+    }
+    return options;
+  }, [draft.info.store, t]);
 
   const getSettingValue = (name: string) =>
     draft.settings.find((s) => s.name === name)?.value ?? "";
@@ -484,27 +510,21 @@ export function EditorPage({
               </div>
               <div className="mch-field-col">
                 <span className="mch-field-label">{t("editor.storeLabel")}</span>
-                <Input
+                <Select
                   value={draft.info.store ?? ""}
-                  placeholder="none, egs, gog, ea, battlenet, ubisoft"
-                  onChange={(store) => onChange({ ...draft, info: { ...draft.info, store } })}
+                  options={storeOptions}
+                  placeholder={t("editor.storePlaceholder")}
+                  searchPlaceholder={t("common.search")}
+                  isWithReset
+                  resetLabel={t("common.reset")}
+                  emptyLabel={t("common.nothingFound")}
+                  onChange={(store) =>
+                    onChange({
+                      ...draft,
+                      info: { ...draft.info, store: store || undefined },
+                    })
+                  }
                 />
-                <div className="mc-row">
-                  {UMU_STORES.map((st) => (
-                    <Button
-                      key={st}
-                      kind={draft.info.store === st ? "accent" : "ghost"}
-                      onClick={() =>
-                        onChange({
-                          ...draft,
-                          info: { ...draft.info, store: draft.info.store === st ? undefined : st },
-                        })
-                      }
-                    >
-                      {st}
-                    </Button>
-                  ))}
-                </div>
               </div>
             </div>
 
