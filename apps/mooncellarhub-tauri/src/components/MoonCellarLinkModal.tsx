@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { formatPlatformShort } from "../lib/platforms";
 import { invokeOrFallback } from "../lib/tauri";
 import { Button, Input, Modal, Scrollbar, Segmented, ToggleSwitch } from "../mooncellar-ui";
 import type { MoonCellarGame, MoonCellarSearchResult } from "../types";
@@ -145,11 +146,30 @@ export function MoonCellarLinkModal({
                     <div className="mch-list-row__main">
                       <span className="mch-list-row__title">
                         {game.name}
-                        {game.releaseYear ? ` (${game.releaseYear})` : ""}
+                        {game.releaseYear && (
+                          <span className="mch-mc-card__year"> ({game.releaseYear})</span>
+                        )}
                       </span>
                       <span className="mch-list-row__sub">
                         {game.slug} · {game.id}
                       </span>
+                      {game.platforms && game.platforms.length > 0 && (
+                        <div
+                          className="mch-mc-platforms"
+                          title={game.platforms.join(", ")}
+                        >
+                          {game.platforms.slice(0, 5).map((platform) => (
+                            <span className="mch-mc-platform-tag" key={platform}>
+                              {formatPlatformShort(platform)}
+                            </span>
+                          ))}
+                          {game.platforms.length > 5 && (
+                            <span className="mch-mc-platform-tag mch-mc-platform-tag--more">
+                              +{game.platforms.length - 5}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <Button
                       kind="accent"
@@ -202,11 +222,30 @@ export function MoonCellarLinkModal({
                 <div className="mch-list-row__main">
                   <span className="mch-list-row__title">
                     {resolved.name}
-                    {resolved.releaseYear ? ` (${resolved.releaseYear})` : ""}
+                    {resolved.releaseYear && (
+                      <span className="mch-mc-card__year"> ({resolved.releaseYear})</span>
+                    )}
                   </span>
                   <span className="mch-list-row__sub">
                     {resolved.slug} · {resolved.id}
                   </span>
+                  {resolved.platforms && resolved.platforms.length > 0 && (
+                    <div
+                      className="mch-mc-platforms"
+                      title={resolved.platforms.join(", ")}
+                    >
+                      {resolved.platforms.slice(0, 6).map((platform) => (
+                        <span className="mch-mc-platform-tag" key={platform}>
+                          {formatPlatformShort(platform)}
+                        </span>
+                      ))}
+                      {resolved.platforms.length > 6 && (
+                        <span className="mch-mc-platform-tag mch-mc-platform-tag--more">
+                          +{resolved.platforms.length - 6}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <Button
                   kind="accent"

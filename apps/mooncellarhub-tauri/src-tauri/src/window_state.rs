@@ -347,6 +347,7 @@ mod tests {
             recent_launchers: vec!["Hades II".to_string()],
             window_size: None,
             launcher_playtime: std::collections::BTreeMap::new(),
+            default_launcher_executables: std::collections::BTreeMap::new(),
         };
         store::save_app_config(&paths, &initial).unwrap();
 

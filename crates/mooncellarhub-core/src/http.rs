@@ -6,12 +6,32 @@
 use crate::shell;
 use crate::Reporter;
 use anyhow::{bail, Result};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const UA: &str = "MoonCellarHub/0.1";
+pub const DEFAULT_UA: &str = "MoonCellarHub/0.1";
+const UA: &str = DEFAULT_UA;
+
+/// Appends User-Agent (`-A`, defaulting to `DEFAULT_UA`) and any custom `-H` headers to `curl`.
+pub fn apply_curl_headers(cmd: &mut Command, headers: &BTreeMap<String, String>) {
+    let mut custom_ua: Option<&str> = None;
+    for (key, value) in headers {
+        let k = key.trim();
+        let v = value.trim();
+        if k.is_empty() || v.is_empty() || k.contains(['\r', '\n']) || v.contains(['\r', '\n']) {
+            continue;
+        }
+        if k.eq_ignore_ascii_case("user-agent") {
+            custom_ua = Some(v);
+        } else {
+            cmd.args(["-H", &format!("{}: {}", k, v)]);
+        }
+    }
+    cmd.args(["-A", custom_ua.unwrap_or(DEFAULT_UA)]);
+}
 
 /// HTTP request returning the body as text. Errors include the curl message.
 pub fn request_text(
@@ -200,9 +220,11 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn remote_size(url: &str) -> Option<u64> {
+fn remote_size(url: &str, headers: &BTreeMap<String, String>) -> Option<u64> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sIL", "--max-time", "30", "-A", UA, url])
+    cmd.args(["-sIL", "--max-time", "30"]);
+    apply_curl_headers(&mut cmd, headers);
+    cmd.arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -226,20 +248,24 @@ fn remote_size(url: &str) -> Option<u64> {
 
 /// Streams a URL into `dest`, reporting progress while curl works.
 pub fn download(url: &str, dest: &Path, reporter: &dyn Reporter) -> Result<()> {
+    download_with_headers(url, dest, &BTreeMap::new(), reporter)
+}
+
+/// Streams a URL into `dest` with optional custom HTTP headers, reporting progress while curl works.
+pub fn download_with_headers(
+    url: &str,
+    dest: &Path,
+    headers: &BTreeMap<String, String>,
+    reporter: &dyn Reporter,
+) -> Result<()> {
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir)?;
     }
-    let total = remote_size(url);
+    let total = remote_size(url, headers);
     let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sSL",
-        "--fail",
-        "-A",
-        UA,
-        "-o",
-        &dest.to_string_lossy(),
-        url,
-    ])
+    cmd.args(["-sSL", "--fail"]);
+    apply_curl_headers(&mut cmd, headers);
+    cmd.args(["-o", &dest.to_string_lossy(), url])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

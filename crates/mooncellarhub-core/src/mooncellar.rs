@@ -10,12 +10,16 @@ use crate::store;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://api.mooncellar.space";
 pub const DEFAULT_WEB_BASE_URL: &str = "https://mooncellar.space";
 const ADULT_CONSENT_HEADER: &str = "x-adult-consent";
 const PRESENCE_TIMEOUT_SECS: u64 = 5;
 const API_TIMEOUT_SECS: u64 = 25;
+
+static PLATFORMS_CACHE: OnceLock<Mutex<HashMap<String, HashMap<String, String>>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +143,8 @@ pub struct MoonCellarGame {
     pub ratings_count: Option<u64>,
     #[serde(default)]
     pub genres: Vec<String>,
+    #[serde(default)]
+    pub platforms: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -306,10 +312,15 @@ impl MoonCellarClient {
         let json = http::post_json(&url, &body, None, &headers, API_TIMEOUT_SECS)
             .with_context(|| format!("MoonCellar game search failed for '{}'", q))?;
 
+        let platform_map = self.platform_names_map();
         let results = if let Some(arr) = json.get("results").and_then(Value::as_array) {
-            arr.iter().filter_map(parse_game_json).collect()
+            arr.iter()
+                .filter_map(|v| parse_game_json_with_platforms(v, Some(&platform_map)))
+                .collect()
         } else if let Some(arr) = json.as_array() {
-            arr.iter().filter_map(parse_game_json).collect()
+            arr.iter()
+                .filter_map(|v| parse_game_json_with_platforms(v, Some(&platform_map)))
+                .collect()
         } else {
             Vec::new()
         };
@@ -319,6 +330,48 @@ impl MoonCellarClient {
             .unwrap_or(results.len() as u64);
 
         Ok(MoonCellarSearchResult { results, total })
+    }
+
+    pub fn platform_names_map(&self) -> HashMap<String, String> {
+        let cache = PLATFORMS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some(existing) = guard.get(&self.api_base_url) {
+                if !existing.is_empty() {
+                    return existing.clone();
+                }
+            }
+        }
+        let url = format!("{}/platforms", self.api_base_url);
+        let mut map = HashMap::new();
+        if let Ok(json) = http::get_json_with_headers(&url, None, &[], API_TIMEOUT_SECS) {
+            let arr = json
+                .as_array()
+                .or_else(|| json.get("results").and_then(Value::as_array));
+            if let Some(items) = arr {
+                for item in items {
+                    let id = item
+                        .get("_id")
+                        .or_else(|| item.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let (Some(id), Some(name)) = (id, name) {
+                        map.insert(id.to_string(), name.to_string());
+                    }
+                }
+            }
+        }
+        if !map.is_empty() {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(self.api_base_url.clone(), map.clone());
+            }
+        }
+        map
     }
 
     pub fn get_game_by_slug(&self, slug: &str) -> Result<MoonCellarGame> {
@@ -331,7 +384,8 @@ impl MoonCellarClient {
         let headers = self.extra_headers();
         let json = http::get_json_with_headers(&url, None, &headers, API_TIMEOUT_SECS)
             .with_context(|| format!("MoonCellar game lookup failed for slug '{}'", slug))?;
-        parse_game_json(&json)
+        let platform_map = self.platform_names_map();
+        parse_game_json_with_platforms(&json, Some(&platform_map))
             .ok_or_else(|| anyhow::anyhow!("Unexpected game response for slug '{}'", slug))
     }
 
@@ -344,7 +398,8 @@ impl MoonCellarClient {
         let headers = self.extra_headers();
         let json = http::get_json_with_headers(&url, None, &headers, API_TIMEOUT_SECS)
             .with_context(|| format!("MoonCellar game lookup failed for ID '{}'", id))?;
-        parse_game_json(&json)
+        let platform_map = self.platform_names_map();
+        parse_game_json_with_platforms(&json, Some(&platform_map))
             .ok_or_else(|| anyhow::anyhow!("Unexpected game response for ID '{}'", id))
     }
 
@@ -458,10 +513,15 @@ impl MoonCellarClient {
         let headers = self.extra_headers();
         let json = http::post_json(&url, &body, None, &headers, API_TIMEOUT_SECS)
             .context("MoonCellar games-by-ids lookup failed")?;
+        let platform_map = self.platform_names_map();
         let results = if let Some(arr) = json.get("results").and_then(Value::as_array) {
-            arr.iter().filter_map(parse_game_json).collect()
+            arr.iter()
+                .filter_map(|v| parse_game_json_with_platforms(v, Some(&platform_map)))
+                .collect()
         } else if let Some(arr) = json.as_array() {
-            arr.iter().filter_map(parse_game_json).collect()
+            arr.iter()
+                .filter_map(|v| parse_game_json_with_platforms(v, Some(&platform_map)))
+                .collect()
         } else {
             Vec::new()
         };
@@ -759,6 +819,13 @@ fn parse_account_json(val: &Value) -> Option<MoonCellarAccount> {
 }
 
 pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
+    parse_game_json_with_platforms(val, None)
+}
+
+pub fn parse_game_json_with_platforms(
+    val: &Value,
+    platform_map: Option<&HashMap<String, String>>,
+) -> Option<MoonCellarGame> {
     let id = val
         .get("_id")
         .or_else(|| val.get("id"))
@@ -794,6 +861,26 @@ pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
                 .and_then(Value::as_str)
                 .and_then(|s| s.get(..4))
                 .and_then(|y| y.parse::<i32>().ok())
+                .filter(|y| (1950..=2100).contains(y))
+        })
+        .or_else(|| {
+            val.get("release_dates")
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter_map(|rd| {
+                            rd.get("year")
+                                .and_then(Value::as_i64)
+                                .and_then(|y| i32::try_from(y).ok())
+                                .filter(|y| (1950..=2100).contains(y))
+                                .or_else(|| {
+                                    rd.get("date")
+                                        .and_then(Value::as_i64)
+                                        .and_then(unix_or_ms_to_year)
+                                })
+                        })
+                        .min()
+                })
         });
 
     let average_rating = val.get("averageRating").and_then(Value::as_f64);
@@ -808,6 +895,7 @@ pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
         .and_then(Value::as_f64);
     let rating = compute_combined_rating(average_rating, igdb_rating, hltb_rating);
     let genres = string_vec(val.get("genres"));
+    let platforms = extract_platforms(val, platform_map);
 
     Some(MoonCellarGame {
         id,
@@ -825,7 +913,58 @@ pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
         average_rating,
         ratings_count,
         genres,
+        platforms,
     })
+}
+
+fn extract_platforms(
+    val: &Value,
+    platform_map: Option<&HashMap<String, String>>,
+) -> Vec<String> {
+    fn push_unique(out: &mut Vec<String>, seen: &mut HashSet<String>, name: &str) {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(arr) = val.get("platforms").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                push_unique(&mut out, &mut seen, s);
+            } else if let Some(s) = item.get("name").and_then(Value::as_str) {
+                push_unique(&mut out, &mut seen, s);
+            }
+        }
+    }
+
+    if out.is_empty() {
+        if let Some(map) = platform_map {
+            if let Some(arr) = val.get("platformIds").and_then(Value::as_array) {
+                for id in arr.iter().filter_map(Value::as_str) {
+                    if let Some(name) = map.get(id.trim()) {
+                        push_unique(&mut out, &mut seen, name);
+                    }
+                }
+            }
+            if out.is_empty() {
+                if let Some(arr) = val.get("release_dates").and_then(Value::as_array) {
+                    for rd in arr {
+                        if let Some(id) = rd.get("platformId").and_then(Value::as_str) {
+                            if let Some(name) = map.get(id.trim()) {
+                                push_unique(&mut out, &mut seen, name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    out
 }
 
 fn normalize_rating(value: Option<f64>, max_scale: f64) -> Option<f64> {
@@ -928,14 +1067,28 @@ fn string_vec(val: Option<&Value>) -> Vec<String> {
 }
 
 fn unix_or_ms_to_year(ts: i64) -> Option<i32> {
-    if ts <= 0 {
+    if ts == 0 {
         return None;
     }
-    let secs = if ts > 10_000_000_000 { ts / 1000 } else { ts };
-    // Approximate Gregorian year from Unix timestamp (accurate for display year).
-    let days = secs.div_euclid(86_400);
-    let year = 1970 + ((days as f64) / 365.2425).floor() as i32;
-    if (1970..=2100).contains(&year) {
+    let secs = if ts.abs() > 10_000_000_000 {
+        ts / 1000
+    } else {
+        ts
+    };
+    // Exact Gregorian year from Unix timestamp (Howard Hinnant's civil-from-days algorithm).
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    let year = i32::try_from(y).ok()?;
+    if (1950..=2100).contains(&year) {
         Some(year)
     } else {
         None
@@ -1001,6 +1154,29 @@ mod tests {
         assert_eq!(game.rating, Some(8.9));
         assert_eq!(game.ratings_count, Some(42));
         assert_eq!(game.genres, vec!["Metroidvania", "Action"]);
+    }
+
+    #[test]
+    fn resolves_platform_ids_and_release_dates_fallback() {
+        let mut pmap = HashMap::new();
+        pmap.insert("p1".to_string(), "PC (Microsoft Windows)".to_string());
+        pmap.insert("p2".to_string(), "Nintendo Switch".to_string());
+        let raw = json!({
+            "_id": "65f100000000000000000002",
+            "slug": "hollow-knight",
+            "name": "Hollow Knight",
+            "release_dates": [
+                { "year": 2018, "platformId": "p2" },
+                { "year": 2017, "platformId": "p1" }
+            ],
+            "platformIds": ["p1", "p2", "p1"]
+        });
+        let game = parse_game_json_with_platforms(&raw, Some(&pmap)).expect("should parse");
+        assert_eq!(game.release_year, Some(2017));
+        assert_eq!(
+            game.platforms,
+            vec!["PC (Microsoft Windows)", "Nintendo Switch"]
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
@@ -12,9 +13,11 @@ import {
   ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
+  CompatTool,
   DeviceCodeResponse,
   DeviceTokenPoll,
   MoonCellarConfig,
+  PrefixLists,
   SourceKind,
   TorrentHandler,
   TrayStatus,
@@ -27,9 +30,13 @@ export function SettingsPage({
   tray,
   isTauri,
   mooncellarConfig,
+  defaultLauncherExecutables,
+  runners,
+  protonTools,
   onChangeLocale,
   onSetCloseToTray,
   onMooncellarConfigChanged,
+  onSaveDefaultLauncherExecutables,
   onQuit,
   onCopy,
   onNotify,
@@ -41,9 +48,15 @@ export function SettingsPage({
   tray: TrayStatus;
   isTauri: boolean;
   mooncellarConfig: MoonCellarConfig;
+  defaultLauncherExecutables: Record<string, string>;
+  runners: PrefixLists;
+  protonTools: CompatTool[];
   onChangeLocale: (next: Locale) => void;
   onSetCloseToTray: (closeToTray: boolean) => void;
   onMooncellarConfigChanged: (next: MoonCellarConfig) => void;
+  onSaveDefaultLauncherExecutables: (
+    next: Record<string, string>,
+  ) => Promise<Record<string, string>>;
   onQuit: () => void;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
@@ -64,6 +77,22 @@ export function SettingsPage({
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
   const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file
+
+  const [execDraft, setExecDraft] = useState<Record<string, string>>(
+    () => ({ ...defaultLauncherExecutables }),
+  );
+  const [detectedEmulators, setDetectedEmulators] = useState<Record<string, string>>({});
+  const [execSaving, setExecSaving] = useState(false);
+
+  useEffect(() => {
+    setExecDraft({ ...defaultLauncherExecutables });
+  }, [defaultLauncherExecutables]);
+
+  useEffect(() => {
+    void invokeOrFallback<Record<string, string>>("detect_emulators", {}, () => ({})).then(
+      setDetectedEmulators,
+    );
+  }, []);
 
   useEffect(() => {
     setApiBaseUrl(mooncellarConfig.apiBaseUrl);
@@ -259,6 +288,55 @@ export function SettingsPage({
     }
   };
 
+  const autoDetectExecutables = async () => {
+    const detected = await invokeOrFallback<Record<string, string>>(
+      "detect_emulators",
+      {},
+      () => detectedEmulators,
+    );
+    setDetectedEmulators(detected);
+    let filled = 0;
+    setExecDraft((prev) => {
+      const next = { ...prev };
+      for (const spec of DEFAULT_LAUNCHER_EXECUTABLE_SPECS) {
+        if (next[spec.key]?.trim()) continue;
+        if (spec.kind === "emulator" && detected[spec.key]) {
+          next[spec.key] = detected[spec.key];
+          filled += 1;
+        } else if (spec.kind === "wine" && runners.wine[0]?.path) {
+          next[spec.key] = runners.wine[0].path;
+          filled += 1;
+        } else if (spec.kind === "proton" && runners.proton[0]?.path) {
+          next[spec.key] = runners.proton[0].path;
+          filled += 1;
+        } else if (spec.kind === "umu" && protonTools[0]?.path) {
+          next[spec.key] = protonTools[0].path;
+          filled += 1;
+        }
+      }
+      return next;
+    });
+    onNotify(
+      t("settings.defaultExecTitle"),
+      filled > 0
+        ? t("settings.defaultExecDetectedCount", { count: filled })
+        : t("settings.defaultExecDetectedNone"),
+    );
+  };
+
+  const saveDefaultExecutables = async () => {
+    setExecSaving(true);
+    try {
+      const saved = await onSaveDefaultLauncherExecutables(execDraft);
+      setExecDraft({ ...saved });
+      onNotify(t("settings.defaultExecTitle"), t("settings.defaultExecSaved"));
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setExecSaving(false);
+    }
+  };
+
   return (
     <>
       <Box>
@@ -315,6 +393,77 @@ export function SettingsPage({
             </Button>
           </div>
         )}
+      </Box>
+
+      <Box>
+        <div className="mc-row mc-row--between">
+          <div>
+            <SectionTitle>{t("settings.defaultExecTitle")}</SectionTitle>
+            <p className="mc-caption">{t("settings.defaultExecCaption")}</p>
+          </div>
+          <div className="mc-row">
+            <Button kind="ghost" disabled={execSaving} onClick={() => void autoDetectExecutables()}>
+              {t("settings.defaultExecAutoDetect")}
+            </Button>
+            <Button
+              kind="accent"
+              disabled={execSaving}
+              onClick={() => void saveDefaultExecutables()}
+            >
+              {t("settings.defaultExecSave")}
+            </Button>
+          </div>
+        </div>
+
+        <div className="mch-grid-2">
+          {DEFAULT_LAUNCHER_EXECUTABLE_SPECS.map((spec) => {
+            const value = execDraft[spec.key] ?? "";
+            const detected = spec.kind === "emulator" ? detectedEmulators[spec.key] : undefined;
+            const quickOptions: Array<{ label: string; value: string }> =
+              spec.kind === "wine"
+                ? runners.wine.slice(0, 3).map((r) => ({ label: r.name, value: r.path }))
+                : spec.kind === "proton"
+                  ? runners.proton.slice(0, 3).map((r) => ({ label: r.name, value: r.path }))
+                  : spec.kind === "umu"
+                    ? protonTools.slice(0, 3).map((p) => ({ label: p.name, value: p.path }))
+                    : [];
+            return (
+              <div className="mch-field-col" key={spec.key}>
+                <span className="mch-field-label">
+                  {spec.label}{" "}
+                  <span className="mc-caption">({spec.sub})</span>
+                </span>
+                <Input
+                  value={value}
+                  placeholder={detected || spec.placeholder}
+                  onChange={(nextVal) =>
+                    setExecDraft((prev) => ({ ...prev, [spec.key]: nextVal }))
+                  }
+                />
+                {detected && !value.trim() && (
+                  <span className="mc-caption">
+                    {t("settings.defaultExecDetectedHint", { value: detected })}
+                  </span>
+                )}
+                {quickOptions.length > 0 && (
+                  <div className="mc-row" style={{ flexWrap: "wrap" }}>
+                    {quickOptions.map((opt) => (
+                      <Button
+                        key={opt.value}
+                        kind="ghost"
+                        onClick={() =>
+                          setExecDraft((prev) => ({ ...prev, [spec.key]: opt.value }))
+                        }
+                      >
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </Box>
 
       <Box>

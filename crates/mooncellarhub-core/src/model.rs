@@ -16,7 +16,18 @@ where
 
 /// Launcher types understood by the engine. `steam` is not a stored launcher —
 /// it is used for the Steam launch-options builder only.
-pub const LAUNCHER_TYPES: [&str; 6] = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
+pub const LAUNCHER_TYPES: [&str; 10] = [
+    "wine",
+    "proton",
+    "umu",
+    "legendary",
+    "retroarch",
+    "pcsx2",
+    "dolphin",
+    "eden",
+    "rpcs3",
+    "linux",
+];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NamedPath {
@@ -415,6 +426,10 @@ pub struct AppConfig {
     /// Accumulated runtime in seconds per launcher name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub launcher_playtime: BTreeMap<String, u64>,
+    /// User-configured default executable / runner path per launcher type
+    /// (e.g. `"pcsx2"`, `"retroarch"`, `"dolphin"`, `"eden"`, `"rpcs3"`, `"wine"`, `"proton"`, `"umu"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_launcher_executables: BTreeMap<String, String>,
 }
 
 impl Default for AppConfig {
@@ -425,6 +440,7 @@ impl Default for AppConfig {
             recent_launchers: Vec::new(),
             window_size: None,
             launcher_playtime: BTreeMap::new(),
+            default_launcher_executables: BTreeMap::new(),
         }
     }
 }
@@ -505,5 +521,28 @@ impl AppConfig {
             return;
         }
         self.launcher_playtime.remove(trimmed);
+    }
+
+    pub fn default_executable_for(&self, launcher_type: &str) -> Option<&str> {
+        self.default_launcher_executables
+            .get(launcher_type.trim())
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn set_default_launcher_executables(&mut self, map: BTreeMap<String, String>) {
+        self.default_launcher_executables = map
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim().to_string();
+                if key.is_empty() || val.is_empty() {
+                    None
+                } else {
+                    Some((key, val))
+                }
+            })
+            .collect();
     }
 }

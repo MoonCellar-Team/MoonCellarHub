@@ -72,7 +72,7 @@ function ActionGlyph({
   kind,
   size = 15,
 }: {
-  kind: "play" | "stop" | "edit" | "steam" | "build" | "delete";
+  kind: "play" | "stop" | "edit" | "export" | "delete";
   size?: number;
 }) {
   if (kind === "play") {
@@ -81,33 +81,11 @@ function ActionGlyph({
   if (kind === "stop") {
     return <Icon name="stop" size={size} />;
   }
-  if (kind === "steam") {
-    return (
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 24 24"
-        width={size}
-        height={size}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="9.5" />
-        <circle cx="15.2" cy="9.4" r="2.4" />
-        <circle cx="9.6" cy="15.2" r="1.9" />
-        <path d="M13.3 11.1L11 13.7" />
-        <path d="M2.8 13.3l5.1 1.6" />
-      </svg>
-    );
-  }
   const path =
     kind === "edit"
       ? "M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
-      : kind === "build"
-        ? "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"
+      : kind === "export"
+        ? "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"
         : "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6";
   return (
     <svg
@@ -131,12 +109,14 @@ function IconActionButton({
   icon,
   label,
   tone = "default",
+  active = false,
   disabled,
   onClick,
 }: {
-  icon: "play" | "stop" | "edit" | "steam" | "build" | "delete";
+  icon: "play" | "stop" | "edit" | "export" | "delete";
   label: string;
   tone?: "default" | "accent" | "danger";
+  active?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }) {
@@ -144,6 +124,7 @@ function IconActionButton({
     "mc-btn",
     tone !== "default" ? `mc-btn--${tone}` : "",
     "mch-icon-btn",
+    active ? "mch-icon-btn--active" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -154,6 +135,7 @@ function IconActionButton({
       className={cls}
       title={label}
       aria-label={label}
+      aria-expanded={active || undefined}
       disabled={disabled}
       onClick={onClick}
     >
@@ -229,6 +211,7 @@ export function LaunchersPage({
   const [importMode, setImportMode] = useState<0 | 1 | 2>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
   const [openInfoName, setOpenInfoName] = useState<string | null>(null);
+  const [openExportName, setOpenExportName] = useState<string | null>(null);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
   const toolbarRef = useRef<HTMLDivElement>(null);
 
@@ -270,7 +253,7 @@ export function LaunchersPage({
   const legacyCount = legacyHlu?.launchersCount ?? 0;
 
   useEffect(() => {
-    if (!openMenu && !openInfoName) return;
+    if (!openMenu && !openInfoName && !openExportName) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (openMenu && toolbarRef.current && !toolbarRef.current.contains(target)) {
@@ -279,11 +262,15 @@ export function LaunchersPage({
       if (openInfoName && !target?.closest(".mch-info-popover-anchor")) {
         setOpenInfoName(null);
       }
+      if (openExportName && !target?.closest(".mch-export-popover-anchor")) {
+        setOpenExportName(null);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpenMenu(null);
         setOpenInfoName(null);
+        setOpenExportName(null);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -292,7 +279,7 @@ export function LaunchersPage({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openMenu, openInfoName]);
+  }, [openMenu, openInfoName, openExportName]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -308,10 +295,13 @@ export function LaunchersPage({
   const renderLauncherActions = (
     launcher: Launcher,
     running: RunningLauncher | undefined,
-  ) => (
+  ) => {
+    const exportOpen = openExportName === launcher.name;
+    return (
     <>
       {running ? (
         <IconActionButton
+          key="stop"
           icon="stop"
           tone="danger"
           label={running.stopping ? t("launchers.stoppingHint") : t("launchers.stop")}
@@ -319,6 +309,7 @@ export function LaunchersPage({
         />
       ) : (
         <IconActionButton
+          key="play"
           icon="play"
           tone="accent"
           label={t("launchers.run")}
@@ -332,18 +323,84 @@ export function LaunchersPage({
         disabled={busy}
         onClick={() => onEdit(launcher)}
       />
-      <IconActionButton
-        icon="steam"
-        label={t("steamExport.openBtn")}
-        disabled={busy}
-        onClick={() => setSteamTarget(launcher)}
-      />
-      <IconActionButton
-        icon="build"
-        label={t("launchers.build")}
-        disabled={busy}
-        onClick={() => onGenerate("all", launcher.name)}
-      />
+      <div className="mch-popover-anchor mch-export-popover-anchor">
+        <IconActionButton
+          icon="export"
+          label={t("launchers.build")}
+          active={exportOpen}
+          disabled={busy}
+          onClick={() => {
+            setOpenMenu(null);
+            setOpenInfoName(null);
+            setOpenExportName((prev) => (prev === launcher.name ? null : launcher.name));
+          }}
+        />
+        {exportOpen && (
+          <div className="mch-popover mch-popover--right mch-export-popover" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              data-mc-focusable=""
+              className="mch-popover__item"
+              onClick={() => {
+                setOpenExportName(null);
+                setSteamTarget(launcher);
+              }}
+            >
+              <span>{t("launchers.exportSteam")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-mc-focusable=""
+              className="mch-popover__item"
+              onClick={() => {
+                setOpenExportName(null);
+                onGenerate("scripts", launcher.name);
+              }}
+            >
+              <span>{t("launchers.exportScript")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-mc-focusable=""
+              className="mch-popover__item"
+              onClick={() => {
+                setOpenExportName(null);
+                onGenerate("desktop", launcher.name);
+              }}
+            >
+              <span>{t("launchers.exportDesktop")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-mc-focusable=""
+              className="mch-popover__item"
+              onClick={() => {
+                setOpenExportName(null);
+                onGenerate("all", launcher.name);
+              }}
+            >
+              <span>{t("launchers.exportScriptDesktop")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-mc-focusable=""
+              className="mch-popover__item"
+              onClick={() => {
+                setOpenExportName(null);
+                onGenerate("all", launcher.name);
+                setSteamTarget(launcher);
+              }}
+            >
+              <span>{t("launchers.exportAll")}</span>
+            </button>
+          </div>
+        )}
+      </div>
       <IconActionButton
         icon="delete"
         tone="danger"
@@ -356,7 +413,8 @@ export function LaunchersPage({
         }}
       />
     </>
-  );
+    );
+  };
 
   return (
     <>
@@ -522,10 +580,11 @@ export function LaunchersPage({
               const totalPlaytimeSeconds = running
                 ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
                 : (launcherPlaytime[launcher.name] ?? 0);
+              const exportOpen = openExportName === launcher.name;
               return (
                 <div
                   key={launcher.name}
-                  className={`mch-poster-card${running ? " mch-poster-card--running" : ""}`}
+                  className={`mch-poster-card${running ? " mch-poster-card--running" : ""}${exportOpen ? " mch-poster-card--popover-open" : ""}`}
                 >
                   <div className="mch-poster-card__media">
                     {posterSrc ? (
@@ -586,10 +645,11 @@ export function LaunchersPage({
               const totalPlaytimeSeconds = running
                 ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
                 : (launcherPlaytime[launcher.name] ?? 0);
+              const exportOpen = openExportName === launcher.name;
               return (
                 <div
                   key={launcher.name}
-                  className={`mch-banner-card${running ? " mch-banner-card--running" : ""}`}
+                  className={`mch-banner-card${running ? " mch-banner-card--running" : ""}${exportOpen ? " mch-banner-card--popover-open" : ""}`}
                 >
                   <div className="mch-banner-card__media">
                     {bannerSrc ? (
@@ -649,10 +709,11 @@ export function LaunchersPage({
                 launcher.info.executable ||
                 "";
               const infoOpen = openInfoName === launcher.name;
+              const popoverOpen = infoOpen || openExportName === launcher.name;
               return (
                 <div
                   key={launcher.name}
-                  className={`mch-list-row mch-list-row--launcher${running ? " mch-list-row--running" : ""}${infoOpen ? " mch-list-row--popover-open" : ""}`}
+                  className={`mch-list-row mch-list-row--launcher${running ? " mch-list-row--running" : ""}${popoverOpen ? " mch-list-row--popover-open" : ""}`}
                 >
                   {iconSrc ? (
                     <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />

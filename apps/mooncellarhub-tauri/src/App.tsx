@@ -29,7 +29,7 @@ import { LogsPage } from "./pages/LogsPage";
 import { MoonCellarPage } from "./pages/MoonCellarPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { SteamPage } from "./pages/SteamPage";
+// import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
   AppState,
@@ -56,6 +56,7 @@ const EMPTY_STATE: AppState = {
   launcherIcons: {},
   launcherArtwork: {},
   launcherPlaytime: {},
+  defaultLauncherExecutables: {},
   runningLaunchers: [],
   settingsCatalog: [],
   packages: { git: {}, release: {} },
@@ -122,10 +123,14 @@ const EMPTY_STATE: AppState = {
   steamAccounts: [],
 };
 
-function newLauncherDraft(): Launcher {
+function newLauncherDraft(defaultExecs?: Record<string, string>): Launcher {
   return {
     name: "",
-    info: { type: "wine", category: "Game" },
+    info: {
+      type: "wine",
+      category: "Game",
+      runner: defaultExecs?.wine?.trim() || undefined,
+    },
     settings: [],
   };
 }
@@ -133,7 +138,9 @@ function newLauncherDraft(): Launcher {
 export function App() {
   const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState(0);
-  const [headerView, setHeaderView] = useState<"settings" | "logs" | "downloads" | null>(null);
+  const [headerView, setHeaderView] = useState<
+    "settings" | "logs" | "downloads" | "editor" | null
+  >(null);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -211,12 +218,11 @@ export function App() {
 
   const tabs = [
     t("tab.launchers"),
-    t("tab.editor"),
-    t("tab.packages"),
-    t("tab.wineUmu"),
-    t("tab.legendary"),
-    t("tab.steam"),
     t("tab.mooncellar"),
+    t("tab.legendary"),
+    // t("tab.steam"),
+    t("tab.wineUmu"),
+    t("tab.packages"),
   ];
 
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
@@ -723,9 +729,21 @@ export function App() {
           tray={tray}
           isTauri={isTauriRuntime()}
           mooncellarConfig={mooncellarConfig}
+          defaultLauncherExecutables={state.defaultLauncherExecutables}
+          runners={state.runners}
+          protonTools={state.umu.protonTools}
           onChangeLocale={changeLanguage}
           onSetCloseToTray={setCloseToTray}
           onMooncellarConfigChanged={setMooncellarConfig}
+          onSaveDefaultLauncherExecutables={async (next) => {
+            const saved = await invokeOrFallback<Record<string, string>>(
+              "save_default_launcher_executables",
+              { executables: next },
+              () => next,
+            );
+            setState((prev) => ({ ...prev, defaultLauncherExecutables: saved }));
+            return saved;
+          }}
           onQuit={quitApp}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
@@ -746,6 +764,7 @@ export function App() {
       {headerView === "downloads" && (
         <DownloadsPage
           downloads={downloads}
+          defaultLauncherExecutables={state.defaultLauncherExecutables}
           onCancel={cancelDownload}
           onRemove={removeDownload}
           onClearFinished={clearFinishedDownloads}
@@ -776,14 +795,14 @@ export function App() {
           legacyHlu={state.legacyHlu}
           busy={busy}
           onCreate={() => {
-            setDraft(newLauncherDraft());
+            setDraft(newLauncherDraft(state.defaultLauncherExecutables));
             setEditingName(null);
-            setTab(1);
+            setHeaderView("editor");
           }}
           onEdit={(launcher) => {
             setDraft(structuredClone(launcher));
             setEditingName(launcher.name);
-            setTab(1);
+            setHeaderView("editor");
           }}
           onRun={runLauncher}
           onStop={stopLauncher}
@@ -809,7 +828,7 @@ export function App() {
         />
       )}
 
-      {!headerView && tab === 1 && (
+      {headerView === "editor" && (
         <EditorPage
           draft={draft}
           previousName={editingName}
@@ -830,6 +849,7 @@ export function App() {
           runners={state.runners}
           protonTools={state.umu.protonTools}
           cores={state.system.retroCores}
+          defaultLauncherExecutables={state.defaultLauncherExecutables}
           busy={busy}
           onChange={setDraft}
           onSave={async () => {
@@ -837,9 +857,10 @@ export function App() {
               launcher: draft,
               previousName: editingName,
             });
+            setHeaderView(null);
             setTab(0);
           }}
-          onCancel={() => setTab(0)}
+          onCancel={() => setHeaderView(null)}
           onCopy={copyText}
           onArtworkUpdated={handleArtworkUpdated}
           onNotify={(title, text) => pushToast(title, text)}
@@ -851,7 +872,7 @@ export function App() {
         />
       )}
 
-      {!headerView && tab === 2 && (
+      {!headerView && tab === 4 && (
         <PackagesPage
           packages={state.packages}
           umu={state.umu}
@@ -928,11 +949,11 @@ export function App() {
           onDeleteRunner={(kind, index, removeDir) =>
             runTask(t("task.runner"), "runner_delete", { kind, index, removeDir })
           }
-          onOpenPackages={() => setTab(2)}
+          onOpenPackages={() => setTab(4)}
         />
       )}
 
-      {!headerView && tab === 4 && (
+      {!headerView && tab === 2 && (
         <LegendaryPage
           available={state.system.tools.legendary}
           status={state.legendaryStatus}
@@ -953,7 +974,7 @@ export function App() {
               path: path ?? null,
             })
           }
-          onOpenPackages={() => setTab(2)}
+          onOpenPackages={() => setTab(4)}
           onOpenAuthUrl={async () => {
             try {
               const url = await invokeOrFallback<string>(
@@ -974,18 +995,21 @@ export function App() {
         />
       )}
 
-      {!headerView && tab === 5 && (
+      {/* Steam tab temporarily disabled; keep SteamPage for future use
+      {!headerView && tab === -1 && (
         <SteamPage
           system={state.system}
           catalog={state.settingsCatalog}
           onCopy={copyText}
         />
       )}
+      */}
 
-      {!headerView && tab === 6 && (
+      {!headerView && tab === 1 && (
         <MoonCellarPage
           config={mooncellarConfig}
           downloads={downloads}
+          defaultLauncherExecutables={state.defaultLauncherExecutables}
           busy={busy}
           onOpenSettings={() => setHeaderView("settings")}
           onOpenDownloads={() => setHeaderView("downloads")}
@@ -996,6 +1020,7 @@ export function App() {
               name: game.name,
               info: {
                 type: "umu",
+                runner: state.defaultLauncherExecutables.umu?.trim() || undefined,
                 category: "Game",
                 mooncellarId: game.id,
                 mooncellarSlug: game.slug,
@@ -1005,7 +1030,7 @@ export function App() {
               settings: [],
             });
             setEditingName(null);
-            setTab(1);
+            setHeaderView("editor");
           }}
           onSaveLauncher={async (launcher: Launcher) => {
             await runTask(t("task.save"), "save_launcher", {

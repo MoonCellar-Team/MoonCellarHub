@@ -116,6 +116,10 @@ mod tests {
                 maximized: true,
             }),
             launcher_playtime: std::collections::BTreeMap::from([("Hades II".to_string(), 3665)]),
+            default_launcher_executables: std::collections::BTreeMap::from([(
+                "pcsx2".to_string(),
+                "/opt/PCSX2.AppImage".to_string(),
+            )]),
         };
         save_app_config(&paths, &updated).unwrap();
         assert_eq!(load_app_config(&paths).unwrap(), updated);

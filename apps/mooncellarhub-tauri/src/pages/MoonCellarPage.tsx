@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
+import {
+  defaultEmulatorExecutable,
+  emulatorExecPlaceholderArgs,
+  emulatorRomPlaceholder,
+  inferLauncherType,
+  isEmulatorType,
+  LAUNCHER_TYPE_OPTIONS,
+} from "../lib/emulators";
 import { useI18n } from "../lib/i18n";
+import { formatPlatformShort } from "../lib/platforms";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -11,14 +20,12 @@ import {
   SectionTitle,
   Select,
   StatusBadge,
-  ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
   ArtworkSyncResult,
   DownloadTask,
   Launcher,
   MatchedRelease,
-  MoonCellarCategory,
   MoonCellarConfig,
   MoonCellarGame,
   MoonCellarPlaythrough,
@@ -26,13 +33,6 @@ import type {
   MoonCellarUserLibrary,
   MoonCellarUserRating,
 } from "../types";
-
-const LAUNCHER_TYPE_OPTIONS = [
-  { value: "umu", label: "UMU (Proton)", sub: "Windows .exe via umu-run" },
-  { value: "proton", label: "Proton", sub: "Windows .exe via Proton" },
-  { value: "wine", label: "Wine", sub: "Windows .exe via Wine" },
-  { value: "linux", label: "Linux", sub: "Native Linux binary / script" },
-];
 
 type CatalogTab = "all" | "playing" | "wishlist" | "backlog";
 
@@ -47,15 +47,6 @@ const STATUS_PRIORITY: Record<string, number> = {
   wishlist: 6,
   dropped: 7,
 };
-
-const ALL_CATEGORIES: MoonCellarCategory[] = [
-  "playing",
-  "wishlist",
-  "backlog",
-  "completed",
-  "played",
-  "dropped",
-];
 
 function primaryStatusKey(entries: MoonCellarPlaythrough[] | undefined): string | null {
   if (!entries || entries.length === 0) return null;
@@ -75,6 +66,7 @@ function primaryStatusKey(entries: MoonCellarPlaythrough[] | undefined): string 
 export function MoonCellarPage({
   config,
   downloads,
+  defaultLauncherExecutables,
   busy,
   onOpenSettings,
   onOpenDownloads,
@@ -87,6 +79,7 @@ export function MoonCellarPage({
 }: {
   config: MoonCellarConfig;
   downloads: DownloadTask[];
+  defaultLauncherExecutables: Record<string, string>;
   busy: boolean;
   onOpenSettings: () => void;
   onOpenDownloads: () => void;
@@ -116,22 +109,23 @@ export function MoonCellarPage({
   const [releases, setReleases] = useState<MatchedRelease[]>([]);
   const [matchingLoading, setMatchingLoading] = useState(false);
 
-  const [ratingBusy, setRatingBusy] = useState(false);
-  const [ptBusy, setPtBusy] = useState(false);
-  const [ptFormOpen, setPtFormOpen] = useState(false);
-  const [editingPtId, setEditingPtId] = useState<string | null>(null);
-  const [ptCategory, setPtCategory] = useState<MoonCellarCategory>("playing");
-  const [ptHours, setPtHours] = useState("");
-  const [ptDate, setPtDate] = useState("");
-  const [ptComment, setPtComment] = useState("");
-  const [ptMastered, setPtMastered] = useState(false);
-
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [selectedExec, setSelectedExec] = useState("");
   const [launcherType, setLauncherType] = useState("umu");
+  const [emulatorExec, setEmulatorExec] = useState("");
+  const [retroCore, setRetroCore] = useState("");
+  const [detectedEmulators, setDetectedEmulators] = useState<Record<string, string>>({});
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [creatingLauncher, setCreatingLauncher] = useState(false);
+
+  useEffect(() => {
+    void invokeOrFallback<Record<string, string>>(
+      "detect_emulators",
+      {},
+      () => ({}),
+    ).then(setDetectedEmulators);
+  }, []);
 
   const isSignedIn = Boolean(config.account?.id);
 
@@ -247,9 +241,13 @@ export function MoonCellarPage({
     ) {
       const first = currentTask.executables[0];
       setSelectedExec(first);
-      setLauncherType(first.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+      const inferred = inferLauncherType(first, `${currentTask.releaseTitle} ${currentTask.installDir}`);
+      setLauncherType(inferred);
+      setEmulatorExec(
+        defaultEmulatorExecutable(inferred, detectedEmulators, defaultLauncherExecutables),
+      );
     }
-  }, [currentTask, selectedExec]);
+  }, [currentTask, selectedExec, detectedEmulators, defaultLauncherExecutables]);
 
   const searchAll = useCallback(
     async (nextQuery: string, nextPage: number) => {
@@ -332,8 +330,6 @@ export function MoonCellarPage({
     setActiveTaskId(null);
     setSelectedExec("");
     setCustomInstallDir("");
-    setPtFormOpen(false);
-    setEditingPtId(null);
     setMatchingLoading(true);
     try {
       const matched = await invokeOrFallback<MatchedRelease[]>(
@@ -350,190 +346,12 @@ export function MoonCellarPage({
     }
   };
 
-  const handleSetRating = async (value: number) => {
-    if (!selected || !isSignedIn) return;
-    const existing = ratingByGame.get(selected.id);
-    setRatingBusy(true);
-    try {
-      const saved = await invokeOrFallback<MoonCellarUserRating>(
-        "mooncellar_set_rating",
-        {
-          gameId: selected.id,
-          ratingId: existing?.id ?? null,
-          rating: value,
-        },
-        () => ({
-          id: existing?.id ?? "mock-rating",
-          gameId: selected.id,
-          userId: config.account?.id ?? "",
-          rating: value,
-        }),
-      );
-      setLibrary((prev) => ({
-        ...prev,
-        ratings: [
-          ...prev.ratings.filter((r) => r.gameId !== selected.id),
-          saved,
-        ],
-      }));
-      onNotify("MoonCellar", t("mc.ratingSaved"));
-    } catch (err) {
-      onNotify(t("common.error"), String(err));
-    } finally {
-      setRatingBusy(false);
-    }
-  };
-
-  const handleClearRating = async () => {
-    if (!selected || !isSignedIn) return;
-    const existing = ratingByGame.get(selected.id);
-    if (!existing) return;
-    setRatingBusy(true);
-    try {
-      await invokeOrFallback(
-        "mooncellar_remove_rating",
-        { ratingId: existing.id },
-        () => undefined,
-      );
-      setLibrary((prev) => ({
-        ...prev,
-        ratings: prev.ratings.filter((r) => r.id !== existing.id),
-      }));
-      onNotify("MoonCellar", t("mc.ratingRemoved"));
-    } catch (err) {
-      onNotify(t("common.error"), String(err));
-    } finally {
-      setRatingBusy(false);
-    }
-  };
-
-  const openNewPlaythroughForm = (category: MoonCellarCategory) => {
-    setEditingPtId(null);
-    setPtCategory(category);
-    setPtHours("");
-    setPtDate("");
-    setPtComment("");
-    setPtMastered(false);
-    setPtFormOpen(true);
-  };
-
-  const openEditPlaythroughForm = (pt: MoonCellarPlaythrough) => {
-    setEditingPtId(pt.id);
-    setPtCategory(
-      (ALL_CATEGORIES.includes(pt.category as MoonCellarCategory)
-        ? pt.category
-        : "playing") as MoonCellarCategory,
-    );
-    setPtHours(pt.time != null ? String(pt.time) : "");
-    setPtDate(pt.date ?? "");
-    setPtComment(pt.comment ?? "");
-    setPtMastered(Boolean(pt.isMastered));
-    setPtFormOpen(true);
-  };
-
-  const handleSavePlaythrough = async () => {
-    if (!selected || !isSignedIn) return;
-    const parsedHours = ptHours.trim() ? Number(ptHours.trim()) : null;
-    const validHours =
-      parsedHours != null && Number.isFinite(parsedHours) && parsedHours >= 0
-        ? parsedHours
-        : null;
-    setPtBusy(true);
-    try {
-      let saved: MoonCellarPlaythrough;
-      if (editingPtId) {
-        saved = await invokeOrFallback<MoonCellarPlaythrough>(
-          "mooncellar_update_playthrough",
-          {
-            playthroughId: editingPtId,
-            category: ptCategory,
-            isMastered: ptMastered,
-            time: validHours,
-            date: ptDate.trim() || null,
-            comment: ptComment.trim() || null,
-          },
-          () => ({
-            id: editingPtId,
-            userId: config.account?.id ?? "",
-            gameId: selected.id,
-            category: ptCategory,
-            isMastered: ptMastered,
-            isPublic: false,
-            isSpoiler: false,
-            time: validHours ?? undefined,
-            date: ptDate.trim() || undefined,
-            comment: ptComment.trim() || undefined,
-          }),
-        );
-        setLibrary((prev) => ({
-          ...prev,
-          playthroughs: prev.playthroughs.map((p) => (p.id === saved.id ? saved : p)),
-        }));
-      } else {
-        saved = await invokeOrFallback<MoonCellarPlaythrough>(
-          "mooncellar_save_playthrough",
-          {
-            gameId: selected.id,
-            category: ptCategory,
-            isMastered: ptMastered,
-            time: validHours,
-            date: ptDate.trim() || null,
-            comment: ptComment.trim() || null,
-          },
-          () => ({
-            id: `mock-pt-${Date.now()}`,
-            userId: config.account?.id ?? "",
-            gameId: selected.id,
-            category: ptCategory,
-            isMastered: ptMastered,
-            isPublic: false,
-            isSpoiler: false,
-            time: validHours ?? undefined,
-            date: ptDate.trim() || undefined,
-            comment: ptComment.trim() || undefined,
-          }),
-        );
-        setLibrary((prev) => ({
-          ...prev,
-          playthroughs: [saved, ...prev.playthroughs],
-        }));
-      }
-      setPtFormOpen(false);
-      setEditingPtId(null);
-      onNotify("MoonCellar", t("mc.playthroughSaved"));
-    } catch (err) {
-      onNotify(t("common.error"), String(err));
-    } finally {
-      setPtBusy(false);
-    }
-  };
-
-  const handleDeletePlaythrough = async (playthroughId: string) => {
-    if (!isSignedIn) return;
-    setPtBusy(true);
-    try {
-      await invokeOrFallback(
-        "mooncellar_delete_playthrough",
-        { playthroughId },
-        () => undefined,
-      );
-      setLibrary((prev) => ({
-        ...prev,
-        playthroughs: prev.playthroughs.filter((p) => p.id !== playthroughId),
-      }));
-      if (editingPtId === playthroughId) {
-        setPtFormOpen(false);
-        setEditingPtId(null);
-      }
-      onNotify("MoonCellar", t("mc.playthroughDeleted"));
-    } catch (err) {
-      onNotify(t("common.error"), String(err));
-    } finally {
-      setPtBusy(false);
-    }
-  };
-
-  const startDownload = async (uri: string, releaseTitle: string, hint?: string) => {
+  const startDownload = async (
+    uri: string,
+    releaseTitle: string,
+    hint?: string,
+    headers?: Record<string, string>,
+  ) => {
     if (!selected) return;
     setStartingDownload(true);
     try {
@@ -548,6 +366,7 @@ export function MoonCellarPage({
           uri,
           destDir: customInstallDir.trim() || null,
           executableHint: hint ?? null,
+          headers: headers ?? null,
         },
         () => ({
           id: "mock",
@@ -585,8 +404,13 @@ export function MoonCellarPage({
     const updated = await onRescanDownload(currentTask.id);
     if (updated && updated.executables.length > 0) {
       setSelectedExec(updated.executables[0]);
-      setLauncherType(
-        updated.executables[0].toLowerCase().endsWith(".exe") ? "umu" : "linux",
+      const inferred = inferLauncherType(
+        updated.executables[0],
+        `${updated.releaseTitle} ${updated.installDir}`,
+      );
+      setLauncherType(inferred);
+      setEmulatorExec(
+        defaultEmulatorExecutable(inferred, detectedEmulators, defaultLauncherExecutables),
       );
     }
   };
@@ -595,12 +419,26 @@ export function MoonCellarPage({
     if (!selected) return;
     setCreatingLauncher(true);
     try {
+      const emu = isEmulatorType(launcherType);
+      const targetFile = selectedExec.trim() || undefined;
+      const emuBin =
+        emulatorExec.trim() ||
+        defaultEmulatorExecutable(launcherType, detectedEmulators, defaultLauncherExecutables) ||
+        undefined;
+      const defaultRunner =
+        launcherType === "wine" || launcherType === "proton" || launcherType === "umu"
+          ? defaultLauncherExecutables[launcherType]?.trim() || undefined
+          : undefined;
       const launcher: Launcher = {
         name: selected.name,
         info: {
           type: launcherType,
-          exec: selectedExec.trim() || undefined,
-          workingDir: currentTask?.installDir || undefined,
+          exec: emu ? undefined : targetFile,
+          runner: defaultRunner,
+          workingDir: emu ? undefined : currentTask?.installDir || undefined,
+          executable: emu ? emuBin : undefined,
+          rom: emu ? targetFile : undefined,
+          core: launcherType === "retroarch" ? retroCore.trim() || undefined : undefined,
           category: "Games",
           mooncellarId: selected.id,
           mooncellarSlug: selected.slug,
@@ -834,11 +672,33 @@ export function MoonCellarPage({
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {game.releaseYear ? `${game.releaseYear} · ` : ""}
+                      {game.releaseYear && (
+                        <span className="mch-mc-card__year">{game.releaseYear}</span>
+                      )}
+                      {game.releaseYear && game.genres && game.genres.length > 0 ? " · " : ""}
                       {game.genres && game.genres.length > 0
                         ? game.genres.slice(0, 2).join(", ")
-                        : game.slug}
+                        : !game.releaseYear && !game.platforms?.length
+                          ? game.slug
+                          : ""}
                     </div>
+                    {game.platforms && game.platforms.length > 0 && (
+                      <div
+                        className="mch-mc-platforms"
+                        title={game.platforms.join(", ")}
+                      >
+                        {game.platforms.slice(0, 3).map((platform) => (
+                          <span className="mch-mc-platform-tag" key={platform}>
+                            {formatPlatformShort(platform)}
+                          </span>
+                        ))}
+                        {game.platforms.length > 3 && (
+                          <span className="mch-mc-platform-tag mch-mc-platform-tag--more">
+                            +{game.platforms.length - 3}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -928,9 +788,22 @@ export function MoonCellarPage({
                     {selected.steamAppId ? ` · Steam ${selected.steamAppId}` : ""}
                   </div>
                   <div className="mc-row" style={{ gap: 6 }}>
+                    {(() => {
+                      const statusKey = primaryStatusKey(playthroughsByGame.get(selected.id));
+                      return statusKey ? (
+                        <span className={`mch-mc-chip mch-mc-chip--${statusKey}`}>
+                          {statusLabel(statusKey)}
+                        </span>
+                      ) : null;
+                    })()}
                     {(selected.rating ?? selected.averageRating) != null && (
                       <span className="mch-mc-chip">
                         ★ {(selected.rating ?? selected.averageRating)!.toFixed(1)}
+                      </span>
+                    )}
+                    {ratingByGame.get(selected.id)?.rating != null && (
+                      <span className="mch-mc-chip mch-mc-chip--user-rating">
+                        ★ {ratingByGame.get(selected.id)!.rating}
                       </span>
                     )}
                     <Button kind="ghost" onClick={() => openGameOnWeb(selected.slug)}>
@@ -943,179 +816,25 @@ export function MoonCellarPage({
                     {selected.genres.join(" · ")}
                   </div>
                 )}
+                {selected.platforms && selected.platforms.length > 0 && (
+                  <div className="mch-mc-platforms">
+                    {selected.platforms.map((platform) => (
+                      <span
+                        className="mch-mc-platform-tag"
+                        key={platform}
+                        title={platform}
+                      >
+                        {formatPlatformShort(platform)}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {selected.summary && (
                   <p className="mc-caption" style={{ maxHeight: 96, overflow: "auto" }}>
                     {selected.summary}
                   </p>
                 )}
               </div>
-            </div>
-
-            <div className="mch-mc-tracking">
-              <div className="mc-row mc-row--between">
-                <SectionTitle>{t("mc.trackingTitle")}</SectionTitle>
-                {!isSignedIn && (
-                  <Button kind="ghost" onClick={onOpenSettings}>
-                    {t("shell.settings")}
-                  </Button>
-                )}
-              </div>
-              {!isSignedIn ? (
-                <p className="mc-caption">{t("mc.signInForTracking")}</p>
-              ) : (
-                <>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <span className="mch-field-label">{t("mc.yourRating")}</span>
-                    <div className="mch-mc-rating-bar">
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
-                        const active = ratingByGame.get(selected.id)?.rating === num;
-                        return (
-                          <button
-                            key={num}
-                            type="button"
-                            disabled={ratingBusy}
-                            className={`mch-mc-rating-btn${active ? " mch-mc-rating-btn--active" : ""}`}
-                            onClick={() => void handleSetRating(num)}
-                          >
-                            {num}
-                          </button>
-                        );
-                      })}
-                      {ratingByGame.get(selected.id) && (
-                        <Button
-                          kind="ghost"
-                          disabled={ratingBusy}
-                          onClick={() => void handleClearRating()}
-                        >
-                          {t("mc.clearRating")}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 6 }}>
-                      <span className="mch-field-label">{t("mc.playthroughsTitle")}</span>
-                      <div className="mc-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                        {(["playing", "wishlist", "backlog", "completed"] as const).map((cat) => (
-                          <Button
-                            key={cat}
-                            kind="ghost"
-                            disabled={ptBusy}
-                            onClick={() => openNewPlaythroughForm(cat)}
-                          >
-                            + {statusLabel(cat)}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {(playthroughsByGame.get(selected.id) ?? []).length === 0 ? (
-                      <p className="mc-caption">{t("mc.playthroughEmpty")}</p>
-                    ) : (
-                      <div className="mch-list">
-                        {(playthroughsByGame.get(selected.id) ?? []).map((pt) => (
-                          <div className="mch-list-row" key={pt.id}>
-                            <div className="mch-list-row__main">
-                              <div className="mc-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                                <span className={`mch-mc-chip mch-mc-chip--${pt.category}`}>
-                                  {statusLabel(pt.category)}
-                                </span>
-                                {pt.isMastered && (
-                                  <span className="mch-mc-chip mch-mc-chip--mastered">
-                                    {t("mc.statusMastered")}
-                                  </span>
-                                )}
-                                {pt.time != null && (
-                                  <span className="mch-list-row__sub">{pt.time} h</span>
-                                )}
-                                {pt.date && (
-                                  <span className="mch-list-row__sub">{pt.date}</span>
-                                )}
-                              </div>
-                              {pt.comment && (
-                                <span className="mch-list-row__sub">{pt.comment}</span>
-                              )}
-                            </div>
-                            <div className="mc-row">
-                              <Button
-                                kind="ghost"
-                                disabled={ptBusy}
-                                onClick={() => openEditPlaythroughForm(pt)}
-                              >
-                                {t("mc.editPlaythrough")}
-                              </Button>
-                              <Button
-                                kind="ghost"
-                                disabled={ptBusy}
-                                onClick={() => void handleDeletePlaythrough(pt.id)}
-                              >
-                                {t("mc.deletePlaythrough")}
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {ptFormOpen && (
-                      <div className="mch-mc-pt-form">
-                        <div className="mch-mc-pt-row">
-                          <Select
-                            value={ptCategory}
-                            onChange={(v) => setPtCategory(v as MoonCellarCategory)}
-                            options={ALL_CATEGORIES.map((c) => ({
-                              value: c,
-                              label: statusLabel(c),
-                            }))}
-                          />
-                          <Input
-                            value={ptHours}
-                            onChange={setPtHours}
-                            placeholder={t("mc.playthroughHours")}
-                          />
-                          <Input
-                            value={ptDate}
-                            onChange={setPtDate}
-                            placeholder={t("mc.playthroughDate")}
-                          />
-                        </div>
-                        <Input
-                          value={ptComment}
-                          onChange={setPtComment}
-                          placeholder={t("mc.playthroughNote")}
-                        />
-                        <div className="mc-row mc-row--between" style={{ flexWrap: "wrap" }}>
-                          <ToggleSwitch
-                            checked={ptMastered}
-                            onChange={setPtMastered}
-                            label={t("mc.playthroughMastered")}
-                          />
-                          <div className="mc-row">
-                            <Button
-                              kind="ghost"
-                              disabled={ptBusy}
-                              onClick={() => {
-                                setPtFormOpen(false);
-                                setEditingPtId(null);
-                              }}
-                            >
-                              {t("common.cancel")}
-                            </Button>
-                            <Button
-                              kind="accent"
-                              disabled={ptBusy}
-                              onClick={() => void handleSavePlaythrough()}
-                            >
-                              {ptBusy ? t("shell.busy") : t("common.save")}
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
             </div>
 
             <div className="mch-field-col">
@@ -1163,6 +882,7 @@ export function MoonCellarPage({
                                 uri,
                                 item.release.title,
                                 item.release.executableHint,
+                                item.headers ?? item.release.headers,
                               )
                             }
                           >
@@ -1268,7 +988,9 @@ export function MoonCellarPage({
                   <>
                     <div className="mch-grid-2">
                       <div className="mch-field-col">
-                        <span className="mch-field-label">{t("mc.selectExecutable")}</span>
+                        <span className="mch-field-label">
+                          {isEmulatorType(launcherType) ? t("mc.selectRomFile") : t("mc.selectExecutable")}
+                        </span>
                         {currentTask.executables.length > 0 ? (
                           <Select
                             value={selectedExec}
@@ -1283,14 +1005,33 @@ export function MoonCellarPage({
                             emptyLabel={t("common.nothingFound")}
                             onChange={(val) => {
                               setSelectedExec(val);
-                              setLauncherType(val.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+                              const inferred = inferLauncherType(
+                                val,
+                                `${currentTask.releaseTitle} ${currentTask.installDir}`,
+                              );
+                              setLauncherType(inferred);
+                              if (isEmulatorType(inferred)) {
+                                setEmulatorExec(
+                                  defaultEmulatorExecutable(
+                                    inferred,
+                                    detectedEmulators,
+                                    defaultLauncherExecutables,
+                                  ),
+                                );
+                              }
                             }}
                           />
                         ) : (
                           <Input
                             value={selectedExec}
                             onChange={setSelectedExec}
-                            placeholder={t("editor.execPlaceholder")}
+                            placeholder={
+                              isEmulatorType(launcherType)
+                                ? emulatorRomPlaceholder(launcherType)
+                                : launcherType === "linux"
+                                  ? t("editor.execPlaceholderLinux")
+                                  : t("editor.execPlaceholderWindows")
+                            }
                           />
                         )}
                       </div>
@@ -1303,10 +1044,46 @@ export function MoonCellarPage({
                           searchPlaceholder={t("common.search")}
                           resetLabel={t("common.reset")}
                           emptyLabel={t("common.nothingFound")}
-                          onChange={setLauncherType}
+                          onChange={(nextType) => {
+                            setLauncherType(nextType);
+                            if (isEmulatorType(nextType)) {
+                              setEmulatorExec(
+                                defaultEmulatorExecutable(
+                                  nextType,
+                                  detectedEmulators,
+                                  defaultLauncherExecutables,
+                                ),
+                              );
+                            }
+                          }}
                         />
                       </div>
                     </div>
+                    {isEmulatorType(launcherType) && (
+                      <div className="mch-grid-2">
+                        <div className="mch-field-col">
+                          <span className="mch-field-label">{t("mc.emulatorExecLabel")}</span>
+                          <Input
+                            value={emulatorExec}
+                            onChange={setEmulatorExec}
+                            placeholder={t(
+                              "mc.emulatorExecPlaceholder",
+                              emulatorExecPlaceholderArgs(launcherType),
+                            )}
+                          />
+                        </div>
+                        {launcherType === "retroarch" && (
+                          <div className="mch-field-col">
+                            <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
+                            <Input
+                              value={retroCore}
+                              onChange={setRetroCore}
+                              placeholder="/usr/lib/libretro/..._libretro.so"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div className="mc-row">
                       <Button
                         kind="accent"

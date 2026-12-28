@@ -15,7 +15,8 @@ use mooncellarhub_core::mooncellar::{
 use mooncellarhub_core::sources::{
     self, DownloadOutcome, DownloadSource, MatchedRelease, SourceKind,
 };
-use mooncellarhub_core::{launcher_ops, shell, store};
+use mooncellarhub_core::{detect, launcher_ops, shell, store};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -345,6 +346,7 @@ pub async fn mooncellar_download_release(
     dest_dir: Option<String>,
     game_slug: String,
     executable_hint: Option<String>,
+    headers: Option<BTreeMap<String, String>>,
 ) -> Result<DownloadOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
@@ -378,11 +380,13 @@ pub async fn mooncellar_download_release(
             base_dir.join(safe_slug)
         };
         let reporter = TauriReporter { app };
-        sources::download_release(
+        let hdrs = headers.unwrap_or_default();
+        sources::download_release_with_headers(
             &uri,
             &target_dir,
             cfg.torrent_handler,
             executable_hint.as_deref(),
+            &hdrs,
             &reporter,
         )
         .map_err(|e| e.to_string())
@@ -408,6 +412,16 @@ pub async fn mooncellar_scan_executables(
             &PathBuf::from(dir),
             hint.as_deref(),
         ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn detect_emulators() -> Result<BTreeMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let paths = paths_or_err()?;
+        Ok(detect::detect_emulators(&paths))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -448,6 +462,7 @@ pub async fn mooncellar_start_download(
     uri: String,
     dest_dir: Option<String>,
     executable_hint: Option<String>,
+    headers: Option<BTreeMap<String, String>>,
 ) -> Result<DownloadTask, String> {
     let paths = paths_or_err()?;
     let cfg = mooncellar::load_config(&paths).unwrap_or_default();
@@ -492,6 +507,7 @@ pub async fn mooncellar_start_download(
             target_dir,
             torrent_handler: cfg.torrent_handler,
             executable_hint,
+            headers: headers.unwrap_or_default(),
         },
     )
 }

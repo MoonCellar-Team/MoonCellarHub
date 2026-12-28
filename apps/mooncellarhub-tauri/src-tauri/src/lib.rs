@@ -145,6 +145,7 @@ struct AppStateDto {
     launcher_icons: HashMap<String, String>,
     launcher_artwork: HashMap<String, LauncherArtworkDto>,
     launcher_playtime: BTreeMap<String, u64>,
+    default_launcher_executables: BTreeMap<String, String>,
     running_launchers: Vec<process_manager::RunningLauncherDto>,
     settings_catalog: Vec<SettingGroup>,
     packages: PackagesFile,
@@ -411,6 +412,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let cfg = store::load_app_config(&paths).unwrap_or_default();
         let language = mooncellarhub_core::model::normalize_language(&cfg.language).to_string();
         let launcher_playtime = cfg.launcher_playtime;
+        let default_launcher_executables = cfg.default_launcher_executables;
 
         Ok::<_, String>(AppStateDto {
             data_dir: paths.root().display().to_string(),
@@ -419,6 +421,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             launcher_icons,
             launcher_artwork,
             launcher_playtime,
+            default_launcher_executables,
             running_launchers,
             settings_catalog,
             packages,
@@ -1595,6 +1598,17 @@ fn set_language(app: AppHandle, language: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn save_default_launcher_executables(
+    executables: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let paths = paths_or_err()?;
+    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+    cfg.set_default_launcher_executables(executables);
+    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+    Ok(cfg.default_launcher_executables)
+}
+
+#[tauri::command]
 fn hide_to_tray(
     app: AppHandle,
     state: tauri::State<'_, tray::TrayState>,
@@ -2144,6 +2158,8 @@ pub fn run() {
             mooncellar_cmd::mooncellar_rescan_download,
             mooncellar_cmd::mooncellar_has_aria2c,
             mooncellar_cmd::mooncellar_scan_executables,
+            mooncellar_cmd::detect_emulators,
+            save_default_launcher_executables,
             mooncellar_cmd::mooncellar_toggle_launcher_private,
             mooncellar_cmd::open_external_url,
             mooncellar_cmd::open_folder_path,

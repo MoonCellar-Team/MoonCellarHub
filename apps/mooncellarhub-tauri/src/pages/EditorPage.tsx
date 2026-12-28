@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import {
+  emulatorExecPlaceholderArgs,
+  emulatorRomPlaceholder,
+  isEmulatorType,
+} from "../lib/emulators";
 import { MoonCellarLinkModal } from "../components/MoonCellarLinkModal";
 import { SgdbModal } from "../components/SgdbModal";
 import { SteamExportModal } from "../components/SteamExportModal";
@@ -37,7 +42,18 @@ import {
   type UmuDatabaseEntry,
 } from "../types";
 
-const TYPES = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
+const TYPES = [
+  "wine",
+  "proton",
+  "umu",
+  "legendary",
+  "retroarch",
+  "pcsx2",
+  "dolphin",
+  "eden",
+  "rpcs3",
+  "linux",
+];
 const UMU_STORE_PRESETS: Array<{ value: string; label?: string; sub: string }> = [
   { value: "none", sub: "none" },
   { value: "egs", label: "Epic Games Store", sub: "egs" },
@@ -76,6 +92,7 @@ export function EditorPage({
   runners,
   protonTools,
   cores,
+  defaultLauncherExecutables,
   busy,
   onChange,
   onSave,
@@ -97,6 +114,7 @@ export function EditorPage({
   runners: PrefixLists;
   protonTools: CompatTool[];
   cores: RetroCore[];
+  defaultLauncherExecutables: Record<string, string>;
   busy: boolean;
   onChange: (next: Launcher) => void;
   onSave: () => void;
@@ -682,7 +700,27 @@ export function EditorPage({
         <Segmented
           items={TYPES}
           current={typeIdx}
-          onChange={(idx) => onChange({ ...draft, info: { ...draft.info, type: TYPES[idx] } })}
+          onChange={(idx) => {
+            const prevType = draft.info.type;
+            const nextType = TYPES[idx];
+            const nextInfo = { ...draft.info, type: nextType };
+            if (isEmulatorType(nextType)) {
+              const curExec = (draft.info.executable ?? "").trim();
+              const prevDefault = (defaultLauncherExecutables[prevType] ?? "").trim();
+              if (!curExec || (prevDefault && curExec === prevDefault)) {
+                const nextDefault = (defaultLauncherExecutables[nextType] ?? "").trim();
+                nextInfo.executable = nextDefault || undefined;
+              }
+            } else if (nextType === "wine" || nextType === "proton" || nextType === "umu") {
+              const curRunner = (draft.info.runner ?? "").trim();
+              const prevDefault = (defaultLauncherExecutables[prevType] ?? "").trim();
+              if (!curRunner || (prevDefault && curRunner === prevDefault)) {
+                const nextDefault = (defaultLauncherExecutables[nextType] ?? "").trim();
+                nextInfo.runner = nextDefault || undefined;
+              }
+            }
+            onChange({ ...draft, info: nextInfo });
+          }}
         />
 
         {(draft.info.type === "wine" ||
@@ -694,7 +732,11 @@ export function EditorPage({
               <span className="mch-field-label">{t("editor.execLabel")}</span>
               <Input
                 value={draft.info.exec ?? ""}
-                placeholder={t("editor.execPlaceholder")}
+                placeholder={
+                  draft.info.type === "linux"
+                    ? t("editor.execPlaceholderLinux")
+                    : t("editor.execPlaceholderWindows")
+                }
                 onChange={(exec) => onChange({ ...draft, info: { ...draft.info, exec } })}
               />
             </div>
@@ -784,7 +826,11 @@ export function EditorPage({
                 <>
                   <Input
                     value={draft.info.runner ?? ""}
-                    placeholder={t("editor.runnerPlaceholder")}
+                    placeholder={
+                      prefixKind === "wine"
+                        ? t("editor.runnerPlaceholderWine")
+                        : t("editor.runnerPlaceholderProton")
+                    }
                     onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
                   />
                   {runnerList.length > 0 && (
@@ -868,7 +914,8 @@ export function EditorPage({
         {(draft.info.type === "umu" ||
           draft.info.type === "linux" ||
           draft.info.type === "wine" ||
-          draft.info.type === "proton") && (
+          draft.info.type === "proton" ||
+          isEmulatorType(draft.info.type)) && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
               <span className="mch-field-label">{t("editor.preLaunchLabel")}</span>
@@ -931,37 +978,57 @@ export function EditorPage({
           </div>
         )}
 
-        {draft.info.type === "retroarch" && (
-          <div className="mch-grid-2">
-            <div className="mch-field-col">
-              <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
-              <Input
-                value={draft.info.core ?? ""}
-                placeholder="/usr/lib/libretro/..._libretro.so"
-                onChange={(core) => onChange({ ...draft, info: { ...draft.info, core } })}
-              />
-              {cores.length > 0 && (
-                <div className="mc-row">
-                  {cores.slice(0, 4).map((c) => (
-                    <Button
-                      key={c.path}
-                      onClick={() => onChange({ ...draft, info: { ...draft.info, core: c.path } })}
-                    >
-                      {c.name}
-                    </Button>
-                  ))}
-                </div>
-              )}
+        {isEmulatorType(draft.info.type) && (
+          <>
+            <div className="mch-grid-2">
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("mc.emulatorExecLabel")}</span>
+                <Input
+                  value={draft.info.executable ?? ""}
+                  placeholder={
+                    defaultLauncherExecutables[draft.info.type] ||
+                    t(
+                      "mc.emulatorExecPlaceholder",
+                      emulatorExecPlaceholderArgs(draft.info.type),
+                    )
+                  }
+                  onChange={(executable) =>
+                    onChange({ ...draft, info: { ...draft.info, executable } })
+                  }
+                />
+              </div>
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("editor.romFileLabel")}</span>
+                <Input
+                  value={draft.info.rom ?? ""}
+                  placeholder={emulatorRomPlaceholder(draft.info.type)}
+                  onChange={(rom) => onChange({ ...draft, info: { ...draft.info, rom } })}
+                />
+              </div>
             </div>
-            <div className="mch-field-col">
-              <span className="mch-field-label">{t("editor.romFileLabel")}</span>
-              <Input
-                value={draft.info.rom ?? ""}
-                placeholder="/path/to/game.iso"
-                onChange={(rom) => onChange({ ...draft, info: { ...draft.info, rom } })}
-              />
-            </div>
-          </div>
+            {draft.info.type === "retroarch" && (
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
+                <Input
+                  value={draft.info.core ?? ""}
+                  placeholder="/usr/lib/libretro/..._libretro.so"
+                  onChange={(core) => onChange({ ...draft, info: { ...draft.info, core } })}
+                />
+                {cores.length > 0 && (
+                  <div className="mc-row">
+                    {cores.slice(0, 4).map((c) => (
+                      <Button
+                        key={c.path}
+                        onClick={() => onChange({ ...draft, info: { ...draft.info, core: c.path } })}
+                      >
+                        {c.name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
 
         <SectionTitle>{t("editor.commandPreview")}</SectionTitle>

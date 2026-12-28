@@ -6,11 +6,13 @@
 
 use crate::model::{Launcher, LauncherInfo};
 use crate::paths::HubPaths;
+use std::path::{Path, PathBuf};
 
 /// Environment prefixes produced by the settings editor come first, then the
 /// runner, then the executable and finally the user arguments.
 pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     let info = &launcher.info;
+    let app_cfg = crate::store::load_app_config(paths).unwrap_or_default();
     let mut pre_env: Vec<String> = Vec::new();
     let mut pre_wrappers: Vec<String> = Vec::new();
     let mut mid: Vec<String> = Vec::new();
@@ -19,12 +21,9 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     let mut debug_enabled = false;
     let mut gamescope: Option<String> = None;
     let mut strangle: Option<String> = None;
+    let effective_umu_runner = resolve_with_default(&info.runner, app_cfg.default_executable_for("umu"));
     let is_wineland = info.kind == "umu"
-        && info
-            .runner
-            .as_deref()
-            .map(|r| r.to_lowercase().contains("wineland"))
-            .unwrap_or(false);
+        && effective_umu_runner.to_lowercase().contains("wineland");
 
     for setting in &launcher.settings {
         if setting.value.trim().is_empty() {
@@ -71,13 +70,14 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     match info.kind.as_str() {
         "wine" => {
             let exec = opt(&info.exec);
+            let runner = resolve_with_default(&info.runner, app_cfg.default_executable_for("wine"));
             let wd = effective_working_dir(info, &exec);
             if !wd.is_empty() {
                 complete.push(format!("cd \"{}\";", wd));
             }
             complete.push(format!("WINEPREFIX=\"{}\"", opt(&info.prefix)));
             complete.extend(pre.clone());
-            complete.push(format!("\"{}\"", opt(&info.runner)));
+            complete.push(format!("\"{}\"", runner));
             complete.extend(mid.clone());
             complete.push(format!("\"{}\"", exec));
             complete.extend(post.clone());
@@ -85,6 +85,8 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "proton" => {
             let exec = opt(&info.exec);
+            let runner =
+                resolve_with_default(&info.runner, app_cfg.default_executable_for("proton"));
             let wd = effective_working_dir(info, &exec);
             if !wd.is_empty() {
                 complete.push(format!("cd \"{}\";", wd));
@@ -95,7 +97,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             ));
             complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", opt(&info.prefix)));
             complete.extend(pre.clone());
-            complete.push(format!("\"{}\" run \"{}\"", opt(&info.runner), exec));
+            complete.push(format!("\"{}\" run \"{}\"", runner, exec));
             complete.extend(mid.clone());
             complete.extend(post.clone());
             complete.push(debug);
@@ -138,7 +140,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
-                let proton = crate::umu::normalize_proton_path(&opt(&info.runner), paths);
+                let proton = crate::umu::normalize_proton_path(&effective_umu_runner, paths);
                 complete.push(format!("WINEPREFIX=\"{}\"", prefix));
                 complete.push(format!("PROTONPATH=\"{}\"", proton));
             }
@@ -195,15 +197,19 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 debug.replace('>', ">>")
             ));
             if runner_type == "wine" {
+                let runner =
+                    resolve_with_default(&info.runner, app_cfg.default_executable_for("wine"));
                 complete.extend(pre.clone());
                 complete.push(format!(
                     "{leg} launch --wine \"{}\" --wine-prefix \"{}\" {}",
-                    opt(&info.runner),
+                    runner,
                     prefix,
                     id
                 ));
             } else if runner_type == "umu" {
-                let proton = crate::umu::normalize_proton_path(&opt(&info.runner), paths);
+                let runner =
+                    resolve_with_default(&info.runner, app_cfg.default_executable_for("umu"));
+                let proton = crate::umu::normalize_proton_path(&runner, paths);
                 let umu_bin = crate::umu::umu_run_command_path(paths);
                 complete.push("UMU_USE_STEAM=1".to_string());
                 complete.push("UMU_CONTAINER_NSENTER=1".to_string());
@@ -240,6 +246,8 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     umu_bin, id
                 ));
             } else {
+                let runner =
+                    resolve_with_default(&info.runner, app_cfg.default_executable_for("proton"));
                 complete.push(format!(
                     "STEAM_COMPAT_CLIENT_INSTALL_PATH=\"{}\"",
                     steam_path
@@ -248,7 +256,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 complete.extend(pre.clone());
                 complete.push(format!(
                     "{leg} launch --no-wine --wrapper \"{}\" run {}",
-                    opt(&info.runner),
+                    runner,
                     id
                 ));
             }
@@ -262,12 +270,55 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "retroarch" => {
             complete.extend(pre.clone());
+            let core = opt(&info.core);
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("retroarch"));
+            let bin = format_emulator_bin(&exec, "retroarch", &[&rom, &core]);
             complete.push(format!(
-                "\"{}\" --verbose -L \"{}\" \"{}\"",
-                opt(&info.executable),
-                opt(&info.core),
-                opt(&info.rom)
+                "{} --verbose -L \"{}\" \"{}\"",
+                bin, core, rom
             ));
+            complete.extend(post.clone());
+            complete.push(debug);
+        }
+        "pcsx2" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("pcsx2"));
+            let bin = format_emulator_bin(&exec, "pcsx2-qt", &[&rom]);
+            complete.push(format!("{} -batch -fullscreen -- \"{}\"", bin, rom));
+            complete.extend(post.clone());
+            complete.push(debug);
+        }
+        "dolphin" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("dolphin"));
+            let bin = format_emulator_bin(&exec, "dolphin-emu", &[&rom]);
+            complete.push(format!("{} -b -e \"{}\"", bin, rom));
+            complete.extend(post.clone());
+            complete.push(debug);
+        }
+        "eden" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("eden"));
+            let bin = format_emulator_bin(&exec, "eden", &[&rom]);
+            complete.push(format!("{} -f -g \"{}\"", bin, rom));
+            complete.extend(post.clone());
+            complete.push(debug);
+        }
+        "rpcs3" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("rpcs3"));
+            let bin = format_emulator_bin(&exec, "rpcs3", &[&rom]);
+            complete.push(format!("{} --no-gui \"{}\"", bin, rom));
             complete.extend(post.clone());
             complete.push(debug);
         }
@@ -284,6 +335,96 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
 
     complete.retain(|part| !part.is_empty());
     complete.join(" ")
+}
+
+fn format_emulator_bin(raw: &str, fallback: &str, extra_paths: &[&str]) -> String {
+    let trimmed = raw.trim();
+    let effective = if trimmed.is_empty() { fallback } else { trimmed };
+    let normalized = normalize_flatpak_export(effective);
+    let effective = normalized.as_deref().unwrap_or(effective);
+    if effective.starts_with("flatpak ") {
+        inject_flatpak_filesystems(effective, extra_paths)
+    } else {
+        format!("\"{}\"", effective)
+    }
+}
+
+fn resolve_with_default(field: &Option<String>, default: Option<&str>) -> String {
+    if let Some(val) = field.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        val.to_string()
+    } else if let Some(def) = default.map(str::trim).filter(|s| !s.is_empty()) {
+        def.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Converts Flatpak export wrapper paths (e.g.
+/// `/var/lib/flatpak/exports/bin/org.DolphinEmu.dolphin-emu` or
+/// `~/.local/share/flatpak/exports/bin/org.DolphinEmu.dolphin-emu`) into
+/// `flatpak run <app-id>` so we can inject `--filesystem=...` flags for ROMs
+/// stored outside the default sandbox (e.g. on an SD card or via symlinks).
+fn normalize_flatpak_export(raw: &str) -> Option<String> {
+    const MARKER: &str = "/flatpak/exports/bin/";
+    let (_, app_id) = raw.rsplit_once(MARKER)?;
+    if app_id.is_empty() || app_id.contains('/') || app_id.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("flatpak run {}", app_id))
+}
+
+fn is_forbidden_flatpak_fs_dir(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    const EXACT: &[&str] = &[
+        "/", "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/proc", "/sys", "/dev", "/var",
+        "/run", "/app", "/tmp",
+    ];
+    if EXACT.contains(&s.as_ref()) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/etc/", "/proc/", "/sys/", "/dev/",
+        "/app/",
+    ];
+    PREFIXES.iter().any(|p| s.starts_with(p))
+}
+
+fn inject_flatpak_filesystems(flatpak_cmd: &str, extra_paths: &[&str]) -> String {
+    let Some(rest) = flatpak_cmd.strip_prefix("flatpak run ") else {
+        return flatpak_cmd.to_string();
+    };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_dir = |dir: PathBuf| {
+        if dir.is_dir() && !is_forbidden_flatpak_fs_dir(&dir) && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    for raw_path in extra_paths {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            if let Some(parent) = canon.parent() {
+                push_dir(parent.to_path_buf());
+            }
+        }
+        if let Some(parent) = path.parent() {
+            push_dir(parent.to_path_buf());
+        }
+    }
+    if dirs.is_empty() {
+        return flatpak_cmd.to_string();
+    }
+    let flags: Vec<String> = dirs
+        .into_iter()
+        .map(|d| {
+            let escaped = d.to_string_lossy().replace('"', "\\\"");
+            format!("--filesystem=\"{}\"", escaped)
+        })
+        .collect();
+    format!("flatpak run {} {}", flags.join(" "), rest)
 }
 
 fn effective_working_dir(info: &LauncherInfo, exec: &str) -> String {
@@ -607,5 +748,150 @@ mod tests {
         let linux_cmd = build(&linux_l, &paths());
         assert!(linux_cmd.starts_with("cd \"/games/native\";"));
         assert!(linux_cmd.contains("\"/games/native/bin/game\""));
+    }
+
+    #[test]
+    fn emulator_commands_support_native_and_flatpak() {
+        let mut pcsx2 = LauncherInfo::new("pcsx2");
+        pcsx2.executable = Some("flatpak run net.pcsx2.PCSX2".into());
+        pcsx2.rom = Some("/roms/ps2/Naruto.iso".into());
+        let cmd = build(
+            &Launcher {
+                name: "Naruto".into(),
+                info: pcsx2,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(cmd.contains("flatpak run net.pcsx2.PCSX2 -batch -fullscreen -- \"/roms/ps2/Naruto.iso\""));
+
+        let mut dolphin = LauncherInfo::new("dolphin");
+        dolphin.executable = Some("flatpak run org.DolphinEmu.dolphin-emu".into());
+        dolphin.rom = Some("/roms/gc/WindWaker.rvz".into());
+        let d_cmd = build(
+            &Launcher {
+                name: "Wind Waker".into(),
+                info: dolphin,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(d_cmd.contains("flatpak run org.DolphinEmu.dolphin-emu -b -e \"/roms/gc/WindWaker.rvz\""));
+
+        let mut eden = LauncherInfo::new("eden");
+        eden.executable = Some("/home/deck/Applications/Eden.AppImage".into());
+        eden.rom = Some("/roms/switch/Game.nsp".into());
+        let e_cmd = build(
+            &Launcher {
+                name: "Switch Game".into(),
+                info: eden,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(e_cmd.contains("\"/home/deck/Applications/Eden.AppImage\" -f -g \"/roms/switch/Game.nsp\""));
+
+        let mut rpcs3 = LauncherInfo::new("rpcs3");
+        rpcs3.rom = Some("/roms/ps3/BLUS/PS3_GAME/USRDIR/EBOOT.BIN".into());
+        let r_cmd = build(
+            &Launcher {
+                name: "PS3 Game".into(),
+                info: rpcs3,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(r_cmd.contains("\"rpcs3\" --no-gui \"/roms/ps3/BLUS/PS3_GAME/USRDIR/EBOOT.BIN\""));
+    }
+
+    #[test]
+    fn flatpak_export_and_symlinked_rom_inject_filesystem_flags() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-flatpak-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let target_dir = root.join("sd_games/Wii");
+        let link_parent = root.join("home_games");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::fs::create_dir_all(&link_parent).unwrap();
+        let rom_real = target_dir.join("Pandoras Tower.rvz");
+        std::fs::write(&rom_real, b"").unwrap();
+        let link_dir = link_parent.join("Wii");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_dir, &link_dir).unwrap();
+        let rom_via_link = link_dir.join("Pandoras Tower.rvz");
+
+        let mut dolphin = LauncherInfo::new("dolphin");
+        dolphin.executable = Some("/var/lib/flatpak/exports/bin/org.DolphinEmu.dolphin-emu".into());
+        dolphin.rom = Some(rom_via_link.to_string_lossy().into_owned());
+        let cmd = build(
+            &Launcher {
+                name: "Pandora's Tower".into(),
+                info: dolphin,
+                settings: vec![],
+            },
+            &paths(),
+        );
+
+        let canon_dir = std::fs::canonicalize(&target_dir).unwrap();
+        assert!(
+            cmd.contains(&format!("--filesystem=\"{}\"", canon_dir.display())),
+            "expected canonical --filesystem flag in: {cmd}"
+        );
+        assert!(
+            cmd.contains("org.DolphinEmu.dolphin-emu -b -e"),
+            "expected normalized flatpak run command in: {cmd}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn falls_back_to_configured_default_launcher_executables() {
+        let root = std::env::temp_dir().join(format!(
+            "mch-default-exec-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = HubPaths::with_root(&root);
+        let mut cfg = crate::model::AppConfig::default();
+        cfg.set_default_launcher_executables(std::collections::BTreeMap::from([
+            ("pcsx2".to_string(), "/opt/pcsx2/PCSX2.AppImage".to_string()),
+            ("wine".to_string(), "/opt/wine/bin/wine".to_string()),
+        ]));
+        crate::store::save_app_config(&p, &cfg).unwrap();
+
+        let mut pcsx2 = LauncherInfo::new("pcsx2");
+        pcsx2.rom = Some("/roms/ps2/Game.iso".into());
+        let pcsx2_cmd = build(
+            &Launcher {
+                name: "PS2".into(),
+                info: pcsx2,
+                settings: vec![],
+            },
+            &p,
+        );
+        assert!(
+            pcsx2_cmd.contains("\"/opt/pcsx2/PCSX2.AppImage\" -batch -fullscreen -- \"/roms/ps2/Game.iso\""),
+            "unexpected pcsx2 cmd: {pcsx2_cmd}"
+        );
+
+        let mut wine = LauncherInfo::new("wine");
+        wine.prefix = Some("/pfx/test".into());
+        wine.exec = Some("/games/app.exe".into());
+        let wine_cmd = build(
+            &Launcher {
+                name: "Win".into(),
+                info: wine,
+                settings: vec![],
+            },
+            &p,
+        );
+        assert!(
+            wine_cmd.contains("\"/opt/wine/bin/wine\" \"/games/app.exe\""),
+            "unexpected wine cmd: {wine_cmd}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

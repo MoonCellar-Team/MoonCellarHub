@@ -4,7 +4,7 @@
 use crate::model::NamedPath;
 use crate::paths::HubPaths;
 use crate::shell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 const STEAM_BLOCK_LIST: [&str; 4] = ["228980", "1391110", "1161040", "1826330"];
@@ -366,6 +366,77 @@ pub fn scan_tools() -> Tools {
         flatpak: shell::which("flatpak").is_some(),
         umu_run: shell::which("umu-run").is_some(),
     }
+}
+
+/// Auto-detects installed emulator launch commands (native binary, AppImage, or Flatpak)
+/// for `pcsx2`, `retroarch`, `dolphin`, `eden`, and `rpcs3`.
+pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let has_flatpak = shell::which("flatpak").is_some();
+    let flatpak_apps: Vec<String> = if has_flatpak {
+        shell::run_ok("flatpak list --app --columns=application")
+            .map(|out| out.lines().map(|l| l.trim().to_string()).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let appimage_dirs = [
+        paths.home().join("Applications"),
+        paths.home().join(".local/bin"),
+        paths.home().join("Emulation/tools/launchers"),
+    ];
+
+    let specs: [(&str, &[&str], &[&str], &[&str]); 5] = [
+        ("pcsx2", &["pcsx2-qt", "pcsx2"], &["pcsx2"], &["net.pcsx2.PCSX2"]),
+        ("retroarch", &["retroarch"], &["retroarch"], &["org.libretro.RetroArch"]),
+        (
+            "dolphin",
+            &["dolphin-emu", "dolphin-emu-nogui"],
+            &["dolphin"],
+            &["org.DolphinEmu.dolphin-emu"],
+        ),
+        (
+            "eden",
+            &["eden", "eden-cli"],
+            &["eden"],
+            &["dev.eden_emu.eden", "org.eden_emu.eden"],
+        ),
+        ("rpcs3", &["rpcs3"], &["rpcs3"], &["net.rpcs3.RPCS3"]),
+    ];
+
+    for (kind, binaries, appimage_hints, flatpak_ids) in specs {
+        if let Some(bin) = binaries.iter().find_map(|b| shell::which(b)) {
+            found.insert(kind.to_string(), bin);
+            continue;
+        }
+        if let Some(app_id) = flatpak_ids
+            .iter()
+            .find(|id| flatpak_apps.iter().any(|installed| installed.eq_ignore_ascii_case(id)))
+        {
+            found.insert(kind.to_string(), format!("flatpak run {}", app_id));
+            continue;
+        }
+        'dirs: for dir in &appimage_dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let is_launchable = name.ends_with(".appimage") || name.ends_with(".sh");
+                if is_launchable && appimage_hints.iter().any(|h| name.contains(h)) {
+                    found.insert(kind.to_string(), path.to_string_lossy().into_owned());
+                    break 'dirs;
+                }
+            }
+        }
+    }
+
+    found
 }
 
 /// Steam wine apps and proton builds are offered directly as launcher presets.

@@ -346,6 +346,7 @@ export interface AppState {
   launcherIcons: Record<string, string>;
   launcherArtwork: Record<string, LauncherArtwork>;
   launcherPlaytime: Record<string, number>;
+  defaultLauncherExecutables: Record<string, string>;
   runningLaunchers: RunningLauncher[];
   settingsCatalog: SettingGroup[];
   packages: PackagesFile;
@@ -573,6 +574,7 @@ export interface MoonCellarGame {
   averageRating?: number;
   ratingsCount?: number;
   genres?: string[];
+  platforms?: string[];
 }
 
 export type MoonCellarCategory =
@@ -650,6 +652,7 @@ export interface SourceRelease {
   version?: string;
   platform?: string;
   executableHint?: string;
+  headers?: Record<string, string>;
 }
 
 export interface MatchedRelease {
@@ -657,6 +660,7 @@ export interface MatchedRelease {
   sourceName: string;
   score: number;
   release: SourceRelease;
+  headers?: Record<string, string>;
 }
 
 export interface DownloadOutcome {

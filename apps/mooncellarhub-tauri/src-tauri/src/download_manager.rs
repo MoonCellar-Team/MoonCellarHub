@@ -5,10 +5,11 @@
 //! (percent, bytes, speed, ETA, connections) to the frontend via
 //! `mooncellarhub-downloads` events, and supports cancellation.
 
+use mooncellarhub_core::http;
 use mooncellarhub_core::sources::{self, TorrentHandler};
 use mooncellarhub_core::shell;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ pub struct StartDownloadParams {
     pub target_dir: PathBuf,
     pub torrent_handler: TorrentHandler,
     pub executable_hint: Option<String>,
+    pub headers: BTreeMap<String, String>,
 }
 
 struct ActiveControl {
@@ -191,6 +193,7 @@ impl DownloadManager {
         let controls_arc = self.controls.clone();
         let target_dir = params.target_dir;
         let hint = params.executable_hint;
+        let headers = params.headers;
         let task_id = id.clone();
 
         std::thread::spawn(move || {
@@ -211,6 +214,7 @@ impl DownloadManager {
                     &task_id,
                     &uri,
                     &target_dir,
+                    &headers,
                     &cancelled,
                     &pid_slot,
                 )
@@ -468,6 +472,7 @@ fn run_http_download(
     task_id: &str,
     uri: &str,
     dest_dir: &PathBuf,
+    headers: &BTreeMap<String, String>,
     cancelled: &Arc<AtomicBool>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
 ) -> Result<(), String> {
@@ -479,17 +484,9 @@ fn run_http_download(
     );
 
     let mut cmd = Command::new("curl");
-    cmd.args([
-        "-L",
-        "--fail",
-        "--retry",
-        "2",
-        "--connect-timeout",
-        "20",
-        "-o",
-        &archive_path.to_string_lossy(),
-        uri,
-    ])
+    cmd.args(["-L", "--fail", "--retry", "2", "--connect-timeout", "20"]);
+    http::apply_curl_headers(&mut cmd, headers);
+    cmd.args(["-o", &archive_path.to_string_lossy(), uri])
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::piped());

@@ -1,5 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
+import {
+  defaultEmulatorExecutable,
+  emulatorExecPlaceholderArgs,
+  emulatorRomPlaceholder,
+  inferLauncherType,
+  isEmulatorType,
+  LAUNCHER_TYPE_OPTIONS,
+} from "../lib/emulators";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
@@ -14,13 +22,6 @@ import {
   type StatusTone,
 } from "../mooncellar-ui";
 import type { ArtworkSyncResult, DownloadTask, Launcher } from "../types";
-
-const LAUNCHER_TYPE_OPTIONS = [
-  { value: "umu", label: "UMU (Proton)", sub: "Windows .exe via umu-run" },
-  { value: "proton", label: "Proton", sub: "Windows .exe via Proton" },
-  { value: "wine", label: "Wine", sub: "Windows .exe via Wine" },
-  { value: "linux", label: "Linux", sub: "Native Linux binary / script" },
-];
 
 function statusTone(status: string): StatusTone {
   switch (status) {
@@ -42,6 +43,7 @@ function statusTone(status: string): StatusTone {
 
 export function DownloadsPage({
   downloads,
+  defaultLauncherExecutables,
   onCancel,
   onRemove,
   onClearFinished,
@@ -52,6 +54,7 @@ export function DownloadsPage({
   onBack,
 }: {
   downloads: DownloadTask[];
+  defaultLauncherExecutables: Record<string, string>;
   onCancel: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onClearFinished: () => Promise<void>;
@@ -65,7 +68,18 @@ export function DownloadsPage({
   const [launcherTarget, setLauncherTarget] = useState<DownloadTask | null>(null);
   const [selectedExec, setSelectedExec] = useState("");
   const [launcherType, setLauncherType] = useState("umu");
+  const [emulatorExec, setEmulatorExec] = useState("");
+  const [retroCore, setRetroCore] = useState("");
+  const [detectedEmulators, setDetectedEmulators] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    void invokeOrFallback<Record<string, string>>(
+      "detect_emulators",
+      {},
+      () => ({}),
+    ).then(setDetectedEmulators);
+  }, []);
 
   const activeList = downloads.filter(isActiveDownload);
   const finishedCount = downloads.length - activeList.length;
@@ -96,7 +110,12 @@ export function DownloadsPage({
     setLauncherTarget(task);
     const first = task.executables[0] ?? "";
     setSelectedExec(first);
-    setLauncherType(first.toLowerCase().endsWith(".exe") || !first ? "umu" : "linux");
+    const inferred = inferLauncherType(first, `${task.releaseTitle} ${task.installDir}`);
+    setLauncherType(inferred);
+    setEmulatorExec(
+      defaultEmulatorExecutable(inferred, detectedEmulators, defaultLauncherExecutables),
+    );
+    setRetroCore("");
   };
 
   const openFolder = (dir: string) => {
@@ -110,7 +129,11 @@ export function DownloadsPage({
       if (updated.executables.length > 0 && !selectedExec) {
         const first = updated.executables[0];
         setSelectedExec(first);
-        setLauncherType(first.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+        const inferred = inferLauncherType(first, `${updated.releaseTitle} ${updated.installDir}`);
+        setLauncherType(inferred);
+        setEmulatorExec(
+          defaultEmulatorExecutable(inferred, detectedEmulators, defaultLauncherExecutables),
+        );
       }
     }
   };
@@ -119,12 +142,26 @@ export function DownloadsPage({
     if (!launcherTarget) return;
     setCreating(true);
     try {
+      const emu = isEmulatorType(launcherType);
+      const targetFile = selectedExec.trim() || undefined;
+      const emuBin =
+        emulatorExec.trim() ||
+        defaultEmulatorExecutable(launcherType, detectedEmulators, defaultLauncherExecutables) ||
+        undefined;
+      const defaultRunner =
+        launcherType === "wine" || launcherType === "proton" || launcherType === "umu"
+          ? defaultLauncherExecutables[launcherType]?.trim() || undefined
+          : undefined;
       const launcher: Launcher = {
         name: launcherTarget.gameName,
         info: {
           type: launcherType,
-          exec: selectedExec.trim() || undefined,
-          workingDir: launcherTarget.installDir || undefined,
+          exec: emu ? undefined : targetFile,
+          runner: defaultRunner,
+          workingDir: emu ? undefined : launcherTarget.installDir || undefined,
+          executable: emu ? emuBin : undefined,
+          rom: emu ? targetFile : undefined,
+          core: launcherType === "retroarch" ? retroCore.trim() || undefined : undefined,
           category: "Games",
           mooncellarId: launcherTarget.gameId || undefined,
           mooncellarSlug: launcherTarget.gameSlug || undefined,
@@ -331,6 +368,7 @@ export function DownloadsPage({
 
       <Modal
         open={launcherTarget !== null}
+        size="wide"
         title={launcherTarget ? `${launcherTarget.gameName} — ${t("mc.createLauncherFromDownload")}` : ""}
         onClose={() => setLauncherTarget(null)}
         footer={
@@ -360,7 +398,9 @@ export function DownloadsPage({
             <span className="mc-caption">{launcherTarget.installDir}</span>
             <div className="mch-grid-2">
               <div className="mch-field-col">
-                <span className="mch-field-label">{t("mc.selectExecutable")}</span>
+                <span className="mch-field-label">
+                  {isEmulatorType(launcherType) ? t("mc.selectRomFile") : t("mc.selectExecutable")}
+                </span>
                 {launcherTarget.executables.length > 0 ? (
                   <Select
                     value={selectedExec}
@@ -375,14 +415,33 @@ export function DownloadsPage({
                     emptyLabel={t("common.nothingFound")}
                     onChange={(val) => {
                       setSelectedExec(val);
-                      setLauncherType(val.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+                      const inferred = inferLauncherType(
+                        val,
+                        `${launcherTarget.releaseTitle} ${launcherTarget.installDir}`,
+                      );
+                      setLauncherType(inferred);
+                      if (isEmulatorType(inferred)) {
+                        setEmulatorExec(
+                          defaultEmulatorExecutable(
+                            inferred,
+                            detectedEmulators,
+                            defaultLauncherExecutables,
+                          ),
+                        );
+                      }
                     }}
                   />
                 ) : (
                   <Input
                     value={selectedExec}
                     onChange={setSelectedExec}
-                    placeholder={t("editor.execPlaceholder")}
+                    placeholder={
+                      isEmulatorType(launcherType)
+                        ? emulatorRomPlaceholder(launcherType)
+                        : launcherType === "linux"
+                          ? t("editor.execPlaceholderLinux")
+                          : t("editor.execPlaceholderWindows")
+                    }
                   />
                 )}
               </div>
@@ -395,10 +454,46 @@ export function DownloadsPage({
                   searchPlaceholder={t("common.search")}
                   resetLabel={t("common.reset")}
                   emptyLabel={t("common.nothingFound")}
-                  onChange={setLauncherType}
+                  onChange={(nextType) => {
+                    setLauncherType(nextType);
+                    if (isEmulatorType(nextType)) {
+                      setEmulatorExec(
+                        defaultEmulatorExecutable(
+                          nextType,
+                          detectedEmulators,
+                          defaultLauncherExecutables,
+                        ),
+                      );
+                    }
+                  }}
                 />
               </div>
             </div>
+            {isEmulatorType(launcherType) && (
+              <div className="mch-grid-2">
+                <div className="mch-field-col">
+                  <span className="mch-field-label">{t("mc.emulatorExecLabel")}</span>
+                  <Input
+                    value={emulatorExec}
+                    onChange={setEmulatorExec}
+                    placeholder={t(
+                      "mc.emulatorExecPlaceholder",
+                      emulatorExecPlaceholderArgs(launcherType),
+                    )}
+                  />
+                </div>
+                {launcherType === "retroarch" && (
+                  <div className="mch-field-col">
+                    <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
+                    <Input
+                      value={retroCore}
+                      onChange={setRetroCore}
+                      placeholder="/usr/lib/libretro/..._libretro.so"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Modal>

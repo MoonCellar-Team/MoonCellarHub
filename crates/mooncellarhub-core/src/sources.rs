@@ -13,7 +13,7 @@ use crate::Reporter;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -78,6 +78,8 @@ pub struct SourceRelease {
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,6 +88,8 @@ pub struct CachedSourceFeed {
     pub source_id: String,
     pub source_name: String,
     pub synced_at_unix: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
     pub releases: Vec<SourceRelease>,
 }
 
@@ -96,6 +100,15 @@ pub struct MatchedRelease {
     pub source_name: String,
     pub score: u32,
     pub release: SourceRelease,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ParsedSourceFeed {
+    pub name: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    pub releases: Vec<SourceRelease>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,22 +148,23 @@ pub fn sync_source(paths: &HubPaths, source: &mut DownloadSource) -> Result<usiz
             .with_context(|| format!("Failed to read source file '{}'", source.location))?,
     };
 
-    let (parsed_name, releases) = parse_source_feed_json(&raw_text)
+    let parsed = parse_source_feed_json(&raw_text)
         .with_context(|| format!("Invalid JSON format in source '{}'", source.name))?;
 
     if source.name.trim().is_empty() {
-        if let Some(name) = parsed_name {
+        if let Some(name) = parsed.name {
             source.name = name;
         }
     }
 
     let now = unix_now();
-    let count = releases.len();
+    let count = parsed.releases.len();
     let cached = CachedSourceFeed {
         source_id: source.id.clone(),
         source_name: source.name.clone(),
         synced_at_unix: now,
-        releases,
+        headers: parsed.headers,
+        releases: parsed.releases,
     };
     store::write_json(&cache_path(paths, &source.id), &cached)?;
     source.last_synced_unix = Some(now);
@@ -162,9 +176,25 @@ pub fn remove_source_cache(paths: &HubPaths, source_id: &str) {
     let _ = fs::remove_file(cache_path(paths, source_id));
 }
 
+fn parse_headers_map(value: Option<&Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = value.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        let key = k.trim();
+        if let Some(val) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if !key.is_empty() {
+                out.insert(key.to_string(), val.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Parses both Hydra-compatible JSON (`{ name, downloads: [...] }`) and custom MoonCellar
 /// JSON (`{ name, releases: [...] }` or top-level array).
-pub fn parse_source_feed_json(raw: &str) -> Result<(Option<String>, Vec<SourceRelease>)> {
+pub fn parse_source_feed_json(raw: &str) -> Result<ParsedSourceFeed> {
     let value: Value = serde_json::from_str(raw).context("Source is not valid JSON")?;
     let feed_name = value
         .get("name")
@@ -172,6 +202,7 @@ pub fn parse_source_feed_json(raw: &str) -> Result<(Option<String>, Vec<SourceRe
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let feed_headers = parse_headers_map(value.get("headers"));
 
     let items = value
         .get("downloads")
@@ -258,10 +289,15 @@ pub fn parse_source_feed_json(raw: &str) -> Result<(Option<String>, Vec<SourceRe
             version: str_field(&["version"]),
             platform: str_field(&["platform"]),
             executable_hint: str_field(&["executableHint", "executable_hint", "executable"]),
+            headers: parse_headers_map(item.get("headers")),
         });
     }
 
-    Ok((feed_name, releases))
+    Ok(ParsedSourceFeed {
+        name: feed_name,
+        headers: feed_headers,
+        releases,
+    })
 }
 
 /// Finds matching releases for `game` across all enabled cached sources.
@@ -281,11 +317,16 @@ pub fn match_releases_for_game(
         };
         for release in feed.releases {
             if let Some(score) = score_release(&release, game, &norm_name, &name_tokens) {
+                let mut headers = feed.headers.clone();
+                for (k, v) in &release.headers {
+                    headers.insert(k.clone(), v.clone());
+                }
                 matches.push(MatchedRelease {
                     source_id: source.id.clone(),
                     source_name: source.name.clone(),
                     score,
                     release,
+                    headers,
                 });
             }
         }
@@ -395,6 +436,25 @@ pub fn download_release(
     executable_hint: Option<&str>,
     reporter: &dyn Reporter,
 ) -> Result<DownloadOutcome> {
+    download_release_with_headers(
+        uri,
+        dest_dir,
+        torrent_handler,
+        executable_hint,
+        &BTreeMap::new(),
+        reporter,
+    )
+}
+
+/// Downloads a release URI into `dest_dir` with optional custom HTTP headers.
+pub fn download_release_with_headers(
+    uri: &str,
+    dest_dir: &Path,
+    torrent_handler: TorrentHandler,
+    executable_hint: Option<&str>,
+    headers: &BTreeMap<String, String>,
+    reporter: &dyn Reporter,
+) -> Result<DownloadOutcome> {
     let uri = uri.trim();
     if uri.is_empty() {
         bail!("Download URI is empty");
@@ -466,7 +526,7 @@ pub fn download_release(
     let filename = infer_filename_from_url(uri);
     let archive_path = dest_dir.join(&filename);
     reporter.log(&format!("Downloading {} -> {}", uri, archive_path.display()));
-    http::download(uri, &archive_path, reporter)?;
+    http::download_with_headers(uri, &archive_path, headers, reporter)?;
 
     if is_archive_path(&archive_path) {
         reporter.progress(0.95, "extracting archive...");
@@ -744,13 +804,20 @@ pub fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Scans `dir` for candidate game executables, ranking likely main executables first.
+/// Scans `dir` for candidate game executables and ROM / disc images, ranking likely main files first.
 pub fn find_candidate_executables(dir: &Path, hint: Option<&str>) -> Vec<String> {
+    const ROM_EXTS: &[&str] = &[
+        ".iso", ".chd", ".cso", ".cue", ".rvz", ".wbfs", ".gcm", ".gcz",
+        ".nsp", ".xci", ".gba", ".gbc", ".gb", ".nds", ".3ds", ".cia",
+        ".sfc", ".smc", ".nes", ".n64", ".z64", ".v64", ".md", ".gen",
+        ".sms", ".gg", ".pce", ".pbp", ".pkg",
+    ];
+
     let mut scored: Vec<(i32, String)> = Vec::new();
     let hint_lower = hint.map(|h| h.to_ascii_lowercase());
 
     for entry in WalkDir::new(dir)
-        .max_depth(4)
+        .max_depth(5)
         .into_iter()
         .filter_map(Result::ok)
     {
@@ -763,13 +830,17 @@ pub fn find_candidate_executables(dir: &Path, hint: Option<&str>) -> Vec<String>
 
         let is_exe = lower.ends_with(".exe");
         let is_sh = lower.ends_with(".sh") || lower.ends_with(".x86_64");
-        if !is_exe && !is_sh {
+        let is_eboot = lower == "eboot.bin";
+        let is_rom = is_eboot || ROM_EXTS.iter().any(|ext| lower.ends_with(ext));
+        if !is_exe && !is_sh && !is_rom {
             continue;
         }
 
         let mut score = 50;
-        if is_exe {
+        if is_exe || is_eboot {
             score += 10;
+        } else if is_rom {
+            score += 8;
         }
         // Prefer shallower files
         score -= (entry.depth() as i32) * 8;
@@ -817,6 +888,10 @@ mod tests {
     fn parses_hydra_and_custom_mooncellar_json() {
         let raw = r#"{
             "name": "My Custom Source",
+            "headers": {
+                "User-Agent": "CustomDownloader/1.0",
+                "X-Test-Token": "abc"
+            },
             "downloads": [
                 {
                     "title": "Hollow Knight v1.5.78",
@@ -835,16 +910,20 @@ mod tests {
             ]
         }"#;
 
-        let (name, releases) = parse_source_feed_json(raw).expect("valid json");
-        assert_eq!(name.as_deref(), Some("My Custom Source"));
-        assert_eq!(releases.len(), 2);
-        assert_eq!(releases[0].mooncellar_slug.as_deref(), Some("hollow-knight"));
-        assert_eq!(releases[0].steam_app_id, Some(367520));
+        let parsed = parse_source_feed_json(raw).expect("valid json");
+        assert_eq!(parsed.name.as_deref(), Some("My Custom Source"));
         assert_eq!(
-            releases[0].executable_hint.as_deref(),
+            parsed.headers.get("X-Test-Token").map(String::as_str),
+            Some("abc")
+        );
+        assert_eq!(parsed.releases.len(), 2);
+        assert_eq!(parsed.releases[0].mooncellar_slug.as_deref(), Some("hollow-knight"));
+        assert_eq!(parsed.releases[0].steam_app_id, Some(367520));
+        assert_eq!(
+            parsed.releases[0].executable_hint.as_deref(),
             Some("hollow_knight.exe")
         );
-        assert_eq!(releases[1].uris, vec!["https://example.invalid/game.zip"]);
+        assert_eq!(parsed.releases[1].uris, vec!["https://example.invalid/game.zip"]);
     }
 
     #[test]
@@ -865,6 +944,7 @@ mod tests {
             average_rating: None,
             ratings_count: None,
             genres: vec![],
+            platforms: vec![],
         };
         let norm = normalize_title(&game.name);
         let tokens = title_tokens(&norm);
@@ -880,6 +960,7 @@ mod tests {
             version: None,
             platform: None,
             executable_hint: None,
+            headers: BTreeMap::new(),
         };
         assert_eq!(score_release(&by_slug, &game, &norm, &tokens), Some(100));
 
@@ -894,6 +975,7 @@ mod tests {
             version: None,
             platform: None,
             executable_hint: None,
+            headers: BTreeMap::new(),
         };
         assert_eq!(score_release(&by_title, &game, &norm, &tokens), Some(82));
     }
@@ -929,5 +1011,19 @@ mod tests {
 
         assert_eq!(parse_duration_secs("1h05m10s"), Some(3910));
         assert_eq!(parse_duration_secs("--:--:--"), None);
+    }
+
+    #[test]
+    fn finds_rom_and_disc_candidates() {
+        let dir = std::env::temp_dir().join("mooncellarhub-test-rom-scan");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("PS3_GAME/USRDIR")).unwrap();
+        fs::write(dir.join("Naruto.iso"), b"iso").unwrap();
+        fs::write(dir.join("PS3_GAME/USRDIR/EBOOT.BIN"), b"elf").unwrap();
+
+        let found = find_candidate_executables(&dir, None);
+        assert!(found.iter().any(|p| p.ends_with("Naruto.iso")));
+        assert!(found.iter().any(|p| p.ends_with("EBOOT.BIN")));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
