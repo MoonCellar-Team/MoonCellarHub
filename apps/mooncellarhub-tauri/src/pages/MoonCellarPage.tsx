@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
@@ -6,13 +7,14 @@ import {
   Button,
   Input,
   Modal,
+  ProgressBar,
   SectionTitle,
   Select,
   StatusBadge,
 } from "../mooncellar-ui";
 import type {
   ArtworkSyncResult,
-  DownloadOutcome,
+  DownloadTask,
   Launcher,
   MatchedRelease,
   MoonCellarConfig,
@@ -29,16 +31,24 @@ const LAUNCHER_TYPE_OPTIONS = [
 
 export function MoonCellarPage({
   config,
+  downloads,
   busy,
   onOpenSettings,
+  onOpenDownloads,
+  onCancelDownload,
+  onRescanDownload,
   onCreateInEditor,
   onSaveLauncher,
   onReload,
   onNotify,
 }: {
   config: MoonCellarConfig;
+  downloads: DownloadTask[];
   busy: boolean;
   onOpenSettings: () => void;
+  onOpenDownloads: () => void;
+  onCancelDownload: (id: string) => Promise<void>;
+  onRescanDownload: (id: string) => Promise<DownloadTask | null>;
   onCreateInEditor: (game: MoonCellarGame) => void;
   onSaveLauncher: (launcher: Launcher) => Promise<void>;
   onReload: () => Promise<void>;
@@ -55,12 +65,33 @@ export function MoonCellarPage({
   const [releases, setReleases] = useState<MatchedRelease[]>([]);
   const [matchingLoading, setMatchingLoading] = useState(false);
 
-  const [downloading, setDownloading] = useState(false);
-  const [downloadOutcome, setDownloadOutcome] = useState<DownloadOutcome | null>(null);
+  const [startingDownload, setStartingDownload] = useState(false);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [selectedExec, setSelectedExec] = useState("");
   const [launcherType, setLauncherType] = useState("umu");
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [creatingLauncher, setCreatingLauncher] = useState(false);
+
+  const currentTask = useMemo(() => {
+    if (!selected) return null;
+    if (activeTaskId) {
+      const exact = downloads.find((d) => d.id === activeTaskId);
+      if (exact) return exact;
+    }
+    return downloads.find((d) => d.gameSlug === selected.slug) ?? null;
+  }, [activeTaskId, downloads, selected]);
+
+  useEffect(() => {
+    if (
+      currentTask &&
+      currentTask.executables.length > 0 &&
+      !selectedExec
+    ) {
+      const first = currentTask.executables[0];
+      setSelectedExec(first);
+      setLauncherType(first.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+    }
+  }, [currentTask, selectedExec]);
 
   const search = async (nextQuery: string, nextPage: number) => {
     setLoading(true);
@@ -86,7 +117,7 @@ export function MoonCellarPage({
 
   const openGame = async (game: MoonCellarGame) => {
     setSelected(game);
-    setDownloadOutcome(null);
+    setActiveTaskId(null);
     setSelectedExec("");
     setCustomInstallDir("");
     setMatchingLoading(true);
@@ -105,61 +136,61 @@ export function MoonCellarPage({
     }
   };
 
-  const startDownload = async (uri: string, hint?: string) => {
+  const startDownload = async (uri: string, releaseTitle: string, hint?: string) => {
     if (!selected) return;
-    setDownloading(true);
-    setDownloadOutcome(null);
+    setStartingDownload(true);
     try {
-      const outcome = await invokeOrFallback<DownloadOutcome>(
-        "mooncellar_download_release",
+      const task = await invokeOrFallback<DownloadTask>(
+        "mooncellar_start_download",
         {
+          gameId: selected.id,
+          gameSlug: selected.slug,
+          gameName: selected.name,
+          gameCover: selected.cover ?? null,
+          releaseTitle,
           uri,
           destDir: customInstallDir.trim() || null,
-          gameSlug: selected.slug,
           executableHint: hint ?? null,
         },
         () => ({
-          status: "completed",
+          id: "mock",
+          gameSlug: selected.slug,
+          gameName: selected.name,
+          releaseTitle,
+          uri,
+          kind: "http",
+          status: "downloading",
           installDir: "",
           executables: [],
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          speedBps: 0,
+          startedAt: Date.now() / 1000,
         }),
       );
-      setDownloadOutcome(outcome);
-      if (outcome.executables.length > 0) {
-        const first = outcome.executables[0];
-        setSelectedExec(first);
-        setLauncherType(first.toLowerCase().endsWith(".exe") ? "umu" : "linux");
-      }
+      setActiveTaskId(task.id);
       onNotify(
         "MoonCellar",
-        outcome.status === "handedOff"
+        task.status === "handedOff"
           ? t("mc.downloadHandedOff")
-          : t("mc.downloadCompleted"),
+          : t("downloads.started", { name: selected.name }),
       );
     } catch (err) {
       onNotify(t("common.error"), String(err));
     } finally {
-      setDownloading(false);
+      setStartingDownload(false);
     }
   };
 
-  const rescanFolder = async (dir: string) => {
-    if (!dir.trim()) return;
-    try {
-      const exes = await invokeOrFallback<string[]>(
-        "mooncellar_scan_executables",
-        { dir: dir.trim(), hint: null },
-        () => [],
+  const rescanCurrentTask = async () => {
+    if (!currentTask) return;
+    const updated = await onRescanDownload(currentTask.id);
+    if (updated && updated.executables.length > 0) {
+      setSelectedExec(updated.executables[0]);
+      setLauncherType(
+        updated.executables[0].toLowerCase().endsWith(".exe") ? "umu" : "linux",
       );
-      setDownloadOutcome((prev) =>
-        prev ? { ...prev, executables: exes } : { status: "completed", installDir: dir, executables: exes },
-      );
-      if (exes.length > 0) {
-        setSelectedExec(exes[0]);
-        setLauncherType(exes[0].toLowerCase().endsWith(".exe") ? "umu" : "linux");
-      }
-    } catch (err) {
-      onNotify(t("common.error"), String(err));
     }
   };
 
@@ -172,7 +203,7 @@ export function MoonCellarPage({
         info: {
           type: launcherType,
           exec: selectedExec.trim() || undefined,
-          workingDir: downloadOutcome?.installDir || undefined,
+          workingDir: currentTask?.installDir || undefined,
           category: "Games",
           mooncellarId: selected.id,
           mooncellarSlug: selected.slug,
@@ -357,7 +388,7 @@ export function MoonCellarPage({
         title={selected?.name ?? ""}
         size="wide"
         onClose={() => {
-          if (!downloading && !creatingLauncher) setSelected(null);
+          if (!startingDownload && !creatingLauncher) setSelected(null);
         }}
         footer={
           selected && (
@@ -368,7 +399,7 @@ export function MoonCellarPage({
                 </Button>
                 <Button
                   kind="ghost"
-                  disabled={downloading || busy}
+                  disabled={startingDownload || busy}
                   onClick={() => {
                     const g = selected;
                     setSelected(null);
@@ -380,7 +411,7 @@ export function MoonCellarPage({
               </div>
               <Button
                 kind="ghost"
-                disabled={downloading || creatingLauncher}
+                disabled={startingDownload || creatingLauncher}
                 onClick={() => setSelected(null)}
               >
                 {t("common.close")}
@@ -445,16 +476,22 @@ export function MoonCellarPage({
                         const isMagnet =
                           uri.toLowerCase().startsWith("magnet:") ||
                           uri.toLowerCase().includes(".torrent");
+                        const activeForGame =
+                          currentTask !== null && isActiveDownload(currentTask);
                         return (
                           <Button
                             key={uIdx}
                             kind="accent"
-                            disabled={downloading || busy}
+                            disabled={startingDownload || activeForGame || busy}
                             onClick={() =>
-                              void startDownload(uri, item.release.executableHint)
+                              void startDownload(
+                                uri,
+                                item.release.title,
+                                item.release.executableHint,
+                              )
                             }
                           >
-                            {downloading
+                            {activeForGame
                               ? t("mc.downloading")
                               : `${t("mc.downloadAndInstall")} (${isMagnet ? "Torrent" : "HTTP"})`}
                           </Button>
@@ -466,76 +503,146 @@ export function MoonCellarPage({
               </div>
             )}
 
-            {downloadOutcome && (
+            {currentTask && (
               <Box>
                 <div className="mc-row mc-row--between">
                   <StatusBadge
-                    tone={downloadOutcome.status === "completed" ? "positive" : "attention"}
+                    tone={
+                      currentTask.status === "completed"
+                        ? "positive"
+                        : currentTask.status === "failed"
+                          ? "negative"
+                          : isActiveDownload(currentTask)
+                            ? "accent"
+                            : "attention"
+                    }
                   >
-                    {downloadOutcome.status === "completed"
+                    {currentTask.status === "completed"
                       ? t("mc.downloadCompleted")
-                      : t("mc.downloadHandedOff")}
+                      : currentTask.status === "handedOff"
+                        ? t("mc.downloadHandedOff")
+                        : currentTask.status === "extracting"
+                          ? t("downloads.statusExtracting")
+                          : currentTask.status === "failed"
+                            ? t("downloads.statusFailed")
+                            : currentTask.status === "cancelled"
+                              ? t("downloads.statusCancelled")
+                              : t("downloads.statusDownloading")}
                   </StatusBadge>
-                  <Button
-                    kind="ghost"
-                    onClick={() => void rescanFolder(downloadOutcome.installDir)}
-                  >
-                    {t("mc.rescanFolder")}
-                  </Button>
-                </div>
-                {downloadOutcome.message && (
-                  <p className="mc-caption">{downloadOutcome.message}</p>
-                )}
-                <div className="mch-grid-2">
-                  <div className="mch-field-col">
-                    <span className="mch-field-label">{t("mc.selectExecutable")}</span>
-                    {downloadOutcome.executables.length > 0 ? (
-                      <Select
-                        value={selectedExec}
-                        options={downloadOutcome.executables.map((p) => ({
-                          value: p,
-                          label: p.split("/").pop() || p,
-                          sub: p,
-                        }))}
-                        placeholder={t("common.selectPlaceholder")}
-                        searchPlaceholder={t("common.search")}
-                        resetLabel={t("common.reset")}
-                        emptyLabel={t("common.nothingFound")}
-                        onChange={(val) => {
-                          setSelectedExec(val);
-                          setLauncherType(val.toLowerCase().endsWith(".exe") ? "umu" : "linux");
-                        }}
-                      />
-                    ) : (
-                      <Input
-                        value={selectedExec}
-                        onChange={setSelectedExec}
-                        placeholder={t("editor.execPlaceholder")}
-                      />
+                  <div className="mc-row">
+                    {isActiveDownload(currentTask) && (
+                      <Button
+                        kind="danger"
+                        onClick={() => void onCancelDownload(currentTask.id)}
+                      >
+                        {t("downloads.cancel")}
+                      </Button>
+                    )}
+                    <Button
+                      kind="ghost"
+                      onClick={() => {
+                        setSelected(null);
+                        onOpenDownloads();
+                      }}
+                    >
+                      {t("downloads.openPage")}
+                    </Button>
+                    {!isActiveDownload(currentTask) && (
+                      <Button kind="ghost" onClick={() => void rescanCurrentTask()}>
+                        {t("mc.rescanFolder")}
+                      </Button>
                     )}
                   </div>
-                  <div className="mch-field-col">
-                    <span className="mch-field-label">{t("mc.selectLauncherType")}</span>
-                    <Select
-                      value={launcherType}
-                      options={LAUNCHER_TYPE_OPTIONS}
-                      placeholder={t("common.selectPlaceholder")}
-                      searchPlaceholder={t("common.search")}
-                      resetLabel={t("common.reset")}
-                      emptyLabel={t("common.nothingFound")}
-                      onChange={setLauncherType}
-                    />
+                </div>
+
+                {isActiveDownload(currentTask) && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <ProgressBar fraction={currentTask.progress} />
+                    <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 8 }}>
+                      <span className="mc-caption">
+                        {(Math.max(0, Math.min(1, currentTask.progress)) * 100).toFixed(1)}%
+                        {currentTask.totalBytes > 0
+                          ? ` · ${formatBytes(currentTask.downloadedBytes)} / ${formatBytes(currentTask.totalBytes)}`
+                          : currentTask.downloadedBytes > 0
+                            ? ` · ${formatBytes(currentTask.downloadedBytes)}`
+                            : ""}
+                      </span>
+                      <span className="mc-caption">
+                        {currentTask.status === "downloading"
+                          ? [
+                              `${t("downloads.speed")}: ${formatSpeed(currentTask.speedBps)}`,
+                              `${t("downloads.eta")}: ${formatEta(currentTask.etaSecs)}`,
+                              currentTask.connections !== null &&
+                              currentTask.connections !== undefined
+                                ? `${t("downloads.peers")}: ${currentTask.connections}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : t("downloads.statusExtracting")}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div className="mc-row">
-                  <Button
-                    kind="accent"
-                    disabled={creatingLauncher || !selectedExec.trim()}
-                    onClick={() => void finalizeLauncher()}
-                  >
-                    {t("mc.createLauncherFromDownload")}
-                  </Button>
-                </div>
+                )}
+
+                {currentTask.message && (
+                  <p className="mc-caption">{currentTask.message}</p>
+                )}
+
+                {(currentTask.status === "completed" || currentTask.status === "handedOff") && (
+                  <>
+                    <div className="mch-grid-2">
+                      <div className="mch-field-col">
+                        <span className="mch-field-label">{t("mc.selectExecutable")}</span>
+                        {currentTask.executables.length > 0 ? (
+                          <Select
+                            value={selectedExec}
+                            options={currentTask.executables.map((p) => ({
+                              value: p,
+                              label: p.split("/").pop() || p,
+                              sub: p,
+                            }))}
+                            placeholder={t("common.selectPlaceholder")}
+                            searchPlaceholder={t("common.search")}
+                            resetLabel={t("common.reset")}
+                            emptyLabel={t("common.nothingFound")}
+                            onChange={(val) => {
+                              setSelectedExec(val);
+                              setLauncherType(val.toLowerCase().endsWith(".exe") ? "umu" : "linux");
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            value={selectedExec}
+                            onChange={setSelectedExec}
+                            placeholder={t("editor.execPlaceholder")}
+                          />
+                        )}
+                      </div>
+                      <div className="mch-field-col">
+                        <span className="mch-field-label">{t("mc.selectLauncherType")}</span>
+                        <Select
+                          value={launcherType}
+                          options={LAUNCHER_TYPE_OPTIONS}
+                          placeholder={t("common.selectPlaceholder")}
+                          searchPlaceholder={t("common.search")}
+                          resetLabel={t("common.reset")}
+                          emptyLabel={t("common.nothingFound")}
+                          onChange={setLauncherType}
+                        />
+                      </div>
+                    </div>
+                    <div className="mc-row">
+                      <Button
+                        kind="accent"
+                        disabled={creatingLauncher || !selectedExec.trim()}
+                        onClick={() => void finalizeLauncher()}
+                      >
+                        {t("mc.createLauncherFromDownload")}
+                      </Button>
+                    </div>
+                  </>
+                )}
               </Box>
             )}
           </div>

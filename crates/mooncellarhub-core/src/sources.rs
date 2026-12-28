@@ -484,16 +484,200 @@ pub fn download_release(
     })
 }
 
-fn parse_aria2_percent(line: &str) -> Option<f32> {
-    // Matches patterns like `(42%)` in aria2c progress lines.
-    let pct_idx = line.find("%)")?;
-    let prefix = &line[..pct_idx];
-    let open_idx = prefix.rfind('(')?;
-    let num = prefix[open_idx + 1..].trim().parse::<f32>().ok()?;
-    Some((num / 100.0).clamp(0.0, 1.0))
+/// Parsed live transfer metrics from `aria2c` or `curl` progress lines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TransferProgress {
+    pub fraction: Option<f32>,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bps: Option<u64>,
+    pub eta_secs: Option<u64>,
+    pub connections: Option<u32>,
 }
 
-fn infer_filename_from_url(url: &str) -> String {
+/// Parses human-readable sizes like `400.0MiB`, `1.9GiB`, `512k`, `18.5M`, `0B`.
+pub fn parse_human_size(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if s.is_empty() || s == "--" {
+        return None;
+    }
+    let split_idx = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let num_part = &s[..split_idx];
+    let unit_part = s[split_idx..].trim();
+    let value = num_part.parse::<f64>().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let mult: f64 = match unit_part.to_ascii_lowercase().as_str() {
+        "" | "b" => 1.0,
+        "k" | "kb" | "kib" => 1024.0,
+        "m" | "mb" | "mib" => 1024.0 * 1024.0,
+        "g" | "gb" | "gib" => 1024.0 * 1024.0 * 1024.0,
+        "t" | "tb" | "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((value * mult).round() as u64)
+}
+
+/// Parses durations in `aria2c` format (`2m15s`, `1h5m3s`, `45s`) or `curl` format (`0:01:38`, `12:34`).
+pub fn parse_duration_secs(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if s.is_empty() || s.contains("--") {
+        return None;
+    }
+    if s.contains(':') {
+        let parts: Vec<u64> = s
+            .split(':')
+            .map(|p| p.trim().parse::<u64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        return match parts.as_slice() {
+            [m, sec] => Some(m * 60 + sec),
+            [h, m, sec] => Some(h * 3600 + m * 60 + sec),
+            _ => None,
+        };
+    }
+
+    let mut total: u64 = 0;
+    let mut num_buf = String::new();
+    let mut matched = false;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            num_buf.push(ch);
+        } else {
+            if num_buf.is_empty() {
+                return None;
+            }
+            let n = num_buf.parse::<u64>().ok()?;
+            num_buf.clear();
+            match ch {
+                'd' | 'D' => total += n * 86_400,
+                'h' | 'H' => total += n * 3_600,
+                'm' | 'M' => total += n * 60,
+                's' | 'S' => total += n,
+                _ => return None,
+            }
+            matched = true;
+        }
+    }
+    if matched && num_buf.is_empty() {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+/// Parses `aria2c` progress lines like:
+/// `[#2089b0 400.0MiB/1.9GiB(20%) CN:16 DL:12.4MiB ETA:2m15s]`
+pub fn parse_aria2_progress(line: &str) -> Option<TransferProgress> {
+    let start = line.find("[#")?;
+    let rest = &line[start + 2..];
+    let end = rest.find(']').unwrap_or(rest.len());
+    let inner = rest[..end].trim();
+    let mut out = TransferProgress::default();
+    let mut any = false;
+
+    for token in inner.split_whitespace().skip(1) {
+        if let Some(val) = token.strip_prefix("DL:") {
+            if let Some(bps) = parse_human_size(val) {
+                out.speed_bps = Some(bps);
+                any = true;
+            }
+        } else if let Some(val) = token.strip_prefix("CN:") {
+            if let Ok(cn) = val.parse::<u32>() {
+                out.connections = Some(cn);
+                any = true;
+            }
+        } else if let Some(val) = token.strip_prefix("ETA:") {
+            if let Some(secs) = parse_duration_secs(val) {
+                out.eta_secs = Some(secs);
+                any = true;
+            }
+        } else if token.contains('/') {
+            // e.g. `400.0MiB/1.9GiB(20%)` or `0B/0B`
+            let (sizes_part, pct_part) = match token.find('(') {
+                Some(idx) => (&token[..idx], Some(&token[idx + 1..])),
+                None => (token, None),
+            };
+            if let Some((dl_str, total_str)) = sizes_part.split_once('/') {
+                if let Some(dl) = parse_human_size(dl_str) {
+                    out.downloaded_bytes = Some(dl);
+                    any = true;
+                }
+                if let Some(tot) = parse_human_size(total_str) {
+                    out.total_bytes = Some(tot);
+                    any = true;
+                }
+            }
+            if let Some(pct_raw) = pct_part {
+                if let Some(pct_num) = pct_raw
+                    .trim_end_matches(')')
+                    .trim_end_matches('%')
+                    .parse::<f32>()
+                    .ok()
+                {
+                    out.fraction = Some((pct_num / 100.0).clamp(0.0, 1.0));
+                    any = true;
+                }
+            }
+        }
+    }
+
+    if out.fraction.is_none() {
+        if let (Some(dl), Some(tot)) = (out.downloaded_bytes, out.total_bytes) {
+            if tot > 0 {
+                out.fraction = Some(((dl as f64 / tot as f64) as f32).clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    if any { Some(out) } else { None }
+}
+
+/// Parses `curl` default progress meter lines, e.g.:
+/// `42 1234M   42  518M    0     0  18.5M      0  0:01:06  0:00:28  0:00:38 22.1M`
+pub fn parse_curl_progress(line: &str) -> Option<TransferProgress> {
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() != 12 {
+        return None;
+    }
+    let pct_total = cols[0].parse::<f32>().ok()?;
+    if !(0.0..=100.0).contains(&pct_total) {
+        return None;
+    }
+    let total_bytes = parse_human_size(cols[1]);
+    let downloaded_bytes = parse_human_size(cols[3]);
+    let avg_speed = parse_human_size(cols[6]);
+    let cur_speed = parse_human_size(cols[11]);
+    let speed_bps = match (cur_speed, avg_speed) {
+        (Some(c), _) if c > 0 => Some(c),
+        (_, Some(a)) => Some(a),
+        _ => cur_speed,
+    };
+    let eta_secs = parse_duration_secs(cols[10]);
+
+    let fraction = if total_bytes.unwrap_or(0) > 0 {
+        Some((pct_total / 100.0).clamp(0.0, 1.0))
+    } else {
+        None
+    };
+
+    Some(TransferProgress {
+        fraction,
+        downloaded_bytes,
+        total_bytes,
+        speed_bps,
+        eta_secs,
+        connections: None,
+    })
+}
+
+fn parse_aria2_percent(line: &str) -> Option<f32> {
+    parse_aria2_progress(line).and_then(|p| p.fraction)
+}
+
+pub fn infer_filename_from_url(url: &str) -> String {
     let clean = url.split(['?', '#']).next().unwrap_or(url);
     let name = clean
         .rsplit('/')
@@ -504,7 +688,7 @@ fn infer_filename_from_url(url: &str) -> String {
     name.to_string()
 }
 
-fn is_archive_path(path: &Path) -> bool {
+pub fn is_archive_path(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase();
     lower.ends_with(".zip")
         || lower.ends_with(".tar.gz")
@@ -516,7 +700,7 @@ fn is_archive_path(path: &Path) -> bool {
         || lower.ends_with(".rar")
 }
 
-fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<()> {
+pub fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<()> {
     let lower = archive.to_string_lossy().to_ascii_lowercase();
     let archive_str = archive.to_string_lossy().into_owned();
     let dest_str = dest_dir.to_string_lossy().into_owned();
@@ -717,5 +901,29 @@ mod tests {
             Some(0.42)
         );
         assert_eq!(parse_aria2_percent("no percent here"), None);
+    }
+
+    #[test]
+    fn parses_full_aria2_and_curl_progress() {
+        let a = parse_aria2_progress("[#2089b0 400.0MiB/1.9GiB(20%) CN:16 DL:12.5MiB ETA:2m15s]")
+            .expect("aria2 progress");
+        assert_eq!(a.fraction, Some(0.20));
+        assert_eq!(a.connections, Some(16));
+        assert_eq!(a.eta_secs, Some(135));
+        assert_eq!(a.downloaded_bytes, Some(400 * 1024 * 1024));
+        assert_eq!(a.speed_bps, Some((12.5 * 1024.0 * 1024.0) as u64));
+
+        let c = parse_curl_progress(
+            " 42 1000M   42  420M    0     0  18.5M      0  0:01:06  0:00:28  0:00:38 22.0M",
+        )
+        .expect("curl progress");
+        assert_eq!(c.fraction, Some(0.42));
+        assert_eq!(c.total_bytes, Some(1000 * 1024 * 1024));
+        assert_eq!(c.downloaded_bytes, Some(420 * 1024 * 1024));
+        assert_eq!(c.speed_bps, Some(22 * 1024 * 1024));
+        assert_eq!(c.eta_secs, Some(38));
+
+        assert_eq!(parse_duration_secs("1h05m10s"), Some(3910));
+        assert_eq!(parse_duration_secs("--:--:--"), None);
     }
 }

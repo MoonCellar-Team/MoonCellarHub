@@ -1,3 +1,4 @@
+mod download_manager;
 mod gamepad;
 mod mooncellar_cmd;
 mod process_manager;
@@ -1618,6 +1619,7 @@ fn hide_to_tray(
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    app.state::<download_manager::DownloadManager>().cancel_all();
     tray::request_quit(&app);
 }
 
@@ -2026,6 +2028,7 @@ pub fn run() {
             serve_artwork_protocol(request.uri().path())
         })
         .manage(process_manager::ProcessManager::default())
+        .manage(download_manager::DownloadManager::default())
         .manage(tray::TrayState::default())
         .manage(window_state::WindowState::default())
         .setup(|app| {
@@ -2126,10 +2129,17 @@ pub fn run() {
             mooncellar_cmd::mooncellar_sync_all_sources,
             mooncellar_cmd::mooncellar_match_releases,
             mooncellar_cmd::mooncellar_download_release,
+            mooncellar_cmd::mooncellar_start_download,
+            mooncellar_cmd::mooncellar_list_downloads,
+            mooncellar_cmd::mooncellar_cancel_download,
+            mooncellar_cmd::mooncellar_remove_download,
+            mooncellar_cmd::mooncellar_clear_finished_downloads,
+            mooncellar_cmd::mooncellar_rescan_download,
             mooncellar_cmd::mooncellar_has_aria2c,
             mooncellar_cmd::mooncellar_scan_executables,
             mooncellar_cmd::mooncellar_toggle_launcher_private,
             mooncellar_cmd::open_external_url,
+            mooncellar_cmd::open_folder_path,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonCellarHub Tauri application");

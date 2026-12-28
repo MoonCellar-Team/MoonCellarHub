@@ -2,6 +2,7 @@
 //! game search/resolve, artwork sync (MoonCellar -> SteamGridDB fallback),
 //! user-configured download sources, and downloads.
 
+use crate::download_manager::{DownloadManager, DownloadTask, StartDownloadParams};
 use crate::process_manager::ProcessManager;
 use crate::{paths_or_err, TauriReporter};
 use mooncellarhub_core::mooncellar::{
@@ -408,9 +409,103 @@ pub async fn mooncellar_toggle_launcher_private(
 }
 
 #[tauri::command]
+pub async fn mooncellar_start_download(
+    app: AppHandle,
+    game_id: Option<String>,
+    game_slug: String,
+    game_name: String,
+    game_cover: Option<String>,
+    release_title: String,
+    uri: String,
+    dest_dir: Option<String>,
+    executable_hint: Option<String>,
+) -> Result<DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+    let base_dir = dest_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            cfg.default_download_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| paths.downloads_dir());
+    let safe_slug: String = game_slug
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let target_dir = if safe_slug.is_empty() {
+        base_dir
+    } else {
+        base_dir.join(safe_slug)
+    };
+    let mgr = app.state::<DownloadManager>();
+    mgr.start(
+        app.clone(),
+        StartDownloadParams {
+            game_id,
+            game_slug,
+            game_name,
+            game_cover,
+            release_title,
+            uri,
+            target_dir,
+            torrent_handler: cfg.torrent_handler,
+            executable_hint,
+        },
+    )
+}
+
+#[tauri::command]
+pub fn mooncellar_list_downloads(app: AppHandle) -> Vec<DownloadTask> {
+    app.state::<DownloadManager>().list()
+}
+
+#[tauri::command]
+pub fn mooncellar_cancel_download(app: AppHandle, id: String) -> Result<(), String> {
+    app.state::<DownloadManager>().cancel(&app, &id)
+}
+
+#[tauri::command]
+pub fn mooncellar_remove_download(app: AppHandle, id: String) -> Vec<DownloadTask> {
+    app.state::<DownloadManager>().remove(&app, &id)
+}
+
+#[tauri::command]
+pub fn mooncellar_clear_finished_downloads(app: AppHandle) -> Vec<DownloadTask> {
+    app.state::<DownloadManager>().clear_finished(&app)
+}
+
+#[tauri::command]
+pub fn mooncellar_rescan_download(app: AppHandle, id: String) -> Result<DownloadTask, String> {
+    app.state::<DownloadManager>().rescan_task(&app, &id)
+}
+
+#[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         open_url_in_browser(&url);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_folder_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        open_url_in_browser(&path);
         Ok(())
     })
     .await

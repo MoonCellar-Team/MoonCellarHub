@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import "./mooncellarhub.css";
+import { formatSpeed, isActiveDownload } from "./lib/downloads";
 import {
   LOCALE_OPTIONS,
   normalizeLocale,
@@ -21,6 +22,7 @@ import {
   type ToastItem,
 } from "./mooncellar-ui";
 import { EditorPage } from "./pages/EditorPage";
+import { DownloadsPage } from "./pages/DownloadsPage";
 import { LaunchersPage } from "./pages/LaunchersPage";
 import { LegendaryPage } from "./pages/LegendaryPage";
 import { LogsPage } from "./pages/LogsPage";
@@ -31,6 +33,7 @@ import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
   AppState,
+  DownloadTask,
   ForceKillSummary,
   Launcher,
   LauncherArtwork,
@@ -130,13 +133,14 @@ function newLauncherDraft(): Launcher {
 export function App() {
   const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState(0);
-  const [headerView, setHeaderView] = useState<"settings" | "logs" | null>(null);
+  const [headerView, setHeaderView] = useState<"settings" | "logs" | "downloads" | null>(null);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
+  const [downloads, setDownloads] = useState<DownloadTask[]>([]);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
@@ -163,6 +167,9 @@ export function App() {
         sources: [],
       }),
     ).then(setMooncellarConfig);
+    void invokeOrFallback<DownloadTask[]>("mooncellar_list_downloads", undefined, () => []).then(
+      setDownloads,
+    );
   }, []);
 
   const handleArtworkUpdated = useCallback(
@@ -349,13 +356,17 @@ export function App() {
             },
           }));
         });
+        const u5 = await listen<DownloadTask[]>("mooncellarhub-downloads", (ev) => {
+          setDownloads(ev.payload);
+        });
         if (disposed) {
           u1();
           u2();
           u3();
           u4();
+          u5();
         } else {
-          unsubs.push(u1, u2, u3, u4);
+          unsubs.push(u1, u2, u3, u4, u5);
         }
       })
       .catch(() => {});
@@ -574,6 +585,56 @@ export function App() {
     }
   };
 
+  const cancelDownload = async (id: string) => {
+    try {
+      await invokeOrFallback("mooncellar_cancel_download", { id }, () => {});
+    } catch (err) {
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
+  const removeDownload = async (id: string) => {
+    try {
+      const next = await invokeOrFallback<DownloadTask[]>(
+        "mooncellar_remove_download",
+        { id },
+        () => downloads.filter((d) => d.id !== id),
+      );
+      setDownloads(next);
+    } catch (err) {
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
+  const clearFinishedDownloads = async () => {
+    try {
+      const next = await invokeOrFallback<DownloadTask[]>(
+        "mooncellar_clear_finished_downloads",
+        undefined,
+        () => downloads.filter(isActiveDownload),
+      );
+      setDownloads(next);
+    } catch (err) {
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
+  const rescanDownload = async (id: string): Promise<DownloadTask | null> => {
+    try {
+      return await invokeOrFallback<DownloadTask | null>(
+        "mooncellar_rescan_download",
+        { id },
+        () => null,
+      );
+    } catch (err) {
+      pushToast(t("common.error"), String(err), "bolt");
+      return null;
+    }
+  };
+
+  const activeDownloads = downloads.filter(isActiveDownload);
+  const activeDownloadSpeed = activeDownloads.reduce((sum, d) => sum + (d.speedBps || 0), 0);
+
   return (
     <main className="mc-shell">
       <header className="mc-header">
@@ -582,6 +643,38 @@ export function App() {
         </div>
         <div className="mch-header-actions">
           {busy && <StatusBadge tone="attention">{t("shell.busy")}</StatusBadge>}
+          <span
+            className={`mch-logs-btn${headerView === "downloads" ? " mch-logs-btn--active" : ""}`}
+          >
+            <Button
+              kind={headerView === "downloads" ? "accent" : "ghost"}
+              onClick={() => setHeaderView((view) => (view === "downloads" ? null : "downloads"))}
+              title={t("downloads.title")}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                width={16}
+                height={16}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+              </svg>
+              {activeDownloads.length > 0 && activeDownloadSpeed > 0
+                ? formatSpeed(activeDownloadSpeed)
+                : t("downloads.navLabel")}
+            </Button>
+            {activeDownloads.length > 0 && (
+              <span className="mch-logs-btn__badge" aria-hidden="true">
+                {activeDownloads.length > 99 ? "99+" : activeDownloads.length}
+              </span>
+            )}
+          </span>
           <span
             className={`mch-logs-btn${headerView === "logs" ? " mch-logs-btn--active" : ""}`}
           >
@@ -646,6 +739,25 @@ export function App() {
           progress={progress}
           onCopy={copyText}
           onClear={() => setLogs([])}
+          onBack={() => setHeaderView(null)}
+        />
+      )}
+
+      {headerView === "downloads" && (
+        <DownloadsPage
+          downloads={downloads}
+          onCancel={cancelDownload}
+          onRemove={removeDownload}
+          onClearFinished={clearFinishedDownloads}
+          onRescan={rescanDownload}
+          onSaveLauncher={async (launcher: Launcher) => {
+            await runTask(t("task.save"), "save_launcher", {
+              launcher,
+              previousName: null,
+            });
+          }}
+          onReload={reload}
+          onNotify={(title, text) => pushToast(title, text)}
           onBack={() => setHeaderView(null)}
         />
       )}
@@ -868,8 +980,12 @@ export function App() {
       {!headerView && tab === 6 && (
         <MoonCellarPage
           config={mooncellarConfig}
+          downloads={downloads}
           busy={busy}
           onOpenSettings={() => setHeaderView("settings")}
+          onOpenDownloads={() => setHeaderView("downloads")}
+          onCancelDownload={cancelDownload}
+          onRescanDownload={rescanDownload}
           onCreateInEditor={(game: MoonCellarGame) => {
             setDraft({
               name: game.name,

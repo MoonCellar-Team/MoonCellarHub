@@ -623,3 +623,36 @@ export interface DownloadOutcome {
   executables: string[];
   message?: string;
 }
+
+export type DownloadTaskStatus =
+  | "queued"
+  | "downloading"
+  | "extracting"
+  | "completed"
+  | "handedOff"
+  | "cancelled"
+  | "failed";
+
+export interface DownloadTask {
+  id: string;
+  gameId?: string | null;
+  gameSlug: string;
+  gameName: string;
+  gameCover?: string | null;
+  releaseTitle: string;
+  uri: string;
+  kind: "http" | "aria2c" | "system" | string;
+  status: DownloadTaskStatus | string;
+  installDir: string;
+  executableHint?: string | null;
+  executables: string[];
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSecs?: number | null;
+  connections?: number | null;
+  message?: string | null;
+  startedAt: number;
+  finishedAt?: number | null;
+}
