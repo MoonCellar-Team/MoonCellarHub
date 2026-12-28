@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -32,6 +32,14 @@ import {
 const TYPES = ["wine", "proton", "umu", "legendary", "retroarch", "linux"];
 const UMU_STORES = ["none", "egs", "gog", "ea", "battlenet", "ubisoft", "amazon"];
 const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scout", "umu-host"];
+
+function normalizeRunnerValue(value: string): string {
+  return value.trim().replace(/\/+$/, "").replace(/\/proton$/i, "");
+}
+
+function isLatestProtonTool(tool: CompatTool): boolean {
+  return tool.isLatestChannel || /\blatest$/i.test(tool.name.trim());
+}
 
 export function EditorPage({
   draft,
@@ -85,6 +93,8 @@ export function EditorPage({
   const [umuDbResults, setUmuDbResults] = useState<UmuDatabaseEntry[]>([]);
   const [umuDbLoading, setUmuDbLoading] = useState(false);
   const [umuDbError, setUmuDbError] = useState<string | null>(null);
+  const [protonModalOpen, setProtonModalOpen] = useState(false);
+  const [protonFilter, setProtonFilter] = useState("");
 
   useEffect(() => {
     invokeOrFallback<string>("preview_command", { launcher: draft }, () => "(Web preview)").then(
@@ -105,6 +115,45 @@ export function EditorPage({
   const isUmuRunner =
     draft.info.type === "umu" ||
     (draft.info.type === "legendary" && draft.info.runnerType === "umu");
+
+  const sortedProtonTools = useMemo(() => {
+    return [...protonTools].sort((a, b) => {
+      const aLatest = isLatestProtonTool(a);
+      const bLatest = isLatestProtonTool(b);
+      if (aLatest !== bLatest) return aLatest ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    });
+  }, [protonTools]);
+
+  const normalizedRunner = normalizeRunnerValue(draft.info.runner ?? "");
+  const selectedProtonTool = useMemo(() => {
+    if (!normalizedRunner) return null;
+    const lowered = normalizedRunner.toLowerCase();
+    return (
+      sortedProtonTools.find(
+        (tool) =>
+          normalizeRunnerValue(tool.path) === normalizedRunner ||
+          tool.name.trim().toLowerCase() === lowered,
+      ) ?? null
+    );
+  }, [normalizedRunner, sortedProtonTools]);
+
+  const selectedProtonLabel = selectedProtonTool
+    ? selectedProtonTool.name
+    : normalizedRunner
+      ? normalizedRunner.split("/").filter(Boolean).pop() || normalizedRunner
+      : t("editor.protonDefaultLabel");
+
+  const filteredProtonTools = useMemo(() => {
+    const q = protonFilter.trim().toLowerCase();
+    if (!q) return sortedProtonTools;
+    return sortedProtonTools.filter(
+      (tool) =>
+        tool.name.toLowerCase().includes(q) ||
+        tool.path.toLowerCase().includes(q) ||
+        tool.source.toLowerCase().includes(q),
+    );
+  }, [protonFilter, sortedProtonTools]);
 
   const getSettingValue = (name: string) =>
     draft.settings.find((s) => s.name === name)?.value ?? "";
@@ -363,35 +412,55 @@ export function EditorPage({
               <span className="mch-field-label">
                 {isUmuRunner ? "Proton" : t("editor.runnerLabel", { kind: prefixKind })}
               </span>
-              <Input
-                value={draft.info.runner ?? ""}
-                placeholder={isUmuRunner ? t("editor.umuProtonPlaceholder") : t("editor.runnerPlaceholder")}
-                onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
-              />
-              {isUmuRunner && protonTools.length > 0 && (
+              {isUmuRunner ? (
                 <div className="mc-row">
-                  {protonTools.slice(0, 5).map((tool) => (
-                    <Button
-                      key={tool.path}
-                      kind={draft.info.runner === tool.path ? "accent" : "default"}
-                      onClick={() => onChange({ ...draft, info: { ...draft.info, runner: tool.path } })}
+                  <div
+                    className="mch-proton-selected"
+                    title={draft.info.runner?.trim() || selectedProtonLabel}
+                  >
+                    <span
+                      className={
+                        normalizedRunner
+                          ? "mch-proton-selected__name"
+                          : "mch-proton-selected__name mch-proton-selected__name--muted"
+                      }
                     >
-                      {tool.name}
-                    </Button>
-                  ))}
+                      {selectedProtonLabel}
+                    </span>
+                    {selectedProtonTool && isLatestProtonTool(selectedProtonTool) && (
+                      <StatusBadge tone="accent">Latest</StatusBadge>
+                    )}
+                  </div>
+                  <Button
+                    kind="accent"
+                    onClick={() => {
+                      setProtonFilter("");
+                      setProtonModalOpen(true);
+                    }}
+                  >
+                    {t("editor.selectProtonBtn")}
+                  </Button>
                 </div>
-              )}
-              {!isUmuRunner && runnerList.length > 0 && (
-                <div className="mc-row">
-                  {runnerList.slice(0, 4).map((r) => (
-                    <Button
-                      key={r.path}
-                      onClick={() => onChange({ ...draft, info: { ...draft.info, runner: r.path } })}
-                    >
-                      {r.name}
-                    </Button>
-                  ))}
-                </div>
+              ) : (
+                <>
+                  <Input
+                    value={draft.info.runner ?? ""}
+                    placeholder={t("editor.runnerPlaceholder")}
+                    onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
+                  />
+                  {runnerList.length > 0 && (
+                    <div className="mc-row">
+                      {runnerList.slice(0, 4).map((r) => (
+                        <Button
+                          key={r.path}
+                          onClick={() => onChange({ ...draft, info: { ...draft.info, runner: r.path } })}
+                        >
+                          {r.name}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -788,6 +857,60 @@ export function EditorPage({
                 </Button>
               </div>
             ))}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={protonModalOpen}
+        title={t("editor.protonModalTitle", { count: sortedProtonTools.length })}
+        size="wide"
+        onClose={() => setProtonModalOpen(false)}
+        footer={
+          <Button kind="accent" onClick={() => setProtonModalOpen(false)}>
+            {t("common.close")}
+          </Button>
+        }
+      >
+        {sortedProtonTools.length > 0 && (
+          <Input
+            value={protonFilter}
+            onChange={setProtonFilter}
+            placeholder={t("editor.protonFilterPlaceholder")}
+          />
+        )}
+
+        {sortedProtonTools.length === 0 ? (
+          <p className="mc-caption">{t("wine.noProtonToolsInPackages")}</p>
+        ) : filteredProtonTools.length === 0 ? (
+          <p className="mc-caption">{t("editor.protonNoMatches")}</p>
+        ) : (
+          <div className="mch-list">
+            {filteredProtonTools.map((tool) => {
+              const isSelected = selectedProtonTool?.path === tool.path;
+              const isLatest = isLatestProtonTool(tool);
+              return (
+                <div key={tool.path} className="mch-list-row">
+                  <div className="mch-list-row__main">
+                    <div className="mc-row">
+                      <span className="mch-list-row__title">{tool.name}</span>
+                      {isLatest && <StatusBadge tone="accent">Latest</StatusBadge>}
+                      <StatusBadge tone="neutral">{tool.source}</StatusBadge>
+                    </div>
+                    <span className="mch-list-row__sub">{tool.path}</span>
+                  </div>
+                  <Button
+                    kind={isSelected ? "accent" : "default"}
+                    onClick={() => {
+                      onChange({ ...draft, info: { ...draft.info, runner: tool.path } });
+                      setProtonModalOpen(false);
+                    }}
+                  >
+                    {isSelected ? t("editor.protonSelected") : t("editor.umuDbSelect")}
+                  </Button>
+                </div>
+              );
+            })}
           </div>
         )}
       </Modal>

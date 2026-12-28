@@ -639,3 +639,31 @@
   background: var(--color-bg-primary);
   box-shadow: 0 0 0 2px var(--color-accent);
 }
+
+.mch-proton-selected {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--field-control-height, 40px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x2);
+  padding: 0 var(--padding-x3);
+  border-radius: var(--radius-x2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+}
+
+.mch-proton-selected__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mch-proton-selected__name--muted {
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
