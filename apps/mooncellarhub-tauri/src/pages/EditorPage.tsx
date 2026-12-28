@@ -50,6 +50,10 @@ function normalizeRunnerValue(value: string): string {
   return value.trim().replace(/\/+$/, "").replace(/\/proton$/i, "");
 }
 
+function normalizePathValue(value: string): string {
+  return value.trim().replace(/\/+$/, "");
+}
+
 function isLatestProtonTool(tool: CompatTool): boolean {
   return tool.isLatestChannel || /\blatest$/i.test(tool.name.trim());
 }
@@ -108,6 +112,8 @@ export function EditorPage({
   const [umuDbError, setUmuDbError] = useState<string | null>(null);
   const [protonModalOpen, setProtonModalOpen] = useState(false);
   const [protonFilter, setProtonFilter] = useState("");
+  const [prefixModalOpen, setPrefixModalOpen] = useState(false);
+  const [prefixFilter, setPrefixFilter] = useState("");
 
   useEffect(() => {
     invokeOrFallback<string>("preview_command", { launcher: draft }, () => "(Web preview)").then(
@@ -128,6 +134,42 @@ export function EditorPage({
   const isUmuRunner =
     draft.info.type === "umu" ||
     (draft.info.type === "legendary" && draft.info.runnerType === "umu");
+
+  const sortedPrefixes = useMemo(() => {
+    return [...prefixList].sort((a, b) => {
+      const aDefault = a.name.trim().toLowerCase() === "default";
+      const bDefault = b.name.trim().toLowerCase() === "default";
+      if (aDefault !== bDefault) return aDefault ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    });
+  }, [prefixList]);
+
+  const normalizedPrefix = normalizePathValue(draft.info.prefix ?? "");
+  const selectedPrefix = useMemo(() => {
+    if (!normalizedPrefix) return null;
+    const lowered = normalizedPrefix.toLowerCase();
+    return (
+      sortedPrefixes.find(
+        (p) =>
+          normalizePathValue(p.path) === normalizedPrefix ||
+          p.name.trim().toLowerCase() === lowered,
+      ) ?? null
+    );
+  }, [normalizedPrefix, sortedPrefixes]);
+
+  const selectedPrefixLabel = selectedPrefix
+    ? selectedPrefix.name
+    : normalizedPrefix
+      ? normalizedPrefix.split("/").filter(Boolean).pop() || normalizedPrefix
+      : t("editor.prefixEmptyLabel");
+
+  const filteredPrefixes = useMemo(() => {
+    const q = prefixFilter.trim().toLowerCase();
+    if (!q) return sortedPrefixes;
+    return sortedPrefixes.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q),
+    );
+  }, [prefixFilter, sortedPrefixes]);
 
   const sortedProtonTools = useMemo(() => {
     return [...protonTools].sort((a, b) => {
@@ -416,23 +458,31 @@ export function EditorPage({
           <div className="mch-grid-2">
             <div className="mch-field-col">
               <span className="mch-field-label">{t("editor.prefixLabel", { kind: prefixKind })}</span>
-              <Input
-                value={draft.info.prefix ?? ""}
-                placeholder="/path/to/prefix"
-                onChange={(prefix) => onChange({ ...draft, info: { ...draft.info, prefix } })}
-              />
-              {prefixList.length > 0 && (
-                <div className="mc-row">
-                  {prefixList.slice(0, 4).map((p) => (
-                    <Button
-                      key={p.path}
-                      onClick={() => onChange({ ...draft, info: { ...draft.info, prefix: p.path } })}
-                    >
-                      {p.name}
-                    </Button>
-                  ))}
+              <div className="mc-row">
+                <div
+                  className="mch-proton-selected"
+                  title={draft.info.prefix?.trim() || selectedPrefixLabel}
+                >
+                  <span
+                    className={
+                      normalizedPrefix
+                        ? "mch-proton-selected__name"
+                        : "mch-proton-selected__name mch-proton-selected__name--muted"
+                    }
+                  >
+                    {selectedPrefixLabel}
+                  </span>
                 </div>
-              )}
+                <Button
+                  kind="accent"
+                  onClick={() => {
+                    setPrefixFilter("");
+                    setPrefixModalOpen(true);
+                  }}
+                >
+                  {t("editor.selectPrefixBtn")}
+                </Button>
+              </div>
             </div>
             <div className="mch-field-col">
               <span className="mch-field-label">
@@ -924,6 +974,70 @@ export function EditorPage({
                     onClick={() => {
                       onChange({ ...draft, info: { ...draft.info, runner: tool.path } });
                       setProtonModalOpen(false);
+                    }}
+                  >
+                    {isSelected ? t("editor.protonSelected") : t("editor.umuDbSelect")}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={prefixModalOpen}
+        title={t("editor.prefixModalTitle", { count: sortedPrefixes.length })}
+        size="wide"
+        onClose={() => setPrefixModalOpen(false)}
+        footer={
+          <div className="mc-row">
+            {normalizedPrefix && (
+              <Button
+                kind="ghost"
+                onClick={() => {
+                  onChange({ ...draft, info: { ...draft.info, prefix: undefined } });
+                  setPrefixModalOpen(false);
+                }}
+              >
+                {t("common.reset")}
+              </Button>
+            )}
+            <Button kind="accent" onClick={() => setPrefixModalOpen(false)}>
+              {t("common.close")}
+            </Button>
+          </div>
+        }
+      >
+        {sortedPrefixes.length > 0 && (
+          <Input
+            value={prefixFilter}
+            onChange={setPrefixFilter}
+            placeholder={t("editor.prefixFilterPlaceholder")}
+          />
+        )}
+
+        {sortedPrefixes.length === 0 ? (
+          <p className="mc-caption">{t("editor.prefixNoItems")}</p>
+        ) : filteredPrefixes.length === 0 ? (
+          <p className="mc-caption">{t("editor.prefixNoMatches")}</p>
+        ) : (
+          <div className="mch-list">
+            {filteredPrefixes.map((p) => {
+              const isSelected = selectedPrefix?.path === p.path;
+              return (
+                <div key={p.path} className="mch-list-row">
+                  <div className="mch-list-row__main">
+                    <div className="mc-row">
+                      <span className="mch-list-row__title">{p.name}</span>
+                    </div>
+                    <span className="mch-list-row__sub">{p.path}</span>
+                  </div>
+                  <Button
+                    kind={isSelected ? "accent" : "default"}
+                    onClick={() => {
+                      onChange({ ...draft, info: { ...draft.info, prefix: p.path } });
+                      setPrefixModalOpen(false);
                     }}
                   >
                     {isSelected ? t("editor.protonSelected") : t("editor.umuDbSelect")}
