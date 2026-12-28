@@ -1,4 +1,5 @@
 mod gamepad;
+mod process_manager;
 mod tray;
 mod window_state;
 
@@ -12,9 +13,9 @@ use mooncellarhub_core::{
     sgdb, shell, store, umu, update, wine, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 struct TauriReporter {
     app: AppHandle,
@@ -99,6 +100,8 @@ struct AppStateDto {
     language: String,
     launchers: Vec<Launcher>,
     launcher_icons: HashMap<String, String>,
+    launcher_playtime: BTreeMap<String, u64>,
+    running_launchers: Vec<process_manager::RunningLauncherDto>,
     settings_catalog: Vec<SettingGroup>,
     packages: PackagesFile,
     prefixes: PrefixLists,
@@ -237,6 +240,13 @@ pub(crate) fn load_launcher_names() -> Vec<String> {
     cfg.recent_existing_launchers(&existing)
 }
 
+pub(crate) fn flush_running_playtime(app: &AppHandle) {
+    if let Ok(paths) = paths_or_err() {
+        app.state::<process_manager::ProcessManager>()
+            .flush_all_playtime(&paths);
+    }
+}
+
 pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<String, String> {
     let paths = paths_or_err()?;
     let reporter = TauriReporter { app: app.clone() };
@@ -253,18 +263,8 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
         })?;
     let cmd = command::build(launcher, &paths);
     reporter.log(&format!("$ {cmd}"));
-    let mut child_cmd = std::process::Command::new("bash");
-    child_cmd.arg("-c").arg(&cmd);
-    shell::clean_host_command(&mut child_cmd);
-    child_cmd
-        .spawn()
-        .map_err(|e| {
-            if tray::is_ru() {
-                format!("Не удалось запустить {name}: {e}")
-            } else {
-                format!("Failed to launch {name}: {e}")
-            }
-        })?;
+    app.state::<process_manager::ProcessManager>()
+        .spawn_launcher(app, paths.clone(), name, &cmd)?;
     let existing: Vec<String> = launchers.iter().map(|l| l.name.clone()).collect();
     let mut cfg = store::load_app_config(&paths).unwrap_or_default();
     cfg.record_recent_launcher(name);
@@ -300,6 +300,7 @@ fn list_push(lists: &mut PrefixLists, kind: &str, name: &str, path: &str) {
 
 #[tauri::command]
 async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
+    let running_launchers = app.state::<process_manager::ProcessManager>().snapshot();
     let state = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let launchers = store::load_launchers(&paths).unwrap_or_default();
@@ -372,12 +373,15 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
         let language = mooncellarhub_core::model::normalize_language(&cfg.language).to_string();
+        let launcher_playtime = cfg.launcher_playtime;
 
         Ok::<_, String>(AppStateDto {
             data_dir: paths.root().display().to_string(),
             language,
             launchers,
             launcher_icons,
+            launcher_playtime,
+            running_launchers,
             settings_catalog,
             packages,
             prefixes,
@@ -419,6 +423,10 @@ async fn save_launcher(
     launcher: Launcher,
     previous_name: Option<String>,
 ) -> Result<String, String> {
+    let rename_info = previous_name
+        .as_deref()
+        .filter(|prev| *prev != launcher.name)
+        .map(|prev| (prev.to_string(), launcher.name.clone()));
     let message = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
@@ -429,6 +437,7 @@ async fn save_launcher(
             if prev != name {
                 let mut cfg = store::load_app_config(&paths).unwrap_or_default();
                 cfg.rename_recent_launcher(prev, &name);
+                cfg.rename_launcher_playtime(prev, &name);
                 let _ = store::save_app_config(&paths, &cfg);
             }
         }
@@ -445,6 +454,10 @@ async fn save_launcher(
     .await
     .map_err(|e| e.to_string())??;
 
+    if let Some((prev, curr)) = rename_info {
+        app.state::<process_manager::ProcessManager>()
+            .rename_running(&prev, &curr);
+    }
     tray::refresh_menu(&app, load_launcher_names());
     Ok(message)
 }
@@ -467,6 +480,9 @@ async fn delete_launcher(
                 launcher_ops::remove_generated(&paths, &launcher, scripts, desktop);
             }
         }
+        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+        cfg.remove_launcher_playtime(&name);
+        let _ = store::save_app_config(&paths, &cfg);
         let msg = if tray::is_ru() {
             format!("{name} удалён")
         } else {
@@ -537,6 +553,47 @@ async fn run_launcher(app: AppHandle, name: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || spawn_launcher_by_name(&app, &name))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn stop_launcher(app: AppHandle, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let stopped = app
+            .state::<process_manager::ProcessManager>()
+            .stop_launcher(&app, &name)?;
+        if stopped {
+            Ok(if tray::is_ru() {
+                format!("Остановка {name}...")
+            } else {
+                format!("Stopping {name}...")
+            })
+        } else {
+            Ok(if tray::is_ru() {
+                format!("{name} не запущен")
+            } else {
+                format!("{name} is not running")
+            })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn force_kill_launchers(
+    app: AppHandle,
+) -> Result<process_manager::ForceKillSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<process_manager::ProcessManager>()
+            .force_kill_all(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn running_launchers(app: AppHandle) -> Vec<process_manager::RunningLauncherDto> {
+    app.state::<process_manager::ProcessManager>().snapshot()
 }
 
 #[tauri::command]
@@ -1655,6 +1712,7 @@ async fn legacy_import_hlu(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(process_manager::ProcessManager::default())
         .manage(tray::TrayState::default())
         .manage(window_state::WindowState::default())
         .setup(|app| {
@@ -1680,6 +1738,9 @@ pub fn run() {
             delete_launcher,
             generate_launchers,
             run_launcher,
+            stop_launcher,
+            force_kill_launchers,
+            running_launchers,
             update_settings_catalog,
             install_git_package,
             fetch_package_releases,

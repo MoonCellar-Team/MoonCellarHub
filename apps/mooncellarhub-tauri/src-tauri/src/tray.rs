@@ -173,6 +173,7 @@ pub fn toggle_main_window(app: &AppHandle) {
 
 pub fn request_quit(app: &AppHandle) {
     crate::window_state::flush(app);
+    crate::flush_running_playtime(app);
     app.state::<TrayState>().mark_exiting();
     app.exit(0);
 }
@@ -382,6 +383,7 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Destroyed => {
             let state = window.app_handle().state::<TrayState>();
             if !state.should_hide_on_close() {
+                crate::flush_running_playtime(window.app_handle());
                 state.mark_exiting();
                 window.app_handle().exit(0);
             }

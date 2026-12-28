@@ -364,6 +364,9 @@ pub struct AppConfig {
     /// Last known main window size (logical pixels) and maximized state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<WindowSize>,
+    /// Accumulated runtime in seconds per launcher name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub launcher_playtime: BTreeMap<String, u64>,
 }
 
 impl Default for AppConfig {
@@ -373,6 +376,7 @@ impl Default for AppConfig {
             language: default_language(),
             recent_launchers: Vec::new(),
             window_size: None,
+            launcher_playtime: BTreeMap::new(),
         }
     }
 }
@@ -418,5 +422,40 @@ impl AppConfig {
             .take(MAX_RECENT_LAUNCHERS)
             .cloned()
             .collect()
+    }
+
+    pub fn playtime_for(&self, name: &str) -> u64 {
+        self.launcher_playtime.get(name.trim()).copied().unwrap_or(0)
+    }
+
+    pub fn add_playtime(&mut self, name: &str, seconds: u64) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || seconds == 0 {
+            return;
+        }
+        let entry = self.launcher_playtime.entry(trimmed.to_string()).or_insert(0);
+        *entry = entry.saturating_add(seconds);
+    }
+
+    pub fn rename_launcher_playtime(&mut self, previous: &str, current: &str) {
+        let prev = previous.trim();
+        let curr = current.trim();
+        if prev.is_empty() || curr.is_empty() || prev == curr {
+            return;
+        }
+        if let Some(seconds) = self.launcher_playtime.remove(prev) {
+            if seconds > 0 {
+                let entry = self.launcher_playtime.entry(curr.to_string()).or_insert(0);
+                *entry = entry.saturating_add(seconds);
+            }
+        }
+    }
+
+    pub fn remove_launcher_playtime(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.launcher_playtime.remove(trimmed);
     }
 }

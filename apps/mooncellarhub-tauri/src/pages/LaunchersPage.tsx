@@ -16,17 +16,50 @@ import type {
   Launcher,
   LegacyHluSource,
   LegacyImportOptions,
+  RunningLauncher,
 } from "../types";
+
+function formatPlaytime(
+  totalSeconds: number,
+  isRunning: boolean,
+  t: (key: any, vars?: Record<string, string | number>) => string,
+): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+
+  if (hours > 0) {
+    return t("launchers.playtimeHoursMinutes", { hours, minutes });
+  }
+  if (isRunning) {
+    if (minutes > 0) {
+      return t("launchers.playtimeMinutesSeconds", { minutes, seconds });
+    }
+    return t("launchers.playtimeSeconds", { seconds });
+  }
+  if (minutes > 0) {
+    return t("launchers.playtimeMinutes", { minutes });
+  }
+  if (safe > 0) {
+    return t("launchers.playtimeSeconds", { seconds: safe });
+  }
+  return t("launchers.playtimeMinutes", { minutes: 0 });
+}
 
 export function LaunchersPage({
   launchers,
   launcherIcons,
+  launcherPlaytime,
+  runningLaunchers,
   faugusSources,
   legacyHlu,
   busy,
   onCreate,
   onEdit,
   onRun,
+  onStop,
+  onForceKillAll,
   onGenerate,
   onDelete,
   onImportFaugus,
@@ -35,12 +68,16 @@ export function LaunchersPage({
 }: {
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
+  launcherPlaytime: Record<string, number>;
+  runningLaunchers: RunningLauncher[];
   faugusSources: FaugusSource[];
   legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onCreate: () => void;
   onEdit: (launcher: Launcher) => void;
   onRun: (name: string) => void;
+  onStop: (name: string) => void;
+  onForceKillAll: () => void;
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
@@ -55,7 +92,25 @@ export function LaunchersPage({
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<0 | 1>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
+  const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
   const toolbarRef = useRef<HTMLDivElement>(null);
+
+  const runningByName = useMemo(() => {
+    const map = new Map<string, RunningLauncher>();
+    for (const item of runningLaunchers) {
+      map.set(item.name, item);
+    }
+    return map;
+  }, [runningLaunchers]);
+
+  useEffect(() => {
+    if (runningLaunchers.length === 0) return;
+    setNowUnix(Math.floor(Date.now() / 1000));
+    const timer = window.setInterval(() => {
+      setNowUnix(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [runningLaunchers.length]);
 
   const faugusCount = useMemo(
     () => faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
@@ -191,6 +246,19 @@ export function LaunchersPage({
               </div>
             )}
           </div>
+
+          <div className="mch-toolbar-spacer" />
+
+          <Button
+            kind="danger"
+            onClick={onForceKillAll}
+            title={t("launchers.forceKillAllHint")}
+          >
+            <Icon name="power" size={14} />
+            {runningLaunchers.length > 0
+              ? t("launchers.forceKillAllCount", { count: runningLaunchers.length })
+              : t("launchers.forceKillAll")}
+          </Button>
         </div>
 
         <Input
@@ -209,8 +277,15 @@ export function LaunchersPage({
           <div className="mch-list">
             {filtered.map((launcher) => {
               const iconSrc = launcherIcons[launcher.name];
+              const running = runningByName.get(launcher.name);
+              const totalPlaytimeSeconds = running
+                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                : (launcherPlaytime[launcher.name] ?? 0);
               return (
-                <div key={launcher.name} className="mch-list-row">
+                <div
+                  key={launcher.name}
+                  className={`mch-list-row${running ? " mch-list-row--running" : ""}`}
+                >
                   {iconSrc ? (
                     <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
                   ) : (
@@ -219,6 +294,11 @@ export function LaunchersPage({
                   <div className="mch-list-row__main">
                     <div className="mc-row">
                       <span className="mch-list-row__title">{launcher.name}</span>
+                      {running && (
+                        <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                          {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                        </StatusBadge>
+                      )}
                       <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
                       {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
                       {launcher.settings.length > 0 && (
@@ -226,6 +306,13 @@ export function LaunchersPage({
                           {t("launchers.settingsCount", { count: launcher.settings.length })}
                         </StatusBadge>
                       )}
+                      <span
+                        className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
+                        title={t("launchers.playtimeTitle")}
+                      >
+                        <Icon name="clock" size={12} />
+                        {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                      </span>
                     </div>
                     <span className="mch-list-row__sub">
                       {launcher.info.exec ||
@@ -236,10 +323,21 @@ export function LaunchersPage({
                     </span>
                   </div>
                   <div className="mc-row">
-                    <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
-                      <Icon name="play" size={14} />
-                      {t("launchers.run")}
-                    </Button>
+                    {running ? (
+                      <Button
+                        kind="danger"
+                        onClick={() => onStop(launcher.name)}
+                        title={running.stopping ? t("launchers.stoppingHint") : undefined}
+                      >
+                        <Icon name="stop" size={14} />
+                        {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
+                      </Button>
+                    ) : (
+                      <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
+                        <Icon name="play" size={14} />
+                        {t("launchers.run")}
+                      </Button>
+                    )}
                     <Button onClick={() => onEdit(launcher)} disabled={busy}>
                       {t("launchers.edit")}
                     </Button>

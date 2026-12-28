@@ -30,11 +30,14 @@ import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
   AppState,
+  ForceKillSummary,
   Launcher,
   LegendGame,
   LegendaryInstallResult,
+  PlaytimeUpdatedEvent,
   ProtonRelease,
   ReleaseAsset,
+  RunningLauncher,
   TrayStatus,
   WinetricksInstallResult,
 } from "./types";
@@ -44,6 +47,8 @@ const EMPTY_STATE: AppState = {
   language: "en",
   launchers: [],
   launcherIcons: {},
+  launcherPlaytime: {},
+  runningLaunchers: [],
   settingsCatalog: [],
   packages: { git: {}, release: {} },
   prefixes: { wine: [], proton: [] },
@@ -263,11 +268,25 @@ export function App() {
         const u2 = await listen<{ fraction: number; label: string }>("mooncellarhub-progress", (ev) => {
           setProgress(ev.payload);
         });
+        const u3 = await listen<RunningLauncher[]>("mooncellarhub-running-launchers", (ev) => {
+          setState((prev) => ({ ...prev, runningLaunchers: ev.payload }));
+        });
+        const u4 = await listen<PlaytimeUpdatedEvent>("mooncellarhub-playtime-updated", (ev) => {
+          setState((prev) => ({
+            ...prev,
+            launcherPlaytime: {
+              ...prev.launcherPlaytime,
+              [ev.payload.name]: ev.payload.totalSeconds,
+            },
+          }));
+        });
         if (disposed) {
           u1();
           u2();
+          u3();
+          u4();
         } else {
-          unsubs.push(u1, u2);
+          unsubs.push(u1, u2, u3, u4);
         }
       })
       .catch(() => {});
@@ -316,6 +335,87 @@ export function App() {
     } finally {
       setBusy(false);
       setProgress(null);
+    }
+  };
+
+  const runLauncher = async (name: string) => {
+    try {
+      const msg = await invokeOrFallback<string>(
+        "run_launcher",
+        { name },
+        () => {
+          const startedAtUnix = Math.floor(Date.now() / 1000);
+          setState((prev) => ({
+            ...prev,
+            runningLaunchers: prev.runningLaunchers.some((r) => r.name === name)
+              ? prev.runningLaunchers
+              : [
+                  ...prev.runningLaunchers,
+                  {
+                    name,
+                    pid: 0,
+                    startedAtUnix,
+                    basePlaytimeSeconds: prev.launcherPlaytime[name] ?? 0,
+                    stopping: false,
+                  },
+                ],
+          }));
+          return `${t("task.launch")} (Web preview)`;
+        },
+      );
+      pushToast(t("task.launch"), msg, "play");
+    } catch (err) {
+      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
+  const stopLauncher = async (name: string) => {
+    try {
+      const msg = await invokeOrFallback<string>(
+        "stop_launcher",
+        { name },
+        () => {
+          setState((prev) => ({
+            ...prev,
+            runningLaunchers: prev.runningLaunchers.filter((r) => r.name !== name),
+          }));
+          return `${t("task.stop")} (Web preview)`;
+        },
+      );
+      pushToast(t("task.stop"), msg, "stop");
+    } catch (err) {
+      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
+  const forceKillAll = async () => {
+    try {
+      const summary = await invokeOrFallback<ForceKillSummary>(
+        "force_kill_launchers",
+        undefined,
+        () => {
+          const count = state.runningLaunchers.length;
+          setState((prev) => ({ ...prev, runningLaunchers: [] }));
+          return { launchersKilled: count, processesSignaled: count };
+        },
+      );
+      if (summary.launchersKilled > 0 || summary.processesSignaled > 0) {
+        pushToast(
+          t("task.forceKill"),
+          t("launchers.forceKillResult", {
+            launchers: summary.launchersKilled,
+            processes: summary.processesSignaled,
+          }),
+          "power",
+        );
+      } else {
+        pushToast(t("task.forceKill"), t("launchers.forceKillNone"), "check");
+      }
+    } catch (err) {
+      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
+      pushToast(t("common.error"), String(err), "bolt");
     }
   };
 
@@ -474,6 +574,8 @@ export function App() {
         <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
+          launcherPlaytime={state.launcherPlaytime}
+          runningLaunchers={state.runningLaunchers}
           faugusSources={state.faugusSources}
           legacyHlu={state.legacyHlu}
           busy={busy}
@@ -487,7 +589,9 @@ export function App() {
             setEditingName(launcher.name);
             setTab(1);
           }}
-          onRun={(name) => runTask(t("task.launch"), "run_launcher", { name }, "play")}
+          onRun={runLauncher}
+          onStop={stopLauncher}
+          onForceKillAll={forceKillAll}
           onGenerate={(kind, only) =>
             runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })
           }

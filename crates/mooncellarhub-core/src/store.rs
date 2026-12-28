@@ -115,6 +115,7 @@ mod tests {
                 height: 900,
                 maximized: true,
             }),
+            launcher_playtime: std::collections::BTreeMap::from([("Hades II".to_string(), 3665)]),
         };
         save_app_config(&paths, &updated).unwrap();
         assert_eq!(load_app_config(&paths).unwrap(), updated);
@@ -174,5 +175,23 @@ mod tests {
 
         let existing: Vec<String> = ["B", "C", "E2"].iter().map(|s| s.to_string()).collect();
         assert_eq!(cfg.recent_existing_launchers(&existing), vec!["C", "E2", "B"]);
+    }
+
+    #[test]
+    fn launcher_playtime_accumulates_renames_and_removes() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.playtime_for("Hades II"), 0);
+
+        cfg.add_playtime("Hades II", 120);
+        cfg.add_playtime("Hades II", 45);
+        cfg.add_playtime("Hades II", 0);
+        assert_eq!(cfg.playtime_for("Hades II"), 165);
+
+        cfg.rename_launcher_playtime("Hades II", "Hades 2");
+        assert_eq!(cfg.playtime_for("Hades II"), 0);
+        assert_eq!(cfg.playtime_for("Hades 2"), 165);
+
+        cfg.remove_launcher_playtime("Hades 2");
+        assert_eq!(cfg.playtime_for("Hades 2"), 0);
     }
 }

@@ -268,11 +268,31 @@ export interface LegacyImportOptions {
   generateFiles: boolean;
 }
 
+export interface RunningLauncher {
+  name: string;
+  pid: number;
+  startedAtUnix: number;
+  basePlaytimeSeconds: number;
+  stopping: boolean;
+}
+
+export interface PlaytimeUpdatedEvent {
+  name: string;
+  totalSeconds: number;
+}
+
+export interface ForceKillSummary {
+  launchersKilled: number;
+  processesSignaled: number;
+}
+
 export interface AppState {
   dataDir: string;
   language?: string;
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
+  launcherPlaytime: Record<string, number>;
+  runningLaunchers: RunningLauncher[];
   settingsCatalog: SettingGroup[];
   packages: PackagesFile;
   prefixes: PrefixLists;
