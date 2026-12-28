@@ -861,6 +861,10 @@ mod tests {
             summary: None,
             steam_app_id: Some(367520),
             release_year: Some(2017),
+            rating: None,
+            average_rating: None,
+            ratings_count: None,
+            genres: vec![],
         };
         let norm = normalize_title(&game.name);
         let tokens = title_tokens(&norm);

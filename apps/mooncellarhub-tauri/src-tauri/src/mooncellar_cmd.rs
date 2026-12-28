@@ -4,19 +4,34 @@
 
 use crate::download_manager::{DownloadManager, DownloadTask, StartDownloadParams};
 use crate::process_manager::ProcessManager;
-use crate::{paths_or_err, TauriReporter};
+use crate::{
+    collect_launcher_artwork, paths_or_err, read_icon_data_url, LauncherArtworkDto, TauriReporter,
+};
 use mooncellarhub_core::mooncellar::{
     self, ArtworkSyncResult, DeviceCodeResponse, DeviceTokenPoll, MoonCellarClient,
-    MoonCellarConfig, MoonCellarGame, MoonCellarSearchResult,
+    MoonCellarConfig, MoonCellarGame, MoonCellarPlaythrough, MoonCellarSearchResult,
+    MoonCellarUserLibrary, MoonCellarUserRating,
 };
 use mooncellarhub_core::sources::{
     self, DownloadOutcome, DownloadSource, MatchedRelease, SourceKind,
 };
-use mooncellarhub_core::{shell, store};
+use mooncellarhub_core::{launcher_ops, shell, store};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoonCellarArtworkSyncDto {
+    pub from_mooncellar: Vec<String>,
+    pub from_sgdb: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sgdb_id: Option<u64>,
+    pub artwork: LauncherArtworkDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
+}
 
 #[tauri::command]
 pub async fn get_mooncellar_config() -> Result<MoonCellarConfig, String> {
@@ -162,23 +177,37 @@ pub async fn mooncellar_sync_artwork(
     existing_sgdb_id: Option<u64>,
     overwrite: bool,
     fallback_sgdb: bool,
-) -> Result<ArtworkSyncResult, String> {
+) -> Result<MoonCellarArtworkSyncDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let name = launcher_name.trim();
+        if name.is_empty() {
+            return Err("Launcher name is empty".to_string());
+        }
         let paths = paths_or_err()?;
         let cfg = mooncellar::load_config(&paths).unwrap_or_default();
         let client = MoonCellarClient::from_config(&cfg);
         let game = client
             .resolve_game(&game_input)
             .map_err(|e| e.to_string())?;
-        mooncellar::sync_artwork_from_mooncellar(
+        let res: ArtworkSyncResult = mooncellar::sync_artwork_from_mooncellar(
             &paths,
-            &launcher_name,
+            name,
             &game,
             existing_sgdb_id,
             overwrite,
             fallback_sgdb,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        let artwork = collect_launcher_artwork(&paths, name);
+        let icon_data_url =
+            launcher_ops::find_icon(&paths, name).and_then(|p| read_icon_data_url(&p));
+        Ok(MoonCellarArtworkSyncDto {
+            from_mooncellar: res.from_mooncellar,
+            from_sgdb: res.from_sgdb,
+            sgdb_id: res.sgdb_id,
+            artwork,
+            icon_data_url,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -507,6 +536,173 @@ pub async fn open_folder_path(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         open_url_in_browser(&path);
         Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_get_user_library() -> Result<MoonCellarUserLibrary, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let Some(account) = cfg.account.as_ref() else {
+            return Ok(MoonCellarUserLibrary::default());
+        };
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .get_user_library(&account.id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_get_games_by_ids(
+    ids: Vec<String>,
+    search: Option<String>,
+) -> Result<Vec<MoonCellarGame>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .get_games_by_ids(&ids, search.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn require_mooncellar_auth(cfg: &MoonCellarConfig) -> Result<(String, String), String> {
+    let token = cfg
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Sign in to MoonCellar first".to_string())?;
+    let user_id = cfg
+        .account
+        .as_ref()
+        .map(|a| a.id.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "MoonCellar account is not connected".to_string())?;
+    Ok((token.to_string(), user_id.to_string()))
+}
+
+#[tauri::command]
+pub async fn mooncellar_save_playthrough(
+    game_id: String,
+    category: String,
+    is_mastered: Option<bool>,
+    time: Option<f64>,
+    date: Option<String>,
+    comment: Option<String>,
+) -> Result<MoonCellarPlaythrough, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let (token, user_id) = require_mooncellar_auth(&cfg)?;
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .save_playthrough(
+                &token,
+                &user_id,
+                &game_id,
+                &category,
+                is_mastered.unwrap_or(false),
+                time,
+                date.as_deref(),
+                comment.as_deref(),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_update_playthrough(
+    playthrough_id: String,
+    category: String,
+    is_mastered: Option<bool>,
+    time: Option<f64>,
+    date: Option<String>,
+    comment: Option<String>,
+) -> Result<MoonCellarPlaythrough, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let (token, user_id) = require_mooncellar_auth(&cfg)?;
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .update_playthrough(
+                &token,
+                &user_id,
+                &playthrough_id,
+                &category,
+                is_mastered.unwrap_or(false),
+                time,
+                date.as_deref(),
+                comment.as_deref(),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_delete_playthrough(playthrough_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let (token, user_id) = require_mooncellar_auth(&cfg)?;
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .delete_playthrough(&token, &user_id, &playthrough_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_set_rating(
+    game_id: String,
+    rating_id: Option<String>,
+    rating: f64,
+) -> Result<MoonCellarUserRating, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let (token, user_id) = require_mooncellar_auth(&cfg)?;
+        let client = MoonCellarClient::from_config(&cfg);
+        if let Some(id) = rating_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            client
+                .update_rating(&token, &user_id, id, rating)
+                .map_err(|e| e.to_string())
+        } else {
+            client
+                .add_rating(&token, &user_id, &game_id, rating)
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_remove_rating(rating_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let (token, user_id) = require_mooncellar_auth(&cfg)?;
+        let client = MoonCellarClient::from_config(&cfg);
+        client
+            .remove_rating(&token, &user_id, &rating_id)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

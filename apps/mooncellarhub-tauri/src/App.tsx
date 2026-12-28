@@ -813,9 +813,14 @@ export function App() {
         <EditorPage
           draft={draft}
           previousName={editingName}
-          iconSrc={state.launcherIcons[draft.name] ?? (editingName ? state.launcherIcons[editingName] : undefined)}
+          iconSrc={
+            state.launcherIcons[draft.name] ??
+            state.launcherIcons[draft.name.trim()] ??
+            (editingName ? state.launcherIcons[editingName] : undefined)
+          }
           artwork={
             state.launcherArtwork[draft.name] ??
+            state.launcherArtwork[draft.name.trim()] ??
             (editingName ? state.launcherArtwork[editingName] : undefined)
           }
           artworkRev={artworkRev}

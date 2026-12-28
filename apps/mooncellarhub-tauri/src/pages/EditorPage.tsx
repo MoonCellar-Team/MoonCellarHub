@@ -322,7 +322,9 @@ export function EditorPage({
         },
         () => ({ fromMooncellar: [], fromSgdb: [] }),
       );
-      if (res.sgdbId && res.sgdbId !== draft.info.sgdbId) {
+      if (res.artwork) {
+        onArtworkUpdated(name, res.artwork, res.iconDataUrl, res.sgdbId ?? null);
+      } else if (res.sgdbId && res.sgdbId !== draft.info.sgdbId) {
         onChange({ ...draft, info: { ...draft.info, sgdbId: res.sgdbId } });
       }
       if (res.fromMooncellar.length > 0 || res.fromSgdb.length > 0) {
@@ -336,7 +338,7 @@ export function EditorPage({
       } else {
         onNotify("MoonCellar", t("mc.syncArtworkEmpty"));
       }
-      if (onReload) {
+      if (!res.artwork && onReload) {
         await onReload();
       }
     } catch (err) {

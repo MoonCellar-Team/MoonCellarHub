@@ -109,7 +109,7 @@ pub fn save_config(paths: &HubPaths, cfg: &MoonCellarConfig) -> Result<()> {
     store::write_json(&paths.mooncellar_config_file(), cfg)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MoonCellarGame {
     pub id: String,
@@ -131,13 +131,65 @@ pub struct MoonCellarGame {
     pub steam_app_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_year: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub average_rating: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratings_count: Option<u64>,
+    #[serde(default)]
+    pub genres: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MoonCellarSearchResult {
     pub results: Vec<MoonCellarGame>,
     pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MoonCellarPlaythrough {
+    pub id: String,
+    pub user_id: String,
+    pub game_id: String,
+    pub category: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub is_mastered: bool,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub is_spoiler: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MoonCellarUserRating {
+    pub id: String,
+    pub game_id: String,
+    pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MoonCellarUserLibrary {
+    pub playthroughs: Vec<MoonCellarPlaythrough>,
+    pub ratings: Vec<MoonCellarUserRating>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -389,6 +441,207 @@ impl MoonCellarClient {
         let auth = format!("Bearer {}", token);
         http::delete(&url, Some(&auth), PRESENCE_TIMEOUT_SECS)
     }
+
+    pub fn get_games_by_ids(
+        &self,
+        ids: &[String],
+        search: Option<&str>,
+    ) -> Result<Vec<MoonCellarGame>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/games/by-ids", self.api_base_url);
+        let mut body = json!({ "_ids": ids });
+        if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
+            body["search"] = Value::String(q.to_string());
+        }
+        let headers = self.extra_headers();
+        let json = http::post_json(&url, &body, None, &headers, API_TIMEOUT_SECS)
+            .context("MoonCellar games-by-ids lookup failed")?;
+        let results = if let Some(arr) = json.get("results").and_then(Value::as_array) {
+            arr.iter().filter_map(parse_game_json).collect()
+        } else if let Some(arr) = json.as_array() {
+            arr.iter().filter_map(parse_game_json).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(results)
+    }
+
+    pub fn get_user_playthroughs(&self, user_id: &str) -> Result<Vec<MoonCellarPlaythrough>> {
+        let encoded = encode_uri_component(user_id.trim());
+        let url = format!("{}/playthroughs?userId={}", self.api_base_url, encoded);
+        let json = http::get_json_with_headers(&url, None, &[], API_TIMEOUT_SECS)
+            .context("Failed to load MoonCellar playthroughs")?;
+        let arr = json.as_array().cloned().unwrap_or_default();
+        Ok(arr.iter().filter_map(parse_playthrough_json).collect())
+    }
+
+    pub fn get_user_ratings(&self, user_id: &str) -> Result<Vec<MoonCellarUserRating>> {
+        let encoded = encode_uri_component(user_id.trim());
+        let url = format!("{}/ratings?userId={}", self.api_base_url, encoded);
+        let json = http::get_json_with_headers(&url, None, &[], API_TIMEOUT_SECS)
+            .context("Failed to load MoonCellar ratings")?;
+        let arr = json.as_array().cloned().unwrap_or_default();
+        Ok(arr.iter().filter_map(parse_user_rating_json).collect())
+    }
+
+    pub fn get_user_library(&self, user_id: &str) -> Result<MoonCellarUserLibrary> {
+        let playthroughs = self.get_user_playthroughs(user_id)?;
+        let ratings = self.get_user_ratings(user_id)?;
+        Ok(MoonCellarUserLibrary {
+            playthroughs,
+            ratings,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_playthrough(
+        &self,
+        token: &str,
+        user_id: &str,
+        game_id: &str,
+        category: &str,
+        is_mastered: bool,
+        time: Option<f64>,
+        date: Option<&str>,
+        comment: Option<&str>,
+    ) -> Result<MoonCellarPlaythrough> {
+        let url = format!("{}/playthroughs/save", self.api_base_url);
+        let mut body = json!({
+            "userId": user_id.trim(),
+            "gameId": game_id.trim(),
+            "category": category.trim(),
+            "isMastered": is_mastered,
+        });
+        if let Some(hours) = time.filter(|v| v.is_finite() && *v >= 0.0) {
+            body["time"] = json!(hours);
+        }
+        if let Some(d) = date.map(str::trim).filter(|s| !s.is_empty()) {
+            body["date"] = Value::String(d.to_string());
+        }
+        if let Some(c) = comment.map(str::trim).filter(|s| !s.is_empty()) {
+            body["comment"] = Value::String(c.to_string());
+        }
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        let json = http::post_json(&url, &body, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to save MoonCellar playthrough")?;
+        parse_playthrough_json(&json)
+            .ok_or_else(|| anyhow::anyhow!("Unexpected playthrough response from MoonCellar"))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_playthrough(
+        &self,
+        token: &str,
+        user_id: &str,
+        playthrough_id: &str,
+        category: &str,
+        is_mastered: bool,
+        time: Option<f64>,
+        date: Option<&str>,
+        comment: Option<&str>,
+    ) -> Result<MoonCellarPlaythrough> {
+        let url = format!(
+            "{}/playthroughs/update/{}/{}",
+            self.api_base_url,
+            encode_uri_component(user_id.trim()),
+            encode_uri_component(playthrough_id.trim())
+        );
+        let mut body = json!({
+            "category": category.trim(),
+            "isMastered": is_mastered,
+        });
+        if let Some(hours) = time.filter(|v| v.is_finite() && *v >= 0.0) {
+            body["time"] = json!(hours);
+        }
+        if let Some(d) = date.map(str::trim) {
+            body["date"] = Value::String(d.to_string());
+        }
+        if let Some(c) = comment {
+            body["comment"] = Value::String(c.trim().to_string());
+        }
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        let json = http::put_json(&url, &body, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to update MoonCellar playthrough")?;
+        parse_playthrough_json(&json)
+            .ok_or_else(|| anyhow::anyhow!("Unexpected playthrough response from MoonCellar"))
+    }
+
+    pub fn delete_playthrough(
+        &self,
+        token: &str,
+        user_id: &str,
+        playthrough_id: &str,
+    ) -> Result<()> {
+        let url = format!(
+            "{}/playthroughs/delete/{}/{}",
+            self.api_base_url,
+            encode_uri_component(user_id.trim()),
+            encode_uri_component(playthrough_id.trim())
+        );
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        http::delete_with_headers(&url, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to delete MoonCellar playthrough")
+    }
+
+    pub fn add_rating(
+        &self,
+        token: &str,
+        user_id: &str,
+        game_id: &str,
+        rating: f64,
+    ) -> Result<MoonCellarUserRating> {
+        let url = format!("{}/ratings", self.api_base_url);
+        let body = json!({
+            "userId": user_id.trim(),
+            "gameId": game_id.trim(),
+            "rating": rating,
+        });
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        let json = http::post_json(&url, &body, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to add MoonCellar rating")?;
+        parse_user_rating_json(&json)
+            .ok_or_else(|| anyhow::anyhow!("Unexpected rating response from MoonCellar"))
+    }
+
+    pub fn update_rating(
+        &self,
+        token: &str,
+        user_id: &str,
+        rating_id: &str,
+        rating: f64,
+    ) -> Result<MoonCellarUserRating> {
+        let url = format!("{}/ratings", self.api_base_url);
+        let body = json!({
+            "_id": rating_id.trim(),
+            "userId": user_id.trim(),
+            "rating": rating,
+        });
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        let json = http::put_json(&url, &body, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to update MoonCellar rating")?;
+        parse_user_rating_json(&json)
+            .ok_or_else(|| anyhow::anyhow!("Unexpected rating response from MoonCellar"))
+    }
+
+    pub fn remove_rating(&self, token: &str, user_id: &str, rating_id: &str) -> Result<()> {
+        let url = format!(
+            "{}/ratings?_id={}&userId={}",
+            self.api_base_url,
+            encode_uri_component(rating_id.trim()),
+            encode_uri_component(user_id.trim())
+        );
+        let auth = format!("Bearer {}", token);
+        let headers = [("x-user-id", user_id.trim())];
+        http::delete_with_headers(&url, Some(&auth), &headers, API_TIMEOUT_SECS)
+            .context("Failed to remove MoonCellar rating")
+    }
 }
 
 /// Downloads artwork from MoonCellar first (`Poster`, `Banner`, `Hero`) and then
@@ -465,12 +718,13 @@ pub fn sync_artwork_from_mooncellar(
             }
 
             if let Some(sgdb_id) = resolved_sgdb_id {
-                // Always overwrite=false here so slots already filled by MoonCellar are never clobbered.
+                // `missing` already excludes slots filled by MoonCellar, so forwarding `overwrite`
+                // refreshes remaining slots without clobbering MoonCellar artwork.
                 if let Ok(downloaded) = sgdb.download_all_artwork(
                     paths,
                     launcher_name,
                     sgdb_id,
-                    false,
+                    overwrite,
                     &missing,
                 ) {
                     from_sgdb = downloaded
@@ -542,6 +796,19 @@ pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
                 .and_then(|y| y.parse::<i32>().ok())
         });
 
+    let average_rating = val.get("averageRating").and_then(Value::as_f64);
+    let ratings_count = val.get("ratingsCount").and_then(Value::as_u64);
+    let igdb_rating = val
+        .get("igdb")
+        .and_then(|v| v.get("total_rating"))
+        .and_then(Value::as_f64);
+    let hltb_rating = val
+        .get("hltb")
+        .and_then(|v| v.get("reviewScore"))
+        .and_then(Value::as_f64);
+    let rating = compute_combined_rating(average_rating, igdb_rating, hltb_rating);
+    let genres = string_vec(val.get("genres"));
+
     Some(MoonCellarGame {
         id,
         slug,
@@ -554,6 +821,89 @@ pub fn parse_game_json(val: &Value) -> Option<MoonCellarGame> {
         summary,
         steam_app_id,
         release_year,
+        rating,
+        average_rating,
+        ratings_count,
+        genres,
+    })
+}
+
+fn normalize_rating(value: Option<f64>, max_scale: f64) -> Option<f64> {
+    let v = value.filter(|n| n.is_finite() && *n > 0.0)?;
+    Some(((v / max_scale) * 100.0).round() / 10.0)
+}
+
+fn compute_combined_rating(
+    average_rating: Option<f64>,
+    igdb_rating: Option<f64>,
+    hltb_rating: Option<f64>,
+) -> Option<f64> {
+    let mut parts = Vec::with_capacity(3);
+    if let Some(v) = normalize_rating(average_rating, 10.0) {
+        parts.push(v);
+    }
+    if let Some(v) = normalize_rating(igdb_rating, 100.0) {
+        parts.push(v);
+    }
+    if let Some(v) = normalize_rating(hltb_rating, 100.0) {
+        parts.push(v);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let avg = parts.iter().sum::<f64>() / (parts.len() as f64);
+    Some((avg * 10.0).round() / 10.0)
+}
+
+pub fn parse_playthrough_json(val: &Value) -> Option<MoonCellarPlaythrough> {
+    let id = val
+        .get("_id")
+        .or_else(|| val.get("id"))
+        .and_then(Value::as_str)?
+        .to_string();
+    let user_id = val.get("userId").and_then(Value::as_str)?.to_string();
+    let game_id = val.get("gameId").and_then(Value::as_str)?.to_string();
+    let category = val.get("category").and_then(Value::as_str)?.to_string();
+    Some(MoonCellarPlaythrough {
+        id,
+        user_id,
+        game_id,
+        category,
+        platform_id: non_empty_str(val.get("platformId")),
+        date: non_empty_str(val.get("date")),
+        time: val.get("time").and_then(Value::as_f64),
+        comment: non_empty_str(val.get("comment")),
+        is_mastered: val
+            .get("isMastered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        is_public: val
+            .get("isPublic")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        is_spoiler: val
+            .get("isSpoiler")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        created_at: non_empty_str(val.get("createdAt")),
+        updated_at: non_empty_str(val.get("updatedAt")),
+    })
+}
+
+pub fn parse_user_rating_json(val: &Value) -> Option<MoonCellarUserRating> {
+    let id = val
+        .get("_id")
+        .or_else(|| val.get("id"))
+        .and_then(Value::as_str)?
+        .to_string();
+    let game_id = val.get("gameId").and_then(Value::as_str)?.to_string();
+    let user_id = val.get("userId").and_then(Value::as_str)?.to_string();
+    let rating = val.get("rating").and_then(Value::as_f64);
+    Some(MoonCellarUserRating {
+        id,
+        game_id,
+        user_id,
+        rating,
     })
 }
 
@@ -637,6 +987,10 @@ mod tests {
             "bannerImage": "https://cdn.example/banner.png",
             "backgroundImage": "https://cdn.example/bg.png",
             "artworks": ["https://cdn.example/art1.png"],
+            "averageRating": 9.0,
+            "ratingsCount": 42,
+            "igdb": { "total_rating": 88.0 },
+            "genres": ["Metroidvania", "Action"],
             "steam": { "appId": 367520, "name": "Hollow Knight" }
         });
         let game = parse_game_json(&raw).expect("should parse");
@@ -644,6 +998,37 @@ mod tests {
         assert_eq!(game.slug, "hollow-knight");
         assert_eq!(game.steam_app_id, Some(367520));
         assert_eq!(game.cover.as_deref(), Some("https://cdn.example/cover.png"));
+        assert_eq!(game.rating, Some(8.9));
+        assert_eq!(game.ratings_count, Some(42));
+        assert_eq!(game.genres, vec!["Metroidvania", "Action"]);
+    }
+
+    #[test]
+    fn parses_playthrough_and_rating_json() {
+        let pt = parse_playthrough_json(&json!({
+            "_id": "pt1",
+            "userId": "u1",
+            "gameId": "g1",
+            "category": "playing",
+            "time": 12.5,
+            "isMastered": true,
+            "comment": "Great game"
+        }))
+        .expect("should parse playthrough");
+        assert_eq!(pt.id, "pt1");
+        assert_eq!(pt.category, "playing");
+        assert_eq!(pt.time, Some(12.5));
+        assert!(pt.is_mastered);
+
+        let rt = parse_user_rating_json(&json!({
+            "_id": "r1",
+            "userId": "u1",
+            "gameId": "g1",
+            "rating": 9
+        }))
+        .expect("should parse rating");
+        assert_eq!(rt.id, "r1");
+        assert_eq!(rt.rating, Some(9.0));
     }
 
     #[test]

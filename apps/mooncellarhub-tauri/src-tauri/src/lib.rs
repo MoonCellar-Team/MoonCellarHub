@@ -97,7 +97,7 @@ struct SystemInfoDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LauncherArtworkDto {
+pub(crate) struct LauncherArtworkDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,7 +211,7 @@ fn b64_encode(data: &[u8]) -> String {
     out
 }
 
-fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
+pub(crate) fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
         return None;
@@ -230,7 +230,7 @@ fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
     Some(format!("data:{mime};base64,{}", b64_encode(&bytes)))
 }
 
-fn collect_launcher_artwork(paths: &HubPaths, name: &str) -> LauncherArtworkDto {
+pub(crate) fn collect_launcher_artwork(paths: &HubPaths, name: &str) -> LauncherArtworkDto {
     let path_str = |kind| {
         launcher_ops::find_artwork(paths, name, kind).map(|p| p.to_string_lossy().into_owned())
     };
@@ -2117,7 +2117,14 @@ pub fn run() {
             mooncellar_cmd::get_mooncellar_config,
             mooncellar_cmd::save_mooncellar_config,
             mooncellar_cmd::mooncellar_search_games,
+            mooncellar_cmd::mooncellar_get_games_by_ids,
             mooncellar_cmd::mooncellar_resolve_game,
+            mooncellar_cmd::mooncellar_get_user_library,
+            mooncellar_cmd::mooncellar_save_playthrough,
+            mooncellar_cmd::mooncellar_update_playthrough,
+            mooncellar_cmd::mooncellar_delete_playthrough,
+            mooncellar_cmd::mooncellar_set_rating,
+            mooncellar_cmd::mooncellar_remove_rating,
             mooncellar_cmd::mooncellar_start_device_auth,
             mooncellar_cmd::mooncellar_poll_device_token,
             mooncellar_cmd::mooncellar_sign_out,

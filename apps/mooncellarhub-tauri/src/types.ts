@@ -569,6 +569,46 @@ export interface MoonCellarGame {
   summary?: string;
   steamAppId?: number;
   releaseYear?: number;
+  rating?: number;
+  averageRating?: number;
+  ratingsCount?: number;
+  genres?: string[];
+}
+
+export type MoonCellarCategory =
+  | "playing"
+  | "wishlist"
+  | "backlog"
+  | "completed"
+  | "played"
+  | "dropped";
+
+export interface MoonCellarPlaythrough {
+  id: string;
+  userId: string;
+  gameId: string;
+  category: MoonCellarCategory | string;
+  platformId?: string;
+  date?: string;
+  time?: number;
+  comment?: string;
+  isMastered: boolean;
+  isPublic: boolean;
+  isSpoiler: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MoonCellarUserRating {
+  id: string;
+  gameId: string;
+  userId: string;
+  rating?: number;
+}
+
+export interface MoonCellarUserLibrary {
+  playthroughs: MoonCellarPlaythrough[];
+  ratings: MoonCellarUserRating[];
 }
 
 export interface MoonCellarSearchResult {
@@ -595,6 +635,8 @@ export interface ArtworkSyncResult {
   fromMooncellar: string[];
   fromSgdb: string[];
   sgdbId?: number;
+  artwork?: LauncherArtwork;
+  iconDataUrl?: string | null;
 }
 
 export interface SourceRelease {

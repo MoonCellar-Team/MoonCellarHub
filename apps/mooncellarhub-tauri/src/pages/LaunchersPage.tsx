@@ -68,6 +68,100 @@ function formatPlaytime(
   return t("launchers.playtimeMinutes", { minutes: 0 });
 }
 
+function ActionGlyph({
+  kind,
+  size = 15,
+}: {
+  kind: "play" | "stop" | "edit" | "steam" | "build" | "delete";
+  size?: number;
+}) {
+  if (kind === "play") {
+    return <Icon name="play" size={size} />;
+  }
+  if (kind === "stop") {
+    return <Icon name="stop" size={size} />;
+  }
+  if (kind === "steam") {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9.5" />
+        <circle cx="15.2" cy="9.4" r="2.4" />
+        <circle cx="9.6" cy="15.2" r="1.9" />
+        <path d="M13.3 11.1L11 13.7" />
+        <path d="M2.8 13.3l5.1 1.6" />
+      </svg>
+    );
+  }
+  const path =
+    kind === "edit"
+      ? "M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
+      : kind === "build"
+        ? "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"
+        : "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6";
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+function IconActionButton({
+  icon,
+  label,
+  tone = "default",
+  disabled,
+  onClick,
+}: {
+  icon: "play" | "stop" | "edit" | "steam" | "build" | "delete";
+  label: string;
+  tone?: "default" | "accent" | "danger";
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const cls = [
+    "mc-btn",
+    tone !== "default" ? `mc-btn--${tone}` : "",
+    "mch-icon-btn",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <button
+      type="button"
+      data-mc-focusable=""
+      className={cls}
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <ActionGlyph kind={icon} size={15} />
+    </button>
+  );
+}
+
 export function LaunchersPage({
   launchers,
   launcherIcons,
@@ -210,6 +304,59 @@ export function LaunchersPage({
         (l.info.category ?? "").toLowerCase().includes(q),
     );
   }, [launchers, query]);
+
+  const renderLauncherActions = (
+    launcher: Launcher,
+    running: RunningLauncher | undefined,
+  ) => (
+    <>
+      {running ? (
+        <IconActionButton
+          icon="stop"
+          tone="danger"
+          label={running.stopping ? t("launchers.stoppingHint") : t("launchers.stop")}
+          onClick={() => onStop(launcher.name)}
+        />
+      ) : (
+        <IconActionButton
+          icon="play"
+          tone="accent"
+          label={t("launchers.run")}
+          disabled={busy}
+          onClick={() => onRun(launcher.name)}
+        />
+      )}
+      <IconActionButton
+        icon="edit"
+        label={t("launchers.edit")}
+        disabled={busy}
+        onClick={() => onEdit(launcher)}
+      />
+      <IconActionButton
+        icon="steam"
+        label={t("steamExport.openBtn")}
+        disabled={busy}
+        onClick={() => setSteamTarget(launcher)}
+      />
+      <IconActionButton
+        icon="build"
+        label={t("launchers.build")}
+        disabled={busy}
+        onClick={() => onGenerate("all", launcher.name)}
+      />
+      <IconActionButton
+        icon="delete"
+        tone="danger"
+        label={t("common.delete")}
+        disabled={busy}
+        onClick={() => {
+          setDeleteTarget(launcher);
+          setDelScripts(true);
+          setDelDesktop(true);
+        }}
+      />
+    </>
+  );
 
   return (
     <>
@@ -419,34 +566,7 @@ export function LaunchersPage({
                       </span>
                     </div>
                     <div className="mch-card-actions">
-                      {running ? (
-                        <Button kind="danger" onClick={() => onStop(launcher.name)}>
-                          <Icon name="stop" size={14} />
-                          {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
-                        </Button>
-                      ) : (
-                        <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
-                          <Icon name="play" size={14} />
-                          {t("launchers.run")}
-                        </Button>
-                      )}
-                      <Button onClick={() => onEdit(launcher)} disabled={busy}>
-                        {t("launchers.edit")}
-                      </Button>
-                      <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
-                        Steam
-                      </Button>
-                      <Button
-                        kind="danger"
-                        onClick={() => {
-                          setDeleteTarget(launcher);
-                          setDelScripts(true);
-                          setDelDesktop(true);
-                        }}
-                        disabled={busy}
-                      >
-                        {t("common.delete")}
-                      </Button>
+                      {renderLauncherActions(launcher, running)}
                     </div>
                   </div>
                 </div>
@@ -508,37 +628,7 @@ export function LaunchersPage({
                     </div>
                   </div>
                   <div className="mch-banner-card__footer">
-                    {running ? (
-                      <Button kind="danger" onClick={() => onStop(launcher.name)}>
-                        <Icon name="stop" size={14} />
-                        {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
-                      </Button>
-                    ) : (
-                      <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
-                        <Icon name="play" size={14} />
-                        {t("launchers.run")}
-                      </Button>
-                    )}
-                    <Button onClick={() => onEdit(launcher)} disabled={busy}>
-                      {t("launchers.edit")}
-                    </Button>
-                    <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
-                      Steam
-                    </Button>
-                    <Button onClick={() => onGenerate("all", launcher.name)} disabled={busy}>
-                      {t("launchers.build")}
-                    </Button>
-                    <Button
-                      kind="danger"
-                      onClick={() => {
-                        setDeleteTarget(launcher);
-                        setDelScripts(true);
-                        setDelDesktop(true);
-                      }}
-                      disabled={busy}
-                    >
-                      {t("common.delete")}
-                    </Button>
+                    {renderLauncherActions(launcher, running)}
                   </div>
                 </div>
               );
@@ -635,41 +725,7 @@ export function LaunchersPage({
                     </div>
                   </div>
                   <div className="mch-launcher-actions">
-                    {running ? (
-                      <Button
-                        kind="danger"
-                        onClick={() => onStop(launcher.name)}
-                        title={running.stopping ? t("launchers.stoppingHint") : undefined}
-                      >
-                        <Icon name="stop" size={14} />
-                        {running.stopping ? t("launchers.stopping") : t("launchers.stop")}
-                      </Button>
-                    ) : (
-                      <Button kind="accent" onClick={() => onRun(launcher.name)} disabled={busy}>
-                        <Icon name="play" size={14} />
-                        {t("launchers.run")}
-                      </Button>
-                    )}
-                    <Button onClick={() => onEdit(launcher)} disabled={busy}>
-                      {t("launchers.edit")}
-                    </Button>
-                    <Button onClick={() => setSteamTarget(launcher)} disabled={busy}>
-                      Steam
-                    </Button>
-                    <Button onClick={() => onGenerate("all", launcher.name)} disabled={busy}>
-                      {t("launchers.build")}
-                    </Button>
-                    <Button
-                      kind="danger"
-                      onClick={() => {
-                        setDeleteTarget(launcher);
-                        setDelScripts(true);
-                        setDelDesktop(true);
-                      }}
-                      disabled={busy}
-                    >
-                      {t("common.delete")}
-                    </Button>
+                    {renderLauncherActions(launcher, running)}
                   </div>
                 </div>
               );

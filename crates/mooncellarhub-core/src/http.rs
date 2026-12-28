@@ -125,6 +125,40 @@ pub fn delete(url: &str, authorization: Option<&str>, timeout_secs: u64) -> Resu
     Ok(())
 }
 
+/// PUT JSON returning parsed JSON (or `Value::Null` on empty 204/200 response).
+pub fn put_json(
+    url: &str,
+    body: &serde_json::Value,
+    authorization: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<serde_json::Value> {
+    let serialized = serde_json::to_string(body)?;
+    let text = request_text(
+        "PUT",
+        url,
+        Some(&serialized),
+        authorization,
+        extra_headers,
+        timeout_secs,
+    )?;
+    if text.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|err| anyhow::anyhow!("invalid JSON from {}: {}", url, err))
+}
+
+/// DELETE request with extra headers, ignoring empty response body.
+pub fn delete_with_headers(
+    url: &str,
+    authorization: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<()> {
+    let _ = request_text("DELETE", url, None, authorization, extra_headers, timeout_secs)?;
+    Ok(())
+}
+
 /// Downloads a URL directly into `dest` using `curl` with clean host environment.
 pub fn download_file(url: &str, dest: &Path) -> Result<()> {
     if let Some(dir) = dest.parent() {
