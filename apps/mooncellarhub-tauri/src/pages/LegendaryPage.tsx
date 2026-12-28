@@ -66,7 +66,7 @@ export function LegendaryPage({
   busy: boolean;
   onFetchGames: (installed: boolean) => Promise<LegendGame[]>;
   onFetchInfo: (appName: string) => Promise<unknown>;
-  onAction: (kind: string, appName?: string, path?: string) => void;
+  onAction: (kind: string, appName?: string, path?: string) => Promise<boolean>;
   onOpenPackages: () => void;
   onOpenAuthUrl: () => Promise<void>;
   onSignInWithCode: (code: string) => Promise<boolean>;
@@ -117,6 +117,12 @@ export function LegendaryPage({
   }, []);
 
   useEffect(() => {
+    if (defaultDir && !installDir) {
+      setInstallDir(defaultDir);
+    }
+  }, [defaultDir, installDir]);
+
+  useEffect(() => {
     if (!signedIn) {
       requestedTabsRef.current[1] = false;
       setGamesByTab((prev) => (prev[1] === null ? prev : { ...prev, 1: null }));
@@ -139,6 +145,18 @@ export function LegendaryPage({
       setAuthModalOpen(false);
       requestedTabsRef.current[1] = false;
       setGamesByTab((prev) => ({ ...prev, 1: null }));
+    }
+  };
+
+  const runAction = async (kind: string, appName?: string, path?: string) => {
+    const ok = await onAction(kind, appName, path);
+    if (ok && (kind === "install" || kind === "update" || kind === "repair" || kind === "uninstall")) {
+      requestedTabsRef.current[0] = false;
+      if (listTab === 0) {
+        void loadTab(0);
+      } else {
+        setGamesByTab((prev) => ({ ...prev, 0: null }));
+      }
     }
   };
 
@@ -207,10 +225,10 @@ export function LegendaryPage({
       )}
 
       <div className="mc-row">
-        <Button onClick={() => onAction("check_updates")} disabled={requiresAuthDisabled}>
+        <Button onClick={() => void runAction("check_updates")} disabled={requiresAuthDisabled}>
           {t("legendary.checkUpdates")}
         </Button>
-        <Button onClick={() => onAction("upload_saves")} disabled={requiresAuthDisabled}>
+        <Button onClick={() => void runAction("upload_saves")} disabled={requiresAuthDisabled}>
           {t("legendary.uploadSaves")}
         </Button>
         {!signedIn ? (
@@ -225,7 +243,7 @@ export function LegendaryPage({
             {t("legendary.signIn")}
           </Button>
         ) : (
-          <Button kind="danger" onClick={() => onAction("sign_out")} disabled={busy || !available}>
+          <Button kind="danger" onClick={() => void runAction("sign_out")} disabled={busy || !available}>
             {t("legendary.signOut")}
           </Button>
         )}
@@ -303,15 +321,18 @@ export function LegendaryPage({
               <div className="mc-row">
                 <Button
                   kind="accent"
-                  onClick={() => onAction("install", g.appName, installDir)}
+                  onClick={() => void runAction("install", g.appName, installDir.trim() || undefined)}
                   disabled={requiresAuthDisabled}
                 >
                   {t("common.install")}
                 </Button>
-                <Button onClick={() => onAction("update", g.appName)} disabled={requiresAuthDisabled}>
+                <Button
+                  onClick={() => void runAction("update", g.appName)}
+                  disabled={requiresAuthDisabled}
+                >
                   {t("common.update")}
                 </Button>
-                <Button onClick={() => onAction("verify", g.appName)} disabled={busy}>
+                <Button onClick={() => void runAction("verify", g.appName)} disabled={busy}>
                   {t("legendary.verify")}
                 </Button>
                 <Button
@@ -320,7 +341,11 @@ export function LegendaryPage({
                 >
                   {t("legendary.info")}
                 </Button>
-                <Button kind="danger" onClick={() => onAction("uninstall", g.appName)} disabled={busy}>
+                <Button
+                  kind="danger"
+                  onClick={() => void runAction("uninstall", g.appName)}
+                  disabled={busy}
+                >
                   {t("common.delete")}
                 </Button>
               </div>

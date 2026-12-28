@@ -757,30 +757,110 @@ impl Action {
             Action::SignIn => format!("{bin} auth"),
             Action::SignOut => format!("{bin} auth --delete"),
             Action::Import { app, path } => {
-                format!("{bin} import {} {}", app, quote(path))
+                let app = app.trim();
+                let path = path.trim();
+                if app.is_empty() || path.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y import {} {}", app, quote(path))
             }
             Action::Install { app, base_path } => {
-                format!("{bin} install --base-path {} {}", quote(base_path), app)
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                let base_path = base_path.trim();
+                if base_path.is_empty() {
+                    format!("{bin} -y install --skip-sdl {}", app)
+                } else {
+                    format!(
+                        "{bin} -y install --base-path {} --skip-sdl {}",
+                        quote(base_path),
+                        app
+                    )
+                }
             }
-            Action::Verify { app } => format!("{bin} verify {}", app),
-            Action::Repair { app } => format!("{bin} repair {}", app),
-            Action::Update { app } => format!("{bin} update {}", app),
-            Action::Move { app, path } => format!("{bin} move {} {}", app, quote(path)),
-            Action::Uninstall { app } => format!("{bin} uninstall {}", app),
+            Action::Verify { app } => {
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y verify {}", app)
+            }
+            Action::Repair { app } => {
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y repair --skip-sdl {}", app)
+            }
+            Action::Update { app } => {
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y update --skip-sdl {}", app)
+            }
+            Action::Move { app, path } => {
+                let app = app.trim();
+                let path = path.trim();
+                if app.is_empty() || path.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y move {} {}", app, quote(path))
+            }
+            Action::Uninstall { app } => {
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                format!("{bin} -y uninstall {}", app)
+            }
             Action::CheckUpdates => format!("{bin} list-installed --check-updates"),
             Action::UploadSaves => {
-                format!("{bin} sync-saves --skip-download --disable-filters")
+                format!("{bin} -y sync-saves --skip-download --disable-filters")
             }
             Action::FixSaves => format!("{bin} clean-saves --delete-incomplete"),
-            Action::Info { app } => format!("{bin} info {}", app),
-            Action::EosInstall { path } => format!(
-                "{bin} eos-overlay install --path {}",
-                quote(&format!("{}/.overlay", path))
-            ),
-            Action::EosUpdate => format!("{bin} eos-overlay update"),
-            Action::EosRemove => format!("{bin} eos-overlay remove"),
+            Action::Info { app } => {
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                format!("{bin} info {}", app)
+            }
+            Action::EosInstall { path } => {
+                let path = path.trim();
+                if path.is_empty() {
+                    return None;
+                }
+                format!(
+                    "{bin} -y eos-overlay install --path {}",
+                    quote(&format!("{}/.overlay", path))
+                )
+            }
+            Action::EosUpdate => format!("{bin} -y eos-overlay update"),
+            Action::EosRemove => format!("{bin} -y eos-overlay remove"),
         })
     }
+}
+
+/// Parses download progress lines emitted by `legendary`'s DLManager, e.g.:
+/// `[DLManager] INFO: = Progress: 42.35% (123/456), Running for 00:00:12, ETA: 00:01:23`
+pub fn parse_progress_line(line: &str) -> Option<(f32, String)> {
+    let idx = line.find("Progress:")?;
+    let rest = line[idx + "Progress:".len()..].trim();
+    let pct_end = rest.find('%')?;
+    let pct: f32 = rest[..pct_end].trim().parse().ok()?;
+    let fraction = (pct / 100.0).clamp(0.0, 1.0);
+    let eta = rest
+        .find("ETA:")
+        .map(|i| rest[i..].trim())
+        .filter(|s| !s.is_empty());
+    let label = match eta {
+        Some(eta) => format!("{pct:.1}% · {eta}"),
+        None => format!("{pct:.1}%"),
+    };
+    Some((fraction, label))
 }
 
 pub fn run(action: &Action) -> Result<shell::Output> {
@@ -933,5 +1013,54 @@ mod tests {
             wrapped[0].poster_url.as_deref(),
             Some("https://cdn.example/tall.jpg")
         );
+    }
+
+    #[test]
+    fn action_commands_are_non_interactive_and_handle_empty_base_path() {
+        let cmd = Action::Install {
+            app: "Sugar".into(),
+            base_path: "/home/deck/Games".into(),
+        }
+        .command_for("legendary")
+        .unwrap();
+        assert_eq!(
+            cmd,
+            "legendary -y install --base-path \"/home/deck/Games\" --skip-sdl Sugar"
+        );
+
+        let no_base = Action::Install {
+            app: "Sugar".into(),
+            base_path: "   ".into(),
+        }
+        .command_for("legendary")
+        .unwrap();
+        assert_eq!(no_base, "legendary -y install --skip-sdl Sugar");
+
+        assert!(Action::Install {
+            app: "".into(),
+            base_path: "/games".into(),
+        }
+        .command_for("legendary")
+        .is_none());
+
+        assert_eq!(
+            Action::Uninstall {
+                app: "Sugar".into(),
+            }
+            .command_for("legendary")
+            .unwrap(),
+            "legendary -y uninstall Sugar"
+        );
+    }
+
+    #[test]
+    fn parse_progress_line_extracts_percentage_and_eta() {
+        let (frac, label) = parse_progress_line(
+            "[DLManager] INFO: = Progress: 42.35% (123/456), Running for 00:00:12, ETA: 00:01:23",
+        )
+        .unwrap();
+        assert!((frac - 0.4235).abs() < 0.001);
+        assert_eq!(label, "42.3% · ETA: 00:01:23");
+        assert!(parse_progress_line("[Core] INFO: Starting download").is_none());
     }
 }
