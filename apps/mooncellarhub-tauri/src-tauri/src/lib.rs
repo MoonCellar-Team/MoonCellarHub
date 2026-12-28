@@ -9,8 +9,8 @@ use mooncellarhub_core::model::{
     SettingGroup,
 };
 use mooncellarhub_core::{
-    command, detect, faugus_import, http, launcher_ops, legacy_import, legendary, packages,
-    sgdb, shell, store, umu, update, wine, HubPaths, Reporter,
+    command, detect, faugus_import, http, launcher_ops, legacy_import, legendary, lutris_import,
+    packages, sgdb, shell, store, umu, update, wine, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -115,6 +115,7 @@ struct AppStateDto {
     luxtorpeda: packages::LuxtorpedaStatus,
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
+    lutris_sources: Vec<lutris_import::LutrisSource>,
     legacy_hlu: Option<legacy_import::LegacyHluSource>,
 }
 
@@ -370,6 +371,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let winetricks_status = packages::winetricks_status(&paths);
         let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
+        let lutris_sources = lutris_import::detect_installations(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
         let language = mooncellarhub_core::model::normalize_language(&cfg.language).to_string();
@@ -395,6 +397,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             luxtorpeda,
             umu: umu_status,
             faugus_sources,
+            lutris_sources,
             legacy_hlu,
         })
     })
@@ -1656,6 +1659,65 @@ async fn faugus_import_games(
 }
 
 #[tauri::command]
+async fn lutris_preview_import(
+    data_dir: String,
+    config_dir: Option<String>,
+) -> Result<lutris_import::LutrisImportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        lutris_import::preview_import(
+            &paths,
+            std::path::Path::new(&data_dir),
+            config_dir.as_deref().map(std::path::Path::new),
+        )
+        .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn lutris_import_games(
+    app: AppHandle,
+    options: lutris_import::LutrisImportOptions,
+) -> Result<String, String> {
+    let reporter_app = app.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app: reporter_app };
+        let report = lutris_import::import_lutris(&paths, &options, &reporter)
+            .map_err(|e| format!("{e:#}"))?;
+        let summary = if tray::is_ru() {
+            format!(
+                "Импорт из Lutris: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added,
+                report.runners_added
+            )
+        } else {
+            format!(
+                "Lutris import: added {}, updated {}, skipped {}, icons {}, prefixes {}, runners {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added,
+                report.runners_added
+            )
+        };
+        Ok::<_, String>(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, load_launcher_names());
+    Ok(summary)
+}
+
+#[tauri::command]
 async fn legacy_preview_import(
     source_dir: String,
 ) -> Result<legacy_import::LegacyImportPreview, String> {
@@ -1780,6 +1842,8 @@ pub fn run() {
             umu_search_database,
             faugus_preview_import,
             faugus_import_games,
+            lutris_preview_import,
+            lutris_import_games,
             legacy_preview_import,
             legacy_import_hlu,
         ])

@@ -71,7 +71,10 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     match info.kind.as_str() {
         "wine" => {
             let exec = opt(&info.exec);
-            complete.push(format!("cd \"{}\";", parent_of(&exec)));
+            let wd = effective_working_dir(info, &exec);
+            if !wd.is_empty() {
+                complete.push(format!("cd \"{}\";", wd));
+            }
             complete.push(format!("WINEPREFIX=\"{}\"", opt(&info.prefix)));
             complete.extend(pre.clone());
             complete.push(format!("\"{}\"", opt(&info.runner)));
@@ -82,7 +85,10 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "proton" => {
             let exec = opt(&info.exec);
-            complete.push(format!("cd \"{}\";", parent_of(&exec)));
+            let wd = effective_working_dir(info, &exec);
+            if !wd.is_empty() {
+                complete.push(format!("cd \"{}\";", wd));
+            }
             complete.push(format!(
                 "STEAM_COMPAT_CLIENT_INSTALL_PATH=\"{}\"",
                 steam_path
@@ -96,8 +102,9 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "umu" => {
             let exec = opt(&info.exec);
-            if !exec.is_empty() {
-                complete.push(format!("cd \"{}\";", parent_of(&exec)));
+            let wd = effective_working_dir(info, &exec);
+            if !wd.is_empty() {
+                complete.push(format!("cd \"{}\";", wd));
             }
             complete.push("UMU_USE_STEAM=1".to_string());
             complete.push("UMU_CONTAINER_NSENTER=1".to_string());
@@ -154,6 +161,14 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             complete.push(debug);
         }
         "linux" => {
+            if let Some(wd) = info
+                .working_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                complete.push(format!("cd \"{}\";", wd));
+            }
             complete.extend(pre.clone());
             complete.push(format!("\"{}\"", opt(&info.exec)));
             complete.extend(post.clone());
@@ -269,6 +284,18 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
 
     complete.retain(|part| !part.is_empty());
     complete.join(" ")
+}
+
+fn effective_working_dir(info: &LauncherInfo, exec: &str) -> String {
+    if let Some(wd) = info
+        .working_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return wd.to_string();
+    }
+    parent_of(exec)
 }
 
 /// Body of `<userPath>/Scripts/<category>/<name>.sh`.
@@ -564,5 +591,21 @@ mod tests {
         let cmd = build(&l, &paths());
         assert!(cmd.contains("GAMEID=\"Sugar\""));
         assert!(cmd.contains("STORE=\"egs\""));
+    }
+
+    #[test]
+    fn working_dir_overrides_exec_parent_and_applies_to_linux() {
+        let mut l = launcher("umu");
+        l.info.runner = Some("/compat/Proton-GE Latest".into());
+        l.info.working_dir = Some("/games/custom-cwd".into());
+        let cmd = build(&l, &paths());
+        assert!(cmd.starts_with("cd \"/games/custom-cwd\";"));
+
+        let mut linux_l = launcher("linux");
+        linux_l.info.exec = Some("/games/native/bin/game".into());
+        linux_l.info.working_dir = Some("/games/native".into());
+        let linux_cmd = build(&linux_l, &paths());
+        assert!(linux_cmd.starts_with("cd \"/games/native\";"));
+        assert!(linux_cmd.contains("\"/games/native/bin/game\""));
     }
 }

@@ -16,6 +16,8 @@ import type {
   Launcher,
   LegacyHluSource,
   LegacyImportOptions,
+  LutrisImportOptions,
+  LutrisSource,
   RunningLauncher,
 } from "../types";
 
@@ -53,6 +55,7 @@ export function LaunchersPage({
   launcherPlaytime,
   runningLaunchers,
   faugusSources,
+  lutrisSources,
   legacyHlu,
   busy,
   onCreate,
@@ -63,6 +66,7 @@ export function LaunchersPage({
   onGenerate,
   onDelete,
   onImportFaugus,
+  onImportLutris,
   onImportLegacy,
   onCopy,
   onNotify,
@@ -72,6 +76,7 @@ export function LaunchersPage({
   launcherPlaytime: Record<string, number>;
   runningLaunchers: RunningLauncher[];
   faugusSources: FaugusSource[];
+  lutrisSources: LutrisSource[];
   legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onCreate: () => void;
@@ -82,6 +87,7 @@ export function LaunchersPage({
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
+  onImportLutris: (options: LutrisImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
@@ -92,7 +98,7 @@ export function LaunchersPage({
   const [delScripts, setDelScripts] = useState(true);
   const [delDesktop, setDelDesktop] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
-  const [importMode, setImportMode] = useState<0 | 1>(0);
+  const [importMode, setImportMode] = useState<0 | 1 | 2>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
   const [openInfoName, setOpenInfoName] = useState<string | null>(null);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
@@ -118,6 +124,10 @@ export function LaunchersPage({
   const faugusCount = useMemo(
     () => faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
     [faugusSources],
+  );
+  const lutrisCount = useMemo(
+    () => lutrisSources.reduce((acc, s) => acc + s.supportedCount, 0),
+    [lutrisSources],
   );
   const legacyCount = legacyHlu?.launchersCount ?? 0;
 
@@ -196,6 +206,20 @@ export function LaunchersPage({
                   onClick={() => {
                     setOpenMenu(null);
                     setImportMode(1);
+                    setImportOpen(true);
+                  }}
+                >
+                  <span>{t("launchers.importFromLutris")}</span>
+                  {lutrisCount > 0 && <span className="mch-popover__badge">{lutrisCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setImportMode(2);
                     setImportOpen(true);
                   }}
                 >
@@ -453,10 +477,12 @@ export function LaunchersPage({
         open={importOpen}
         initialMode={importMode}
         faugusSources={faugusSources}
+        lutrisSources={lutrisSources}
         legacyHlu={legacyHlu}
         busy={busy}
         onClose={() => setImportOpen(false)}
         onImportFaugus={onImportFaugus}
+        onImportLutris={onImportLutris}
         onImportLegacy={onImportLegacy}
         onNotify={onNotify}
       />

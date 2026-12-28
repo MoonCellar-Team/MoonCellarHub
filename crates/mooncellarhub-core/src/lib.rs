@@ -11,6 +11,7 @@ pub mod init;
 pub mod launcher_ops;
 pub mod legacy_import;
 pub mod legendary;
+pub mod lutris_import;
 pub mod model;
 pub mod packages;
 pub mod paths;

@@ -10,5 +10,6 @@ license-file.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml_ng.workspace = true
 walkdir.workspace = true
 dirs.workspace = true

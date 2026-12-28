@@ -441,13 +441,28 @@ export function EditorPage({
           draft.info.type === "proton" ||
           draft.info.type === "umu" ||
           draft.info.type === "linux") && (
-          <div className="mch-field-col">
-            <span className="mch-field-label">{t("editor.execLabel")}</span>
-            <Input
-              value={draft.info.exec ?? ""}
-              placeholder={t("editor.execPlaceholder")}
-              onChange={(exec) => onChange({ ...draft, info: { ...draft.info, exec } })}
-            />
+          <div className="mch-grid-2">
+            <div className="mch-field-col">
+              <span className="mch-field-label">{t("editor.execLabel")}</span>
+              <Input
+                value={draft.info.exec ?? ""}
+                placeholder={t("editor.execPlaceholder")}
+                onChange={(exec) => onChange({ ...draft, info: { ...draft.info, exec } })}
+              />
+            </div>
+            <div className="mch-field-col">
+              <span className="mch-field-label">{t("editor.workingDirLabel")}</span>
+              <Input
+                value={draft.info.workingDir ?? ""}
+                placeholder={t("editor.workingDirPlaceholder")}
+                onChange={(workingDir) =>
+                  onChange({
+                    ...draft,
+                    info: { ...draft.info, workingDir: workingDir || undefined },
+                  })
+                }
+              />
+            </div>
           </div>
         )}
 

@@ -59,6 +59,14 @@ pub struct LauncherInfo {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<String>,
+    /// Optional working directory (`cd`) overriding the parent directory of `exec`.
+    #[serde(
+        default,
+        rename = "workingDir",
+        alias = "working_dir",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub working_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

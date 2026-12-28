@@ -18,26 +18,33 @@ import type {
   LegacyHluSource,
   LegacyImportOptions,
   LegacyImportPreview,
+  LutrisImportOptions,
+  LutrisImportPreview,
+  LutrisSource,
 } from "../types";
 
 export function ImportModal({
   open,
   initialMode = 0,
   faugusSources,
+  lutrisSources,
   legacyHlu,
   busy,
   onClose,
   onImportFaugus,
+  onImportLutris,
   onImportLegacy,
   onNotify,
 }: {
   open: boolean;
-  initialMode?: 0 | 1;
+  initialMode?: 0 | 1 | 2;
   faugusSources: FaugusSource[];
+  lutrisSources: LutrisSource[];
   legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onClose: () => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
+  onImportLutris: (options: LutrisImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onNotify: (title: string, text: string) => void;
 }) {
@@ -56,6 +63,19 @@ export function ImportModal({
   const [faugusRegisterPrefixes, setFaugusRegisterPrefixes] = useState(true);
   const [faugusGenerateFiles, setFaugusGenerateFiles] = useState(true);
 
+  // Lutris state
+  const [lutrisDataDir, setLutrisDataDir] = useState("");
+  const [lutrisConfigDir, setLutrisConfigDir] = useState<string | null>(null);
+  const [lutrisPreview, setLutrisPreview] = useState<LutrisImportPreview | null>(null);
+  const [lutrisSelected, setLutrisSelected] = useState<Record<number, boolean>>({});
+  const [lutrisOverwrite, setLutrisOverwrite] = useState(false);
+  const [lutrisIncludeHidden, setLutrisIncludeHidden] = useState(false);
+  const [lutrisIncludeSteam, setLutrisIncludeSteam] = useState(false);
+  const [lutrisImportIcons, setLutrisImportIcons] = useState(true);
+  const [lutrisImportPlaytime, setLutrisImportPlaytime] = useState(true);
+  const [lutrisRegisterPrefixes, setLutrisRegisterPrefixes] = useState(true);
+  const [lutrisGenerateFiles, setLutrisGenerateFiles] = useState(true);
+
   // Legacy HLU state
   const [legacyDir, setLegacyDir] = useState("~/.local/share/Hist");
   const [legacyPreview, setLegacyPreview] = useState<LegacyImportPreview | null>(null);
@@ -68,6 +88,7 @@ export function ImportModal({
   const [legacyGenerateFiles, setLegacyGenerateFiles] = useState(true);
 
   const [loadingFaugus, setLoadingFaugus] = useState(false);
+  const [loadingLutris, setLoadingLutris] = useState(false);
   const [loadingLegacy, setLoadingLegacy] = useState(false);
 
   const scanFaugus = async (dataDir: string, configDir: string | null) => {
@@ -94,6 +115,33 @@ export function ImportModal({
       onNotify(t("task.importFaugus"), String(err));
     } finally {
       setLoadingFaugus(false);
+    }
+  };
+
+  const scanLutris = async (dataDir: string, configDir: string | null) => {
+    if (!dataDir.trim()) return;
+    setLoadingLutris(true);
+    try {
+      const preview = await invokeOrFallback<LutrisImportPreview | null>(
+        "lutris_preview_import",
+        { dataDir: dataDir.trim(), configDir },
+        () => null,
+      );
+      setLutrisPreview(preview);
+      if (preview) {
+        const nextSel: Record<number, boolean> = {};
+        for (const g of preview.games) {
+          if (g.supported && !g.hidden && !g.isSteam && !g.alreadyExists) {
+            nextSel[g.id] = true;
+          }
+        }
+        setLutrisSelected(nextSel);
+      }
+    } catch (err) {
+      setLutrisPreview(null);
+      onNotify(t("task.importLutris"), String(err));
+    } finally {
+      setLoadingLutris(false);
     }
   };
 
@@ -138,6 +186,16 @@ export function ImportModal({
       scanFaugus(nextFaugusData, nextFaugusCfg);
     }
 
+    const nextLutrisData = lutrisDataDir || lutrisSources[0]?.dataDir || "";
+    const nextLutrisCfg = lutrisDataDir ? lutrisConfigDir : (lutrisSources[0]?.configDir ?? null);
+    if (nextLutrisData) {
+      if (!lutrisDataDir) {
+        setLutrisDataDir(nextLutrisData);
+        setLutrisConfigDir(nextLutrisCfg);
+      }
+      scanLutris(nextLutrisData, nextLutrisCfg);
+    }
+
     const nextLegacyDir =
       legacyDir && legacyDir !== "~/.local/share/Hist"
         ? legacyDir
@@ -157,6 +215,13 @@ export function ImportModal({
   const selectedFaugusIds = visibleFaugusGames
     .filter((g) => faugusSelected[g.gameid])
     .map((g) => g.gameid);
+
+  const visibleLutrisGames = (lutrisPreview?.games ?? []).filter(
+    (g) => (lutrisIncludeHidden || !g.hidden) && (lutrisIncludeSteam || !g.isSteam),
+  );
+  const selectedLutrisIds = visibleLutrisGames
+    .filter((g) => g.supported && lutrisSelected[g.id])
+    .map((g) => g.id);
 
   const selectedLegacyNames = (legacyPreview?.launchers ?? [])
     .filter((l) => legacySelected[l.name])
@@ -189,7 +254,34 @@ export function ImportModal({
           {t("common.close")}
         </Button>
       </>
-    ) : mode === 1 && legacyPreview ? (
+    ) : mode === 1 && lutrisPreview ? (
+      <>
+        <Button
+          kind="accent"
+          disabled={busy || loadingLutris || selectedLutrisIds.length === 0}
+          onClick={async () => {
+            await onImportLutris({
+              dataDir: lutrisPreview.dataDir,
+              configDir: lutrisPreview.configDir,
+              selectedIds: selectedLutrisIds,
+              overwrite: lutrisOverwrite,
+              includeHidden: lutrisIncludeHidden,
+              includeSteam: lutrisIncludeSteam,
+              importIcons: lutrisImportIcons,
+              importPlaytime: lutrisImportPlaytime,
+              registerPrefixes: lutrisRegisterPrefixes,
+              generateFiles: lutrisGenerateFiles,
+            });
+            onClose();
+          }}
+        >
+          {t("import.importFromLutrisCount", { count: selectedLutrisIds.length })}
+        </Button>
+        <Button kind="ghost" onClick={onClose}>
+          {t("common.close")}
+        </Button>
+      </>
+    ) : mode === 2 && legacyPreview ? (
       <>
         <Button
           kind="accent"
@@ -227,7 +319,7 @@ export function ImportModal({
   return (
     <Modal open={open} title={t("import.title")} size="wide" footer={footer} onClose={onClose}>
       <Segmented
-        items={[t("import.tabFaugus"), t("import.tabLegacy")]}
+        items={[t("import.tabFaugus"), t("import.tabLutris"), t("import.tabLegacy")]}
         current={mode}
         onChange={setMode}
       />
@@ -362,6 +454,149 @@ export function ImportModal({
       )}
 
       {mode === 1 && (
+        <>
+          <p className="mc-caption">{t("import.lutrisDesc")}</p>
+
+          {lutrisSources.length > 0 && (
+            <div className="mc-row">
+              {lutrisSources.map((src) => (
+                <Button
+                  key={src.dataDir}
+                  kind={lutrisDataDir === src.dataDir ? "accent" : "default"}
+                  onClick={() => {
+                    setLutrisDataDir(src.dataDir);
+                    setLutrisConfigDir(src.configDir);
+                    scanLutris(src.dataDir, src.configDir);
+                  }}
+                >
+                  {src.label} ({src.supportedCount}/{src.gamesCount})
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div className="mc-row">
+            <Input
+              value={lutrisDataDir}
+              onChange={(val) => {
+                setLutrisDataDir(val);
+                setLutrisConfigDir(null);
+              }}
+              placeholder={t("import.lutrisPathPlaceholder")}
+            />
+            <Button
+              onClick={() => scanLutris(lutrisDataDir, lutrisConfigDir)}
+              disabled={loadingLutris || busy || !lutrisDataDir.trim()}
+            >
+              {loadingLutris ? t("common.scanning") : t("common.scan")}
+            </Button>
+          </div>
+
+          {lutrisPreview && (
+            <>
+              <div className="mc-row mc-row--between">
+                <SectionTitle>
+                  {t("import.lutrisFound", {
+                    total: visibleLutrisGames.length,
+                    selected: selectedLutrisIds.length,
+                  })}
+                </SectionTitle>
+                <div className="mc-row">
+                  <Button
+                    kind="ghost"
+                    onClick={() => {
+                      const all: Record<number, boolean> = {};
+                      for (const g of visibleLutrisGames) {
+                        if (g.supported) all[g.id] = true;
+                      }
+                      setLutrisSelected(all);
+                    }}
+                  >
+                    {t("common.selectAll")}
+                  </Button>
+                  <Button kind="ghost" onClick={() => setLutrisSelected({})}>
+                    {t("common.clearAll")}
+                  </Button>
+                </div>
+              </div>
+
+              <Scrollbar maxHeight={220} contentClassName="mch-list">
+                {visibleLutrisGames.map((g) => (
+                  <div key={g.id} className="mch-list-row">
+                    <div className="mch-list-row__main">
+                      {g.supported ? (
+                        <ToggleSwitch
+                          label={g.title}
+                          checked={Boolean(lutrisSelected[g.id])}
+                          onChange={(checked) =>
+                            setLutrisSelected((prev) => ({ ...prev, [g.id]: checked }))
+                          }
+                        />
+                      ) : (
+                        <span className="mch-list-row__title">{g.title}</span>
+                      )}
+                      <span className="mch-list-row__sub">
+                        {g.resolvedType} · {g.runnerVersion || g.lutrisRunner} · {g.exec || "—"}
+                      </span>
+                    </div>
+                    <div className="mc-row">
+                      {g.supported ? (
+                        <StatusBadge tone="accent">{g.resolvedType}</StatusBadge>
+                      ) : (
+                        <StatusBadge tone="attention">{t("import.unsupported")}</StatusBadge>
+                      )}
+                      {g.alreadyExists && (
+                        <StatusBadge tone="attention">{t("common.alreadyExists")}</StatusBadge>
+                      )}
+                      {g.hidden && <StatusBadge>{t("common.hidden")}</StatusBadge>}
+                    </div>
+                  </div>
+                ))}
+              </Scrollbar>
+
+              <div className="mch-grid-2">
+                <ToggleSwitch
+                  label={t("import.importIcons")}
+                  checked={lutrisImportIcons}
+                  onChange={setLutrisImportIcons}
+                />
+                <ToggleSwitch
+                  label={t("import.importPlaytime")}
+                  checked={lutrisImportPlaytime}
+                  onChange={setLutrisImportPlaytime}
+                />
+                <ToggleSwitch
+                  label={t("import.registerPrefixes")}
+                  checked={lutrisRegisterPrefixes}
+                  onChange={setLutrisRegisterPrefixes}
+                />
+                <ToggleSwitch
+                  label={t("import.overwrite")}
+                  checked={lutrisOverwrite}
+                  onChange={setLutrisOverwrite}
+                />
+                <ToggleSwitch
+                  label={t("import.generateFiles")}
+                  checked={lutrisGenerateFiles}
+                  onChange={setLutrisGenerateFiles}
+                />
+                <ToggleSwitch
+                  label={t("import.showHidden")}
+                  checked={lutrisIncludeHidden}
+                  onChange={setLutrisIncludeHidden}
+                />
+                <ToggleSwitch
+                  label={t("import.includeSteam")}
+                  checked={lutrisIncludeSteam}
+                  onChange={setLutrisIncludeSteam}
+                />
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {mode === 2 && (
         <>
           <p className="mc-caption">
             {t("import.legacyDescPrefix")}

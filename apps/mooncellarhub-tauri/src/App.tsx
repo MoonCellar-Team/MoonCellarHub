@@ -109,6 +109,7 @@ const EMPTY_STATE: AppState = {
     protonTools: [],
   },
   faugusSources: [],
+  lutrisSources: [],
   legacyHlu: null,
 };
 
@@ -585,6 +586,7 @@ export function App() {
           launcherPlaytime={state.launcherPlaytime}
           runningLaunchers={state.runningLaunchers}
           faugusSources={state.faugusSources}
+          lutrisSources={state.lutrisSources}
           legacyHlu={state.legacyHlu}
           busy={busy}
           onCreate={() => {
@@ -608,6 +610,9 @@ export function App() {
           }
           onImportFaugus={async (options) => {
             await runTask(t("task.importFaugus"), "faugus_import_games", { options });
+          }}
+          onImportLutris={async (options) => {
+            await runTask(t("task.importLutris"), "lutris_import_games", { options });
           }}
           onImportLegacy={async (options) => {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });

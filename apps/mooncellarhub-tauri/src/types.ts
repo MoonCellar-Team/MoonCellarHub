@@ -11,6 +11,7 @@ export interface PrefixLists {
 export interface LauncherInfo {
   type: string;
   exec?: string;
+  workingDir?: string;
   category?: string;
   prefix?: string;
   runner?: string;
@@ -230,6 +231,53 @@ export interface FaugusImportOptions {
   generateFiles: boolean;
 }
 
+export interface LutrisSource {
+  kind: string;
+  label: string;
+  dataDir: string;
+  configDir: string | null;
+  gamesCount: number;
+  supportedCount: number;
+}
+
+export interface LutrisGamePreview {
+  id: number;
+  slug: string;
+  title: string;
+  lutrisRunner: string;
+  runnerVersion: string;
+  resolvedType: string;
+  supported: boolean;
+  exec: string;
+  workingDir: string;
+  prefix: string;
+  category: string;
+  hidden: boolean;
+  isSteam: boolean;
+  playtimeSeconds: number;
+  iconPath: string | null;
+  alreadyExists: boolean;
+}
+
+export interface LutrisImportPreview {
+  dataDir: string;
+  configDir: string | null;
+  games: LutrisGamePreview[];
+}
+
+export interface LutrisImportOptions {
+  dataDir: string;
+  configDir: string | null;
+  selectedIds: number[];
+  overwrite: boolean;
+  includeHidden: boolean;
+  includeSteam: boolean;
+  importIcons: boolean;
+  importPlaytime: boolean;
+  registerPrefixes: boolean;
+  generateFiles: boolean;
+}
+
 export interface LegacyHluSource {
   dataDir: string;
   launchersCount: number;
@@ -306,6 +354,7 @@ export interface AppState {
   luxtorpeda: LuxtorpedaStatus;
   umu: UmuStatus;
   faugusSources: FaugusSource[];
+  lutrisSources: LutrisSource[];
   legacyHlu: LegacyHluSource | null;
 }
 
