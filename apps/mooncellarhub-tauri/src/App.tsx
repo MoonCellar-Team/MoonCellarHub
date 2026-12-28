@@ -512,16 +512,24 @@ export function App() {
           <BrandLogo variant="text" alt="MoonCellarHub" />
         </div>
         <div className="mch-header-actions">
-          <StatusBadge tone={busy ? "attention" : "positive"}>
-            {busy ? t("shell.busy") : state.dataDir}
-          </StatusBadge>
-          <Button
-            kind={headerView === "logs" ? "accent" : "ghost"}
-            onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
+          {busy && <StatusBadge tone="attention">{t("shell.busy")}</StatusBadge>}
+          <span
+            className={`mch-logs-btn${headerView === "logs" ? " mch-logs-btn--active" : ""}`}
           >
-            <Icon name="bolt" size={16} />
-            {logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs")}
-          </Button>
+            <Button
+              kind={headerView === "logs" ? "accent" : "ghost"}
+              onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
+              title={logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs")}
+            >
+              <Icon name="bolt" size={16} />
+              {t("tab.logs")}
+            </Button>
+            {logs.length > 0 && (
+              <span className="mch-logs-btn__badge" aria-hidden="true">
+                {logs.length > 99 ? "99+" : logs.length}
+              </span>
+            )}
+          </span>
           <Button
             kind={headerView === "settings" ? "accent" : "ghost"}
             onClick={() => setHeaderView((view) => (view === "settings" ? null : "settings"))}
