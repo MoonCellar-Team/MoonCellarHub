@@ -14,3 +14,11 @@
   - Rust workspace: `cargo test --workspace`
   - Tauri frontend: `cd apps/mooncellarhub-tauri && bun run build`
   - Tauri AppImage (Linux): `bash packaging/appimage/build.sh` (delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` via `podman`; pass `--egui` for the legacy egui build).
+
+## UI Kit (`vendor/mooncellar-ui-kit`)
+- Shared Tauri UI components, tokens, and brand logos live in the standalone repository **`MoonCellar-Team/mooncellar-ui-kit`** (`tauri-ui/src`), mounted here as a git submodule at `vendor/mooncellar-ui-kit` and re-exported through `apps/mooncellarhub-tauri/src/mooncellar-ui.ts`.
+- **Never commit local forks or direct edits inside `vendor/mooncellar-ui-kit` without pushing upstream first:** make all UI kit changes in `MoonCellar-Team/mooncellar-ui-kit`, run `bun scripts/sync.ts --check`, bump SemVer (`package.json` + `CHANGELOG.md` + `vX.Y.Z` tag on release), and push to `main`.
+- **Updating the submodule version here:**
+  1. Update to latest `main` (`git submodule update --remote vendor/mooncellar-ui-kit`) or pin a release tag (`git -C vendor/mooncellar-ui-kit fetch --tags && git -C vendor/mooncellar-ui-kit checkout vX.Y.Z`).
+  2. Verify the Tauri frontend builds: `cd apps/mooncellarhub-tauri && bun run build`.
+  3. Commit the updated `vendor/mooncellar-ui-kit` submodule pointer.
