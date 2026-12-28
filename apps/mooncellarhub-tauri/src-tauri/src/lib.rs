@@ -1216,7 +1216,17 @@ async fn legendary_action(
                     format!("Missing arguments for {}", action.label())
                 }
             })?;
-        run_streaming(&cmd, &reporter)?;
+        let env_cmd = format!("PYTHONUNBUFFERED=1 {cmd}");
+        reporter.log(&format!("$ {cmd}"));
+        let out = shell::run_streaming(&env_cmd, &mut |line| {
+            reporter.log(line);
+            if let Some((fraction, label)) = legendary::parse_progress_line(line) {
+                reporter.progress(fraction, &label);
+            }
+        });
+        if !out.ok() {
+            return Err(out.error_line());
+        }
         Ok(if tray::is_ru() {
             format!("{} завершено", action.label())
         } else {
