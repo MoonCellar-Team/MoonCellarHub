@@ -1,9 +1,12 @@
-import { Fragment, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
+import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
+  Input,
   Modal,
   SectionTitle,
   Segmented,
@@ -16,6 +19,8 @@ import type {
   PackagesFile,
   ProtonRelease,
   ReleaseAsset,
+  RetroCoreCatalog,
+  RetroCoreCatalogItem,
   UmuStatus,
   WinetricksInstallResult,
   WinetricksStatus,
@@ -37,6 +42,7 @@ export function PackagesPage({
   legendary,
   winetricks,
   busy,
+  initialSection = 0,
   onUpdateSettings,
   onInstallGit,
   onInstallLatest,
@@ -54,6 +60,7 @@ export function PackagesPage({
   onLuxtorpedaInstallRelease,
   onLegendaryInstall,
   onWinetricksInstall,
+  onReload,
   onCopy,
   onNotify,
 }: {
@@ -63,6 +70,7 @@ export function PackagesPage({
   legendary: LegendaryStatus;
   winetricks: WinetricksStatus;
   busy: boolean;
+  initialSection?: number;
   onUpdateSettings: () => void;
   onInstallGit: (name: string) => void;
   onInstallLatest: (name: string) => void;
@@ -80,11 +88,12 @@ export function PackagesPage({
   onLuxtorpedaInstallRelease: (asset: ReleaseAsset) => void;
   onLegendaryInstall: () => Promise<LegendaryInstallResult | null>;
   onWinetricksInstall: () => Promise<WinetricksInstallResult | null>;
+  onReload: () => Promise<void>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
-  const [sectionIdx, setSectionIdx] = useState(0);
+  const [sectionIdx, setSectionIdx] = useState(initialSection);
   const [releases, setReleases] = useState<Record<string, ReleaseAsset[]>>({});
   const [luxReleases, setLuxReleases] = useState<ReleaseAsset[] | null>(null);
   const [loadingLux, setLoadingLux] = useState(false);
@@ -96,13 +105,96 @@ export function PackagesPage({
   );
   const [lastWinetricksInstall, setLastWinetricksInstall] =
     useState<WinetricksInstallResult | null>(null);
+  const [retroCatalog, setRetroCatalog] = useState<RetroCoreCatalog | null>(null);
+  const [retroLoading, setRetroLoading] = useState(false);
+  const [retroBusyId, setRetroBusyId] = useState<string | null>(null);
+  const [retroQuery, setRetroQuery] = useState("");
+  const [retroFilterTab, setRetroFilterTab] = useState(0); // 0 = all, 1 = installed
+
+  useEffect(() => {
+    setSectionIdx(initialSection);
+  }, [initialSection]);
 
   const sections = [
     t("packages.sectionUmu"),
     t("packages.sectionProton"),
     t("packages.sectionTools"),
     t("packages.sectionCatalog"),
+    t("packages.sectionRetroCores"),
   ];
+
+  const loadRetroCatalog = useCallback(
+    async (forceRefresh: boolean) => {
+      setRetroLoading(true);
+      try {
+        const catalog = await invokeOrFallback<RetroCoreCatalog>(
+          "retroarch_list_cores_catalog",
+          { refresh: forceRefresh },
+          () => ({ arch: "x86_64", coresDir: "~/.config/retroarch/cores", infoDir: "", cores: [] }),
+        );
+        setRetroCatalog(catalog);
+      } catch (err) {
+        onNotify(t("packages.sectionRetroCores"), String(err));
+      } finally {
+        setRetroLoading(false);
+      }
+    },
+    [onNotify, t],
+  );
+
+  useEffect(() => {
+    if (sectionIdx === 4 && !retroCatalog && !retroLoading) {
+      void loadRetroCatalog(false);
+    }
+  }, [sectionIdx, retroCatalog, retroLoading, loadRetroCatalog]);
+
+  const installRetroCore = async (core: RetroCoreCatalogItem) => {
+    setRetroBusyId(core.id);
+    try {
+      await invokeOrFallback<string>("retroarch_install_core", { coreId: core.id }, () => "");
+      onNotify(
+        t("packages.sectionRetroCores"),
+        t("packages.retroCoresInstallOk", { name: core.displayName }),
+      );
+      await Promise.all([loadRetroCatalog(false), onReload()]);
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setRetroBusyId(null);
+    }
+  };
+
+  const removeRetroCore = async (core: RetroCoreCatalogItem) => {
+    setRetroBusyId(core.id);
+    try {
+      await invokeOrFallback<string>("retroarch_remove_core", { coreId: core.id }, () => core.id);
+      onNotify(
+        t("packages.sectionRetroCores"),
+        t("packages.retroCoresRemoveOk", { name: core.displayName }),
+      );
+      await Promise.all([loadRetroCatalog(false), onReload()]);
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setRetroBusyId(null);
+    }
+  };
+
+  const filteredRetroCores = useMemo(() => {
+    const list = retroCatalog?.cores ?? [];
+    const base = retroFilterTab === 1 ? list.filter((c) => c.installed) : list;
+    const q = retroQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (c) =>
+        c.displayName.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        c.coreName.toLowerCase().includes(q) ||
+        c.systemName.toLowerCase().includes(q) ||
+        c.manufacturer.toLowerCase().includes(q) ||
+        c.extensions.some((ext) => ext.toLowerCase().includes(q)),
+    );
+  }, [retroCatalog, retroFilterTab, retroQuery]);
 
   const protonModalSource =
     PROTON_SOURCES.find((source) => source.id === protonModalSourceId) ?? null;
@@ -195,9 +287,7 @@ export function PackagesPage({
 
   return (
     <Box>
-      <div className="mch-tabs-center">
-        <Segmented items={sections} current={sectionIdx} onChange={setSectionIdx} />
-      </div>
+      <SubTabs items={sections} current={sectionIdx} onChange={setSectionIdx} />
 
       {sectionIdx === 0 && (
         <>
@@ -528,6 +618,119 @@ export function PackagesPage({
                   </Button>
                 </div>
               ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {sectionIdx === 4 && (
+        <>
+          <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div>
+              <SectionTitle>{t("packages.retroCoresTitle")}</SectionTitle>
+              {retroCatalog && (
+                <p className="mc-caption">
+                  {t("packages.retroCoresDir", { dir: retroCatalog.coresDir })} · {retroCatalog.arch}
+                </p>
+              )}
+            </div>
+            <Button
+              kind="ghost"
+              disabled={retroLoading || retroBusyId !== null}
+              onClick={() => void loadRetroCatalog(true)}
+            >
+              {retroLoading ? t("common.loading") : t("legendary.refreshList")}
+            </Button>
+          </div>
+
+          <div className="mc-row" style={{ flexWrap: "wrap", gap: 10 }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <Input
+                value={retroQuery}
+                onChange={setRetroQuery}
+                placeholder={t("packages.retroCoresSearchPlaceholder")}
+              />
+            </div>
+            <Segmented
+              items={[
+                `${t("packages.retroCoresAll")} (${retroCatalog?.cores.length ?? 0})`,
+                `${t("packages.retroCoresInstalled")} (${
+                  retroCatalog?.cores.filter((c) => c.installed).length ?? 0
+                })`,
+              ]}
+              current={retroFilterTab}
+              onChange={setRetroFilterTab}
+              ariaLabel={t("packages.sectionRetroCores")}
+            />
+          </div>
+
+          {retroLoading && !retroCatalog ? (
+            <div className="mch-loading-state" role="status" aria-live="polite">
+              <span className="mch-spinner" aria-hidden="true" />
+              <span>{t("packages.retroCoresLoading")}</span>
+            </div>
+          ) : filteredRetroCores.length === 0 ? (
+            <p className="mc-caption">{t("common.nothingFound")}</p>
+          ) : (
+            <div className="mch-list">
+              {filteredRetroCores.map((core) => {
+                const isWorking = retroBusyId === core.id;
+                const metaParts = [
+                  core.systemName || core.coreName,
+                  core.manufacturer,
+                  core.license,
+                  core.buildDate,
+                ].filter(Boolean);
+                return (
+                  <div key={core.id} className="mch-list-row">
+                    <div className="mch-list-row__main">
+                      <div className="mc-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                        <span className="mch-list-row__title">{core.displayName}</span>
+                        {core.installed && (
+                          <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>
+                        )}
+                        {core.extensions.slice(0, 6).map((ext) => (
+                          <span key={ext} className="mch-mc-platform-tag">
+                            .{ext}
+                          </span>
+                        ))}
+                        {core.extensions.length > 6 && (
+                          <span className="mch-mc-platform-tag mch-mc-platform-tag--more">
+                            +{core.extensions.length - 6}
+                          </span>
+                        )}
+                      </div>
+                      <span className="mch-list-row__sub">
+                        {core.id}
+                        {metaParts.length > 0 ? ` · ${metaParts.join(" · ")}` : ""}
+                      </span>
+                      {core.notes && <span className="mc-caption">{core.notes}</span>}
+                    </div>
+                    <div className="mc-row">
+                      <Button
+                        kind={core.installed ? "ghost" : "accent"}
+                        disabled={busy || retroBusyId !== null}
+                        onClick={() => void installRetroCore(core)}
+                      >
+                        {isWorking
+                          ? t("shell.busy")
+                          : core.installed
+                            ? t("packages.retroCoresUpdate")
+                            : t("common.install")}
+                      </Button>
+                      {core.installed && core.removable && (
+                        <Button
+                          kind="danger"
+                          disabled={busy || retroBusyId !== null}
+                          onClick={() => void removeRetroCore(core)}
+                        >
+                          {t("common.delete")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </>

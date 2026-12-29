@@ -13,8 +13,8 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import, HubPaths,
-    Reporter,
+    packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import,
+    HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -895,6 +895,40 @@ async fn winetricks_install(app: AppHandle) -> Result<packages::WinetricksInstal
 }
 
 #[tauri::command]
+async fn retroarch_list_cores_catalog(
+    refresh: Option<bool>,
+) -> Result<retroarch::RetroCoreCatalog, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        retroarch::fetch_catalog(&paths, refresh.unwrap_or(false)).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn retroarch_install_core(app: AppHandle, core_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        retroarch::install_core(&paths, &core_id, &reporter).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn retroarch_remove_core(core_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        retroarch::remove_core(&paths, &core_id).map_err(|e| format!("{e:#}"))?;
+        Ok(core_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn prefix_create(
     app: AppHandle,
     kind: String,
@@ -1143,6 +1177,38 @@ async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_check_updates() -> Result<Vec<legendary::LegendaryUpdateInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        legendary::check_updates_in(&paths).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_start_download(
+    app: AppHandle,
+    action: String,
+    app_name: String,
+    app_title: String,
+    cover: Option<String>,
+    base_path: Option<String>,
+) -> Result<download_manager::DownloadTask, String> {
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_legendary(
+        app.clone(),
+        download_manager::StartLegendaryDownloadParams {
+            action,
+            app_name,
+            app_title,
+            cover,
+            base_path,
+        },
+    )
 }
 
 #[tauri::command]
@@ -2160,6 +2226,9 @@ pub fn run() {
             luxtorpeda_install_release,
             legendary_install,
             winetricks_install,
+            retroarch_list_cores_catalog,
+            retroarch_install_core,
+            retroarch_remove_core,
             prefix_create,
             prefix_delete,
             prefix_run,
@@ -2170,6 +2239,8 @@ pub fn run() {
             runner_delete,
             legendary_list,
             legendary_info,
+            legendary_check_updates,
+            legendary_start_download,
             legendary_action,
             legendary_open_auth_url,
             legendary_auth_code,
@@ -2199,8 +2270,7 @@ pub fn run() {
             providers_cmd::site_auth_upsert,
             providers_cmd::site_auth_remove,
             providers_cmd::site_auth_test,
-            providers_cmd::site_auth_open_login_window,
-            providers_cmd::site_auth_capture_window_cookies,
+            providers_cmd::site_auth_import_from_browser,
             providers_cmd::f95_search,
             providers_cmd::f95_thread_builds,
             providers_cmd::f95_resolve_masked,
@@ -2237,6 +2307,8 @@ pub fn run() {
             mooncellar_cmd::mooncellar_rescan_download,
             mooncellar_cmd::mooncellar_has_aria2c,
             mooncellar_cmd::mooncellar_scan_executables,
+            mooncellar_cmd::mooncellar_list_downloaded_dirs,
+            mooncellar_cmd::mooncellar_list_game_files,
             mooncellar_cmd::detect_emulators,
             save_default_launcher_executables,
             mooncellar_cmd::mooncellar_toggle_launcher_private,

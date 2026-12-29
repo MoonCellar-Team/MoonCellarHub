@@ -18,6 +18,7 @@ pub mod model;
 pub mod mooncellar;
 pub mod packages;
 pub mod paths;
+pub mod retroarch;
 pub mod rpdl;
 pub mod settings;
 pub mod sgdb;

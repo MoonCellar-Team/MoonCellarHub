@@ -4,11 +4,16 @@
 //! user-configured external JSON download sources that sit behind login or Cloudflare.
 
 use crate::paths::HubPaths;
+use crate::shell;
 use crate::store;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn default_true() -> bool {
     true
@@ -361,6 +366,446 @@ pub fn merge_headers_for_url(
     merged
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCookieImportResult {
+    pub domain: String,
+    pub browser: String,
+    pub cookie_count: usize,
+    pub store: SiteAuthStore,
+}
+
+#[derive(Debug, Clone)]
+struct BrowserDbCandidate {
+    browser_label: String,
+    kind: &'static str, // "firefox" | "chromium"
+    db_path: PathBuf,
+    mtime: u64,
+}
+
+fn file_mtime_secs(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn discover_firefox_dbs(root: &Path, label: &str, out: &mut Vec<BrowserDbCandidate>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let db = path.join("cookies.sqlite");
+        if db.is_file() {
+            let profile = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mtime = file_mtime_secs(&db);
+            out.push(BrowserDbCandidate {
+                browser_label: format!("{} ({})", label, profile),
+                kind: "firefox",
+                db_path: db,
+                mtime,
+            });
+        }
+    }
+}
+
+fn discover_chromium_dbs(root: &Path, label: &str, out: &mut Vec<BrowserDbCandidate>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name != "Default" && !name.starts_with("Profile ") {
+            continue;
+        }
+        for rel in ["Network/Cookies", "Cookies"] {
+            let db = path.join(rel);
+            if db.is_file() {
+                let mtime = file_mtime_secs(&db);
+                out.push(BrowserDbCandidate {
+                    browser_label: format!("{} ({})", label, name),
+                    kind: "chromium",
+                    db_path: db,
+                    mtime,
+                });
+                break;
+            }
+        }
+    }
+}
+
+fn discover_browser_cookie_dbs() -> Vec<BrowserDbCandidate> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+
+    // Firefox-family (unencrypted SQLite on Linux — always reliable, including HttpOnly cookies).
+    let firefox_roots: [(&str, PathBuf); 10] = [
+        ("Firefox", home.join(".mozilla/firefox")),
+        (
+            "Firefox (Flatpak)",
+            home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+        ),
+        ("Zen", home.join(".zen")),
+        (
+            "Zen (Flatpak)",
+            home.join(".var/app/io.github.zen_browser.zen/.zen"),
+        ),
+        (
+            "Zen (Flatpak)",
+            home.join(".var/app/app.zen_browser.zen/.zen"),
+        ),
+        ("LibreWolf", home.join(".librewolf")),
+        (
+            "LibreWolf (Flatpak)",
+            home.join(".var/app/io.gitlab.librewolf-community/.librewolf"),
+        ),
+        ("Floorp", home.join(".floorp")),
+        (
+            "Floorp (Flatpak)",
+            home.join(".var/app/one.ablaze.floorp/.floorp"),
+        ),
+        ("Waterfox", home.join(".waterfox")),
+    ];
+    for (label, root) in firefox_roots {
+        discover_firefox_dbs(&root, label, &mut out);
+    }
+
+    // Chromium-family (native & Flatpak).
+    let chromium_roots: [(&str, PathBuf); 11] = [
+        ("Chrome", home.join(".config/google-chrome")),
+        (
+            "Chrome (Flatpak)",
+            home.join(".var/app/com.google.Chrome/config/google-chrome"),
+        ),
+        ("Chromium", home.join(".config/chromium")),
+        (
+            "Chromium (Flatpak)",
+            home.join(".var/app/org.chromium.Chromium/config/chromium"),
+        ),
+        ("Brave", home.join(".config/BraveSoftware/Brave-Browser")),
+        (
+            "Brave (Flatpak)",
+            home.join(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
+        ),
+        ("Vivaldi", home.join(".config/vivaldi")),
+        (
+            "Vivaldi (Flatpak)",
+            home.join(".var/app/com.vivaldi.Vivaldi/config/vivaldi"),
+        ),
+        ("Edge", home.join(".config/microsoft-edge")),
+        (
+            "Edge (Flatpak)",
+            home.join(".var/app/com.microsoft.Edge/config/microsoft-edge"),
+        ),
+        ("Opera", home.join(".config/opera")),
+    ];
+    for (label, root) in chromium_roots {
+        discover_chromium_dbs(&root, label, &mut out);
+    }
+
+    out
+}
+
+const BROWSER_COOKIE_PY: &str = r#"
+import hashlib, json, os, sqlite3, subprocess, sys, time
+
+kind = sys.argv[1]
+db_path = sys.argv[2]
+domain = sys.argv[3].strip().lower().lstrip(".")
+
+def host_matches(host):
+    h = (host or "").strip().lower().lstrip(".")
+    return h == domain or h.endswith("." + domain)
+
+def decrypt_chromium(enc, host_key, secrets):
+    if not enc:
+        return ""
+    if isinstance(enc, memoryview):
+        enc = enc.tobytes()
+    if len(enc) < 4:
+        return ""
+    prefix = enc[:3]
+    payload = enc[3:]
+    if prefix == b"v10":
+        keys = [hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1, 16)]
+    elif prefix == b"v11":
+        keys = [hashlib.pbkdf2_hmac("sha1", s, b"saltysalt", 1, 16) for s in secrets]
+    else:
+        return ""
+    host_hash = hashlib.sha256((host_key or "").encode("utf-8", "ignore")).digest()
+    for key in keys:
+        try:
+            proc = subprocess.run(
+                ["openssl", "enc", "-d", "-aes-128-cbc", "-K", key.hex(), "-iv", "20" * 16, "-nopad"],
+                input=payload,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                continue
+            raw = proc.stdout
+            pad = raw[-1]
+            if 1 <= pad <= 16 and raw.endswith(bytes([pad]) * pad):
+                raw = raw[:-pad]
+            if len(raw) >= 32 and raw[:32] == host_hash:
+                raw = raw[32:]
+            val = raw.decode("utf-8")
+            if val and all(ord(c) >= 32 for c in val):
+                return val
+        except Exception:
+            continue
+    return ""
+
+def lookup_keyring_secrets():
+    found = []
+    for app in ("chrome", "chromium", "brave", "vivaldi", "edge"):
+        try:
+            proc = subprocess.run(
+                ["secret-tool", "lookup", "application", app],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                found.append(proc.stdout.strip())
+        except Exception:
+            break
+    return found
+
+now = time.time()
+cookies = {}
+conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+try:
+    cur = conn.cursor()
+    if kind == "firefox":
+        cur.execute("SELECT name, value, host, expiry FROM moz_cookies")
+        for name, value, host, expiry in cur.fetchall():
+            if not name or not host_matches(host):
+                continue
+            if expiry and expiry > 0 and expiry < now:
+                continue
+            if value:
+                cookies[str(name)] = str(value)
+    else:
+        secrets = None
+        cur.execute("SELECT name, value, encrypted_value, host_key, expires_utc FROM cookies")
+        for name, value, enc_val, host_key, expires_utc in cur.fetchall():
+            if not name or not host_matches(host_key):
+                continue
+            if expires_utc and expires_utc > 0:
+                unix_exp = (expires_utc / 1_000_000.0) - 11644473600.0
+                if unix_exp > 0 and unix_exp < now:
+                    continue
+            if value:
+                cookies[str(name)] = str(value)
+            elif enc_val:
+                if secrets is None:
+                    secrets = lookup_keyring_secrets()
+                dec = decrypt_chromium(enc_val, host_key, secrets)
+                if dec:
+                    cookies[str(name)] = dec
+finally:
+    conn.close()
+
+print(json.dumps({"cookies": cookies}))
+"#;
+
+/// Extracts non-expired cookies matching `domain` from a browser SQLite DB file.
+/// Copies the DB (and any `-wal`/`-shm` sidecars) to a temporary directory first so
+/// a running browser is never locked or modified.
+pub fn extract_cookies_from_db_file(
+    kind: &str,
+    db_path: &Path,
+    domain: &str,
+) -> Result<BTreeMap<String, String>> {
+    let norm = normalize_domain(domain);
+    if norm.is_empty() {
+        bail!("Domain is empty");
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "mch-browser-cookies-{}-{}",
+        std::process::id(),
+        stamp
+    ));
+    fs::create_dir_all(&tmp_dir)?;
+
+    let file_name = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "cookies.sqlite".to_string());
+    let tmp_db = tmp_dir.join(&file_name);
+    let copy_res = fs::copy(db_path, &tmp_db);
+    if let Err(err) = copy_res {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(err.into());
+    }
+    // Copy WAL/SHM sidecars if present so recent uncommitted browser logins are visible.
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar_os = db_path.as_os_str().to_os_string();
+        sidecar_os.push(suffix);
+        let src = PathBuf::from(sidecar_os);
+        if src.is_file() {
+            let mut dst_os = tmp_db.as_os_str().to_os_string();
+            dst_os.push(suffix);
+            let _ = fs::copy(&src, PathBuf::from(dst_os));
+        }
+    }
+
+    let mut cmd = Command::new("python3");
+    shell::clean_host_command(&mut cmd);
+    let output = cmd
+        .arg("-c")
+        .arg(BROWSER_COOKIE_PY)
+        .arg(kind)
+        .arg(&tmp_db)
+        .arg(&norm)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    let output = output.context("Failed to execute python3 to read browser cookies")?;
+    if !output.status.success() {
+        let err_txt = String::from_utf8_lossy(&output.stderr);
+        bail!("Browser cookie reader failed: {}", err_txt.trim());
+    }
+
+    #[derive(Deserialize)]
+    struct PyOut {
+        #[serde(default)]
+        cookies: BTreeMap<String, String>,
+    }
+    let parsed: PyOut = serde_json::from_slice(&output.stdout)
+        .context("Invalid JSON from browser cookie reader")?;
+    Ok(parsed.cookies)
+}
+
+fn score_cookie_set(domain: &str, cookies: &BTreeMap<String, String>) -> usize {
+    let mut score = cookies.len();
+    for key in cookies.keys() {
+        let k = key.to_ascii_lowercase();
+        if k == "xf_user" || k == "xf_session" || k == "cf_clearance" {
+            score += 100;
+        } else if k.contains("session") || k.contains("auth") || k.contains("token") {
+            score += 25;
+        }
+    }
+    if domain == "f95zone.to" && cookies.contains_key("xf_user") {
+        score += 200;
+    }
+    score
+}
+
+/// Imports cookies for `domain` from the best matching local browser profile
+/// (Firefox / Flatpak Firefox / Zen / LibreWolf / Floorp / Chrome / Chromium / Brave / Vivaldi / Edge)
+/// and saves them into `site-auth.json`.
+pub fn import_cookies_from_browser(
+    paths: &HubPaths,
+    domain: &str,
+    preferred_browser: Option<&str>,
+) -> Result<BrowserCookieImportResult> {
+    let norm = normalize_domain(domain);
+    if norm.is_empty() {
+        bail!("Domain is empty");
+    }
+
+    let filter = preferred_browser
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+
+    let mut candidates = discover_browser_cookie_dbs();
+    if let Some(f) = &filter {
+        candidates.retain(|c| c.browser_label.to_ascii_lowercase().contains(f));
+    }
+    if candidates.is_empty() {
+        bail!(
+            "No supported browser profiles found (Firefox, Zen, LibreWolf, Floorp, Chrome, Chromium, Brave, Vivaldi, Edge). Paste cookies manually instead."
+        );
+    }
+
+    let mut best: Option<(usize, u64, String, BTreeMap<String, String>)> = None;
+    for cand in &candidates {
+        let Ok(cookies) = extract_cookies_from_db_file(cand.kind, &cand.db_path, &norm) else {
+            continue;
+        };
+        if cookies.is_empty() {
+            continue;
+        }
+        let score = score_cookie_set(&norm, &cookies);
+        let replace = match &best {
+            None => true,
+            Some((best_score, best_mtime, _, _)) => {
+                score > *best_score || (score == *best_score && cand.mtime > *best_mtime)
+            }
+        };
+        if replace {
+            best = Some((score, cand.mtime, cand.browser_label.clone(), cookies));
+        }
+    }
+
+    let Some((_, _, browser, cookies)) = best else {
+        bail!(
+            "No cookies found for {} in your installed browsers. Open {} in your browser, sign in, and click Import from browser again (or paste cookies from Cookie-Editor).",
+            norm,
+            norm
+        );
+    };
+
+    let cookie_count = cookies.len();
+    let cookie_header = cookies
+        .into_iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    let existing_store = load_store(paths);
+    let mut entry = existing_store
+        .sites
+        .get(&norm)
+        .cloned()
+        .unwrap_or_else(|| SiteAuthEntry {
+            domain: norm.clone(),
+            enabled: true,
+            ..Default::default()
+        });
+    entry.domain = norm.clone();
+    entry.enabled = true;
+    entry.cookie = cookie_header;
+
+    let updated = upsert_entry(paths, entry)?;
+    Ok(BrowserCookieImportResult {
+        domain: norm,
+        browser,
+        cookie_count,
+        store: updated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +861,46 @@ mod tests {
         let h = headers_for_url(&store, "https://attachments.f95zone.to/file.png");
         assert_eq!(h.get("Cookie").map(String::as_str), Some("xf_user=1"));
         assert_eq!(h.get("User-Agent").map(String::as_str), Some("CustomUA/1.0"));
+    }
+
+    #[test]
+    fn extracts_firefox_sqlite_cookies_and_filters_expired() {
+        let dir = std::env::temp_dir().join(format!(
+            "mch-test-ff-cookies-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("cookies.sqlite");
+
+        let mut cmd = Command::new("python3");
+        shell::clean_host_command(&mut cmd);
+        let status = cmd
+            .arg("-c")
+            .arg(
+                r#"
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, expiry INTEGER)")
+conn.execute("INSERT INTO moz_cookies VALUES ('xf_user', '12345', '.f95zone.to', 4102444800)")
+conn.execute("INSERT INTO moz_cookies VALUES ('xf_session', 'sess_ok', 'f95zone.to', 0)")
+conn.execute("INSERT INTO moz_cookies VALUES ('expired_one', 'old', '.f95zone.to', 1000)")
+conn.execute("INSERT INTO moz_cookies VALUES ('other_site', 'nope', '.example.com', 4102444800)")
+conn.commit()
+conn.close()
+"#,
+            )
+            .arg(&db)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let cookies = extract_cookies_from_db_file("firefox", &db, "f95zone.to").unwrap();
+        assert_eq!(cookies.get("xf_user").map(String::as_str), Some("12345"));
+        assert_eq!(cookies.get("xf_session").map(String::as_str), Some("sess_ok"));
+        assert!(!cookies.contains_key("expired_one"));
+        assert!(!cookies.contains_key("other_site"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

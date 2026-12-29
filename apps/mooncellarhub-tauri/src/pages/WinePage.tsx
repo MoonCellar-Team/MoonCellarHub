@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
 import { Box, Button, Input, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
 import type { PrefixLists, UmuStatus } from "../types";
@@ -60,9 +61,7 @@ export function WinePage({
 
   return (
     <Box>
-      <div className="mch-tabs-center">
-        <Segmented items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />
-      </div>
+      <SubTabs items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />
 
       {kind === "umu" && (
         <>

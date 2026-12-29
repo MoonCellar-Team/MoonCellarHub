@@ -49,6 +49,7 @@ export function DownloadsPage({
   onClearFinished,
   onRescan,
   onSaveLauncher,
+  onCreateLegendaryLauncher,
   onReload,
   onNotify,
   onBack,
@@ -60,6 +61,7 @@ export function DownloadsPage({
   onClearFinished: () => Promise<void>;
   onRescan: (id: string) => Promise<DownloadTask | null>;
   onSaveLauncher: (launcher: Launcher) => Promise<void>;
+  onCreateLegendaryLauncher?: (task: DownloadTask) => void;
   onReload: () => Promise<void>;
   onNotify: (title: string, text: string) => void;
   onBack: () => void;
@@ -289,15 +291,26 @@ export function DownloadsPage({
                         <>
                           {(task.status === "completed" || task.status === "handedOff") && (
                             <>
-                              <Button kind="accent" onClick={() => openCreateModal(task)}>
+                              <Button
+                                kind="accent"
+                                onClick={() => {
+                                  if (task.kind === "legendary" && onCreateLegendaryLauncher) {
+                                    onCreateLegendaryLauncher(task);
+                                  } else {
+                                    openCreateModal(task);
+                                  }
+                                }}
+                              >
                                 {t("mc.createLauncherFromDownload")}
                               </Button>
                               <Button kind="ghost" onClick={() => openFolder(task.installDir)}>
                                 {t("downloads.openFolder")}
                               </Button>
-                              <Button kind="ghost" onClick={() => void handleRescan(task)}>
-                                {t("mc.rescanFolder")}
-                              </Button>
+                              {task.kind !== "legendary" && (
+                                <Button kind="ghost" onClick={() => void handleRescan(task)}>
+                                  {t("mc.rescanFolder")}
+                                </Button>
+                              )}
                             </>
                           )}
                           <Button kind="ghost" onClick={() => void onRemove(task.id)}>

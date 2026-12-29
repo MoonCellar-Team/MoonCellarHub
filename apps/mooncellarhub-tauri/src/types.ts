@@ -113,6 +113,31 @@ export interface RetroCore {
   path: string;
 }
 
+export interface RetroCoreCatalogItem {
+  id: string;
+  filename: string;
+  displayName: string;
+  coreName: string;
+  systemName: string;
+  manufacturer: string;
+  extensions: string[];
+  categories: string;
+  license: string;
+  notes: string;
+  buildDate: string;
+  downloadUrl: string;
+  installed: boolean;
+  installedPath?: string | null;
+  removable: boolean;
+}
+
+export interface RetroCoreCatalog {
+  arch: string;
+  coresDir: string;
+  infoDir: string;
+  cores: RetroCoreCatalogItem[];
+}
+
 export interface SystemInfo {
   gpu: string;
   tools: ToolsInfo;
@@ -377,6 +402,17 @@ export interface LegendGame {
   appTitle: string;
   bannerUrl?: string | null;
   posterUrl?: string | null;
+}
+
+export interface LegendaryUpdateInfo {
+  appName: string;
+  appTitle: string;
+  installedVersion: string;
+  availableVersion: string;
+  updateAvailable: boolean;
+  installSize: number;
+  installPath: string;
+  platform: string;
 }
 
 export interface UmuDatabaseEntry {
@@ -688,7 +724,7 @@ export interface DownloadTask {
   gameCover?: string | null;
   releaseTitle: string;
   uri: string;
-  kind: "http" | "aria2c" | "system" | string;
+  kind: "http" | "aria2c" | "system" | "legendary" | string;
   status: DownloadTaskStatus | string;
   installDir: string;
   executableHint?: string | null;
@@ -702,6 +738,15 @@ export interface DownloadTask {
   message?: string | null;
   startedAt: number;
   finishedAt?: number | null;
+}
+
+export interface GameFileEntry {
+  path: string;
+  relativePath: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  launchable: boolean;
 }
 
 export interface WlibSource {
@@ -767,6 +812,13 @@ export interface SiteAuthTestResult {
   ok: boolean;
   status: string;
   message: string;
+}
+
+export interface BrowserCookieImportResult {
+  domain: string;
+  browser: string;
+  cookieCount: number;
+  store: SiteAuthStore;
 }
 
 export interface F95SearchItem {

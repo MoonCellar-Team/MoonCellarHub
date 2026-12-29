@@ -7,13 +7,13 @@ use mooncellarhub_core::f95::{self, F95ResolvedLink, F95SearchItem, F95ThreadBui
 use mooncellarhub_core::http;
 use mooncellarhub_core::mooncellar;
 use mooncellarhub_core::rpdl::{self, RpdlTorrent};
-use mooncellarhub_core::site_auth::{self, SiteAuthEntry, SiteAuthStore, SiteAuthTestResult};
+use mooncellarhub_core::site_auth::{
+    self, BrowserCookieImportResult, SiteAuthEntry, SiteAuthStore, SiteAuthTestResult,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-
-const LOGIN_WINDOW_LABEL: &str = "site-auth-login";
+use tauri::{AppHandle, Manager};
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -100,91 +100,16 @@ pub async fn site_auth_test(domain: String) -> Result<SiteAuthTestResult, String
     .map_err(|e| e.to_string())?
 }
 
-/// Opens a secondary Tauri WebView window so the user can sign in to a site
-/// (e.g. F95Zone) and capture session cookies without a browser extension.
+/// Imports cookies for `domain` from a locally installed browser (Firefox/Zen/LibreWolf/Floorp/Chrome/Chromium/Brave/Vivaldi/Edge).
 #[tauri::command]
-pub async fn site_auth_open_login_window(app: AppHandle, domain: String) -> Result<(), String> {
-    let norm = site_auth::normalize_domain(&domain);
-    if norm.is_empty() {
-        return Err("Domain is empty".to_string());
-    }
-    let url_str = if norm == f95::F95_DOMAIN {
-        "https://f95zone.to/login".to_string()
-    } else if norm == rpdl::RPDL_DOMAIN {
-        "https://dl.rpdl.net/".to_string()
-    } else {
-        format!("https://{}/", norm)
-    };
-    let parsed_url: tauri::Url = url_str
-        .parse()
-        .map_err(|e| format!("Invalid URL {}: {}", url_str, e))?;
-
-    if let Some(existing) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
-        let _ = existing.close();
-    }
-
-    WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(parsed_url))
-        .title(format!("MoonCellarHub — Sign in to {}", norm))
-        .inner_size(960.0, 740.0)
-        .center()
-        .build()
-        .map_err(|e| format!("Failed to open sign-in window: {}", e))?;
-
-    Ok(())
-}
-
-/// Captures cookies from the open sign-in WebView window for `domain` and saves them to `site-auth.json`.
-#[tauri::command]
-pub async fn site_auth_capture_window_cookies(
-    app: AppHandle,
+pub async fn site_auth_import_from_browser(
     domain: String,
-) -> Result<SiteAuthStore, String> {
-    let norm = site_auth::normalize_domain(&domain);
-    if norm.is_empty() {
-        return Err("Domain is empty".to_string());
-    }
-    let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) else {
-        return Err("Sign-in window is not open. Click 'Sign in in window' first.".to_string());
-    };
-
-    let url: tauri::Url = format!("https://{}/", norm)
-        .parse()
-        .map_err(|e| format!("Invalid domain URL: {}", e))?;
-    let cookies = win
-        .cookies_for_url(url)
-        .map_err(|e| format!("Failed to read cookies from sign-in window: {}", e))?;
-
-    if cookies.is_empty() {
-        return Err(format!(
-            "No cookies found yet for {}. Finish signing in, then click Capture Cookies.",
-            norm
-        ));
-    }
-
-    let cookie_header = cookies
-        .into_iter()
-        .map(|c| format!("{}={}", c.name(), c.value()))
-        .collect::<Vec<_>>()
-        .join("; ");
-
-    let _ = win.close();
-
+    browser: Option<String>,
+) -> Result<BrowserCookieImportResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        let store = site_auth::load_store(&paths);
-        let mut entry = store
-            .sites
-            .get(&norm)
-            .cloned()
-            .unwrap_or_else(|| SiteAuthEntry {
-                domain: norm.clone(),
-                enabled: true,
-                ..Default::default()
-            });
-        entry.domain = norm;
-        entry.enabled = true;
-        entry.cookie = cookie_header;
-        site_auth::upsert_entry(&paths, entry).map_err(|e| e.to_string())
+        site_auth::import_cookies_from_browser(&paths, &domain, browser.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

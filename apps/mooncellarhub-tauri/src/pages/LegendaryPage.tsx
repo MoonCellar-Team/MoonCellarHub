@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { SubTabs } from "../components/SubTabs";
+import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, Modal, Segmented, StatusBadge } from "../mooncellar-ui";
-import type { LegendGame, LegendaryStatus } from "../types";
+import { Box, Button, Input, Modal, ProgressBar, StatusBadge } from "../mooncellar-ui";
+import type { DownloadTask, LegendGame, LegendaryStatus, LegendaryUpdateInfo } from "../types";
 
 const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
 type ListTab = 0 | 1;
@@ -50,13 +52,20 @@ export function LegendaryPage({
   accountId,
   defaultDir,
   busy,
+  downloads,
   onFetchGames,
   onFetchInfo,
+  onCheckUpdates,
+  onStartDownload,
+  onCancelDownload,
+  onOpenDownloads,
+  onCreateLauncher,
   onAction,
   onOpenPackages,
   onOpenAuthUrl,
   onSignInWithCode,
   onCopy,
+  onNotify,
 }: {
   available: boolean;
   status: LegendaryStatus;
@@ -64,13 +73,24 @@ export function LegendaryPage({
   accountId: string | null;
   defaultDir: string;
   busy: boolean;
+  downloads: DownloadTask[];
   onFetchGames: (installed: boolean) => Promise<LegendGame[]>;
   onFetchInfo: (appName: string) => Promise<unknown>;
+  onCheckUpdates: () => Promise<LegendaryUpdateInfo[]>;
+  onStartDownload: (
+    action: "install" | "update" | "verify" | "repair",
+    game: LegendGame,
+    basePath?: string,
+  ) => Promise<DownloadTask | null>;
+  onCancelDownload: (id: string) => Promise<void>;
+  onOpenDownloads: () => void;
+  onCreateLauncher: (game: LegendGame) => void;
   onAction: (kind: string, appName?: string, path?: string) => Promise<boolean>;
   onOpenPackages: () => void;
   onOpenAuthUrl: () => Promise<void>;
   onSignInWithCode: (code: string) => Promise<boolean>;
   onCopy: (text: string) => void;
+  onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
   const [listTab, setListTab] = useState<ListTab>(0);
@@ -91,11 +111,52 @@ export function LegendaryPage({
   const [infoShowJson, setInfoShowJson] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authCode, setAuthCode] = useState("");
+  const [updatesByApp, setUpdatesByApp] = useState<Record<string, LegendaryUpdateInfo>>({});
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateCheckDone, setUpdateCheckDone] = useState(false);
   const requestSeqRef = useRef(0);
   const infoSeqRef = useRef(0);
   const requestedTabsRef = useRef<Record<ListTab, boolean>>({ 0: false, 1: false });
+  const autoCheckedRef = useRef(false);
+  const prevActiveLegendaryIdsRef = useRef<Set<string>>(new Set());
   const onFetchGamesRef = useRef(onFetchGames);
   onFetchGamesRef.current = onFetchGames;
+  const onCheckUpdatesRef = useRef(onCheckUpdates);
+  onCheckUpdatesRef.current = onCheckUpdates;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
+  const runUpdateCheck = useCallback(async (silent: boolean) => {
+    setCheckingUpdates(true);
+    try {
+      const list = await onCheckUpdatesRef.current();
+      const map: Record<string, LegendaryUpdateInfo> = {};
+      let availableCount = 0;
+      for (const item of list) {
+        map[item.appName] = item;
+        if (item.updateAvailable) availableCount += 1;
+      }
+      setUpdatesByApp(map);
+      setUpdateCheckDone(true);
+      if (!silent || availableCount > 0) {
+        onNotifyRef.current(
+          "Legendary",
+          availableCount > 0
+            ? t("legendary.updatesAvailable", { count: availableCount })
+            : t("legendary.upToDate"),
+        );
+      }
+    } catch (err) {
+      if (!silent) {
+        onNotifyRef.current(
+          "Legendary",
+          t("legendary.updateCheckError", { error: String(err) }),
+        );
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, [t]);
 
   const loadTab = useCallback(async (tab: ListTab) => {
     const seq = ++requestSeqRef.current;
@@ -125,6 +186,9 @@ export function LegendaryPage({
   useEffect(() => {
     if (!signedIn) {
       requestedTabsRef.current[1] = false;
+      autoCheckedRef.current = false;
+      setUpdatesByApp({});
+      setUpdateCheckDone(false);
       setGamesByTab((prev) => (prev[1] === null ? prev : { ...prev, 1: null }));
       setErrorByTab((prev) => (prev[1] === null ? prev : { ...prev, 1: null }));
     }
@@ -136,6 +200,64 @@ export function LegendaryPage({
     if (requestedTabsRef.current[listTab]) return;
     void loadTab(listTab);
   }, [available, signedIn, listTab, loadTab]);
+
+  // Automatic update check on mount/sign-in and periodically every 15 minutes
+  useEffect(() => {
+    if (!available || !signedIn) return;
+    if (!autoCheckedRef.current) {
+      autoCheckedRef.current = true;
+      void runUpdateCheck(true);
+    }
+    const timer = window.setInterval(() => {
+      void runUpdateCheck(true);
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [available, signedIn, runUpdateCheck]);
+
+  // Auto-refresh installed list & update status when any Legendary download finishes
+  useEffect(() => {
+    const currentActive = new Set<string>();
+    let anyCompleted = false;
+    for (const d of downloads) {
+      if (d.kind !== "legendary") continue;
+      if (isActiveDownload(d)) {
+        currentActive.add(d.id);
+      } else if (d.status === "completed" && prevActiveLegendaryIdsRef.current.has(d.id)) {
+        anyCompleted = true;
+      }
+    }
+    prevActiveLegendaryIdsRef.current = currentActive;
+    if (anyCompleted && available) {
+      requestedTabsRef.current[0] = false;
+      void loadTab(0);
+      if (signedIn) {
+        void runUpdateCheck(true);
+      }
+    }
+  }, [downloads, available, signedIn, loadTab, runUpdateCheck]);
+
+  const activeTaskByApp = useMemo(() => {
+    const map: Record<string, DownloadTask> = {};
+    for (const d of downloads) {
+      if (d.kind === "legendary" && isActiveDownload(d)) {
+        map[d.gameSlug] = d;
+      }
+    }
+    return map;
+  }, [downloads]);
+
+  const installedAppSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of gamesByTab[0] ?? []) {
+      set.add(g.appName);
+    }
+    return set;
+  }, [gamesByTab]);
+
+  const updatesAvailableCount = useMemo(
+    () => Object.values(updatesByApp).filter((u) => u.updateAvailable).length,
+    [updatesByApp],
+  );
 
   const submitAuth = async () => {
     if (!authCode.trim() || busy) return;
@@ -191,6 +313,7 @@ export function LegendaryPage({
   };
 
   const requiresAuthDisabled = busy || !available || !signedIn;
+  const canDownloadAuth = available && signedIn;
   const isLoadingCurrent = loadingTab === listTab;
   const currentGames = gamesByTab[listTab];
   const currentError = errorByTab[listTab];
@@ -211,6 +334,17 @@ export function LegendaryPage({
             ? t("legendary.signedIn", { account: accountId ?? t("legendary.active") })
             : t("legendary.notSignedIn")}
         </StatusBadge>
+        {available && signedIn && checkingUpdates && (
+          <StatusBadge tone="accent">{t("legendary.checkingUpdates")}</StatusBadge>
+        )}
+        {available && signedIn && !checkingUpdates && updatesAvailableCount > 0 && (
+          <StatusBadge tone="attention">
+            {t("legendary.updatesAvailable", { count: updatesAvailableCount })}
+          </StatusBadge>
+        )}
+        {available && signedIn && !checkingUpdates && updateCheckDone && updatesAvailableCount === 0 && (
+          <StatusBadge tone="positive">{t("legendary.upToDate")}</StatusBadge>
+        )}
       </div>
 
       {!available && (
@@ -225,8 +359,11 @@ export function LegendaryPage({
       )}
 
       <div className="mc-row">
-        <Button onClick={() => void runAction("check_updates")} disabled={requiresAuthDisabled}>
-          {t("legendary.checkUpdates")}
+        <Button
+          onClick={() => void runUpdateCheck(false)}
+          disabled={!canDownloadAuth || checkingUpdates}
+        >
+          {checkingUpdates ? t("legendary.checkingUpdates") : t("legendary.checkUpdates")}
         </Button>
         <Button onClick={() => void runAction("upload_saves")} disabled={requiresAuthDisabled}>
           {t("legendary.uploadSaves")}
@@ -255,7 +392,7 @@ export function LegendaryPage({
       </div>
 
       <div className="mc-row mc-row--between">
-        <Segmented
+        <SubTabs
           items={tabLabels}
           current={listTab}
           onChange={(idx) => setListTab(idx as ListTab)}
@@ -298,59 +435,136 @@ export function LegendaryPage({
         </p>
       ) : currentGames && currentGames.length > 0 ? (
         <div className="mch-list">
-          {currentGames.map((g) => (
-            <div key={g.appName} className="mch-list-row">
-              <div className="mch-game-lead">
-                <div className="mch-game-thumb">
-                  {g.bannerUrl || g.posterUrl ? (
-                    <img
-                      src={g.bannerUrl ?? g.posterUrl ?? ""}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  ) : (
-                    <span>{initialsFor(g.appTitle)}</span>
-                  )}
+          {currentGames.map((g) => {
+            const isInstalled = listTab === 0 || installedAppSet.has(g.appName);
+            const updateInfo = updatesByApp[g.appName];
+            const hasUpdate = Boolean(updateInfo?.updateAvailable);
+            const activeTask = activeTaskByApp[g.appName];
+            const activePct = activeTask
+              ? Math.round(Math.max(0, Math.min(1, activeTask.progress)) * 1000) / 10
+              : 0;
+            return (
+              <div
+                key={g.appName}
+                className="mch-list-row"
+                style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
+              >
+                <div className="mc-row mc-row--between" style={{ gap: 12, flexWrap: "wrap" }}>
+                  <div className="mch-game-lead">
+                    <div className="mch-game-thumb">
+                      {g.bannerUrl || g.posterUrl ? (
+                        <img
+                          src={g.bannerUrl ?? g.posterUrl ?? ""}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <span>{initialsFor(g.appTitle)}</span>
+                      )}
+                    </div>
+                    <div className="mch-list-row__main">
+                      <div className="mc-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                        <span className="mch-list-row__title">{g.appTitle}</span>
+                        {hasUpdate && (
+                          <StatusBadge tone="attention">
+                            {updateInfo?.availableVersion
+                              ? t("legendary.updateBadge", { version: updateInfo.availableVersion })
+                              : t("legendary.updateAvailableShort")}
+                          </StatusBadge>
+                        )}
+                        {listTab === 1 && isInstalled && (
+                          <StatusBadge tone="positive">{t("legendary.installedBadge")}</StatusBadge>
+                        )}
+                      </div>
+                      <span className="mch-list-row__sub">
+                        {g.appName}
+                        {updateInfo?.installedVersion ? ` · v${updateInfo.installedVersion}` : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mc-row">
+                    {activeTask ? (
+                      <>
+                        <Button kind="ghost" onClick={onOpenDownloads}>
+                          {t("legendary.openDownloads")}
+                        </Button>
+                        <Button
+                          kind="danger"
+                          onClick={() => void onCancelDownload(activeTask.id)}
+                        >
+                          {t("downloads.cancel")}
+                        </Button>
+                      </>
+                    ) : isInstalled ? (
+                      <>
+                        <Button
+                          kind={hasUpdate ? undefined : "accent"}
+                          onClick={() => onCreateLauncher(g)}
+                        >
+                          {t("legendary.createLauncher")}
+                        </Button>
+                        <Button
+                          kind={hasUpdate ? "accent" : undefined}
+                          onClick={() => void onStartDownload("update", g)}
+                          disabled={!canDownloadAuth}
+                        >
+                          {t("common.update")}
+                        </Button>
+                        <Button
+                          onClick={() => void onStartDownload("verify", g)}
+                          disabled={!available}
+                        >
+                          {t("legendary.verify")}
+                        </Button>
+                        <Button onClick={() => void openInfoModal(g)}>
+                          {t("legendary.info")}
+                        </Button>
+                        <Button
+                          kind="danger"
+                          onClick={() => void runAction("uninstall", g.appName)}
+                          disabled={busy}
+                        >
+                          {t("common.delete")}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          kind="accent"
+                          onClick={() =>
+                            void onStartDownload("install", g, installDir.trim() || undefined)
+                          }
+                          disabled={!canDownloadAuth}
+                        >
+                          {t("common.install")}
+                        </Button>
+                        <Button onClick={() => void openInfoModal(g)}>
+                          {t("legendary.info")}
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="mch-list-row__main">
-                  <span className="mch-list-row__title">{g.appTitle}</span>
-                  <span className="mch-list-row__sub">{g.appName}</span>
-                </div>
+                {activeTask && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <ProgressBar fraction={activeTask.progress} />
+                    <div className="mc-row mc-row--between">
+                      <span className="mc-caption">
+                        {activeTask.releaseTitle} · {activePct.toFixed(1)}%
+                      </span>
+                      <span className="mc-caption">
+                        {activeTask.speedBps > 0 ? formatSpeed(activeTask.speedBps) : ""}
+                        {activeTask.etaSecs !== null && activeTask.etaSecs !== undefined
+                          ? `${activeTask.speedBps > 0 ? " · " : ""}ETA ${formatEta(activeTask.etaSecs)}`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="mc-row">
-                <Button
-                  kind="accent"
-                  onClick={() => void runAction("install", g.appName, installDir.trim() || undefined)}
-                  disabled={requiresAuthDisabled}
-                >
-                  {t("common.install")}
-                </Button>
-                <Button
-                  onClick={() => void runAction("update", g.appName)}
-                  disabled={requiresAuthDisabled}
-                >
-                  {t("common.update")}
-                </Button>
-                <Button onClick={() => void runAction("verify", g.appName)} disabled={busy}>
-                  {t("legendary.verify")}
-                </Button>
-                <Button
-                  onClick={() => void openInfoModal(g)}
-                  disabled={busy}
-                >
-                  {t("legendary.info")}
-                </Button>
-                <Button
-                  kind="danger"
-                  onClick={() => void runAction("uninstall", g.appName)}
-                  disabled={busy}
-                >
-                  {t("common.delete")}
-                </Button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
 

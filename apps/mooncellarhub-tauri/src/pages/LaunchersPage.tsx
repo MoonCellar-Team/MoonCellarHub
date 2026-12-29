@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
 import { SteamExportModal } from "../components/SteamExportModal";
+import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
-import { artworkSrc } from "../lib/tauri";
+import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
@@ -74,7 +75,7 @@ function ActionGlyph({
   kind,
   size = 15,
 }: {
-  kind: "play" | "stop" | "edit" | "export" | "delete";
+  kind: "play" | "stop" | "edit" | "export" | "delete" | "mooncellar";
   size?: number;
 }) {
   if (kind === "play") {
@@ -88,6 +89,8 @@ function ActionGlyph({
       ? "M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
       : kind === "export"
         ? "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"
+        : kind === "mooncellar"
+          ? "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"
         : "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6";
   return (
     <svg
@@ -115,7 +118,7 @@ function IconActionButton({
   disabled,
   onClick,
 }: {
-  icon: "play" | "stop" | "edit" | "export" | "delete";
+  icon: "play" | "stop" | "edit" | "export" | "delete" | "mooncellar";
   label: string;
   tone?: "default" | "accent" | "danger";
   active?: boolean;
@@ -146,6 +149,100 @@ function IconActionButton({
   );
 }
 
+const ZOOM_STORAGE_KEY = "mooncellarhub.launchers.zoom";
+const ZOOM_MIN = 65;
+const ZOOM_MAX = 160;
+const ZOOM_DEFAULT = 100;
+
+function loadCardZoom(): number {
+  try {
+    const raw = window.localStorage.getItem(ZOOM_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed)) {
+      return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(parsed)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return ZOOM_DEFAULT;
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function inferMooncellarPlatformHint(launcher: Launcher): string | null {
+  const type = launcher.info.type;
+  const romLower = (launcher.info.rom ?? "").toLowerCase();
+  switch (type) {
+    case "wine":
+    case "proton":
+    case "umu":
+    case "legendary":
+    case "steam":
+      return "pc";
+    case "linux":
+      return "linux";
+    case "pcsx2":
+      return "ps2";
+    case "rpcs3":
+      return "ps3";
+    case "eden":
+      return "switch";
+    case "dolphin":
+      if (romLower.includes("gamecube") || romLower.endsWith(".gcm") || romLower.endsWith(".gcz")) {
+        return "gamecube";
+      }
+      if (romLower.includes("wii") || romLower.endsWith(".wbfs")) {
+        return "wii";
+      }
+      return "dolphin";
+    case "retroarch": {
+      if (romLower.endsWith(".gba")) return "gba";
+      if (romLower.endsWith(".gbc")) return "gbc";
+      if (romLower.endsWith(".gb")) return "gb";
+      if (romLower.endsWith(".nds")) return "nds";
+      if (romLower.endsWith(".3ds") || romLower.endsWith(".cia")) return "3ds";
+      if (romLower.endsWith(".sfc") || romLower.endsWith(".smc")) return "snes";
+      if (romLower.endsWith(".nes")) return "nes";
+      if (romLower.endsWith(".n64") || romLower.endsWith(".z64") || romLower.endsWith(".v64")) {
+        return "n64";
+      }
+      if (romLower.endsWith(".md") || romLower.endsWith(".gen")) return "megadrive";
+      if (romLower.endsWith(".pbp")) return "psp";
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+function buildMooncellarPlaythroughUrl(
+  webBaseUrl: string,
+  slug: string,
+  playtimeSeconds: number,
+  platformHint?: string | null,
+): string {
+  const base = (webBaseUrl || "https://mooncellar.space").replace(/\/+$/, "");
+  const params = new URLSearchParams({
+    playthrough: "new",
+    category: "completed",
+    date: todayIsoDate(),
+  });
+  if (playtimeSeconds > 0) {
+    const hours = Math.max(0.1, Math.round((playtimeSeconds / 3600) * 10) / 10);
+    params.set("time", String(hours));
+  }
+  if (platformHint) {
+    params.set("platform", platformHint);
+  }
+  return `${base}/games/${encodeURIComponent(slug)}?${params.toString()}`;
+}
+
 export function LaunchersPage({
   launchers,
   launcherIcons,
@@ -158,6 +255,7 @@ export function LaunchersPage({
   lutrisSources,
   wlibSources,
   legacyHlu,
+  mooncellarWebUrl,
   busy,
   onCreate,
   onEdit,
@@ -185,6 +283,7 @@ export function LaunchersPage({
   lutrisSources: LutrisSource[];
   wlibSources: WlibSource[];
   legacyHlu: LegacyHluSource | null;
+  mooncellarWebUrl?: string;
   busy: boolean;
   onCreate: () => void;
   onEdit: (launcher: Launcher) => void;
@@ -208,7 +307,9 @@ export function LaunchersPage({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<string>("__all__");
   const [viewMode, setViewMode] = useState<LaunchersViewMode>(loadViewMode);
+  const [cardZoom, setCardZoom] = useState<number>(loadCardZoom);
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
   const [steamTarget, setSteamTarget] = useState<Launcher | null>(null);
   const [delScripts, setDelScripts] = useState(true);
@@ -230,6 +331,32 @@ export function LaunchersPage({
       // ignore storage errors
     }
   };
+
+  const changeCardZoom = (next: number) => {
+    const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(next)));
+    setCardZoom(clamped);
+    try {
+      window.localStorage.setItem(ZOOM_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const posterGridStyle = useMemo(
+    () =>
+      ({
+        "--mch-poster-min": `${Math.round(190 * (cardZoom / 100))}px`,
+      }) as CSSProperties,
+    [cardZoom],
+  );
+
+  const bannerGridStyle = useMemo(
+    () =>
+      ({
+        "--mch-banner-min": `${Math.round(340 * (cardZoom / 100))}px`,
+      }) as CSSProperties,
+    [cardZoom],
+  );
 
   const runningByName = useMemo(() => {
     const map = new Map<string, RunningLauncher>();
@@ -287,16 +414,74 @@ export function LaunchersPage({
     };
   }, [openMenu, openInfoName, openExportName]);
 
+  const categoryTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    let uncategorizedCount = 0;
+    for (const l of launchers) {
+      const cat = (l.info.category ?? "").trim();
+      if (!cat) {
+        uncategorizedCount += 1;
+      } else {
+        counts.set(cat, (counts.get(cat) ?? 0) + 1);
+      }
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    const tabs: Array<{ key: string; label: string }> = [
+      { key: "__all__", label: `${t("launchers.categoryAll")} (${launchers.length})` },
+      ...sorted.map(([cat, count]) => ({ key: cat, label: `${cat} (${count})` })),
+    ];
+    if (uncategorizedCount > 0) {
+      tabs.push({
+        key: "__uncategorized__",
+        label: `${t("launchers.categoryUncategorized")} (${uncategorizedCount})`,
+      });
+    }
+    return tabs;
+  }, [launchers, t]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== "__all__" &&
+      !categoryTabs.some((tabItem) => tabItem.key === selectedCategory)
+    ) {
+      setSelectedCategory("__all__");
+    }
+  }, [categoryTabs, selectedCategory]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return launchers;
-    return launchers.filter(
-      (l) =>
+    return launchers.filter((l) => {
+      const cat = (l.info.category ?? "").trim();
+      if (selectedCategory === "__uncategorized__") {
+        if (cat) return false;
+      } else if (selectedCategory !== "__all__") {
+        if (cat !== selectedCategory) return false;
+      }
+      if (!q) return true;
+      return (
         l.name.toLowerCase().includes(q) ||
         l.info.type.toLowerCase().includes(q) ||
-        (l.info.category ?? "").toLowerCase().includes(q),
+        cat.toLowerCase().includes(q)
+      );
+    });
+  }, [launchers, query, selectedCategory]);
+
+  const openMooncellarPlaythrough = (launcher: Launcher, running?: RunningLauncher) => {
+    const slug = launcher.info.mooncellarSlug?.trim();
+    if (!slug) return;
+    const totalSeconds = running
+      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+      : (launcherPlaytime[launcher.name] ?? 0);
+    const url = buildMooncellarPlaythroughUrl(
+      mooncellarWebUrl || "https://mooncellar.space",
+      slug,
+      totalSeconds,
+      inferMooncellarPlatformHint(launcher),
     );
-  }, [launchers, query]);
+    void invokeOrFallback("open_external_url", { url }, () => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+  };
 
   const renderLauncherActions = (
     launcher: Launcher,
@@ -329,6 +514,14 @@ export function LaunchersPage({
         disabled={busy}
         onClick={() => onEdit(launcher)}
       />
+      {launcher.info.mooncellarSlug && (
+        <IconActionButton
+          icon="mooncellar"
+          label={t("launchers.logPlaythrough")}
+          disabled={busy}
+          onClick={() => openMooncellarPlaythrough(launcher, running)}
+        />
+      )}
       <div className="mch-popover-anchor mch-export-popover-anchor">
         <IconActionButton
           icon="export"
@@ -554,19 +747,74 @@ export function LaunchersPage({
           placeholder={t("launchers.searchPlaceholder")}
         />
 
-        <div className="mc-row mc-row--between">
+        {categoryTabs.length > 2 && (
+          <SubTabs
+            items={categoryTabs.map((item) => item.label)}
+            current={Math.max(
+              0,
+              categoryTabs.findIndex((item) => item.key === selectedCategory),
+            )}
+            onChange={(idx) => {
+              const next = categoryTabs[idx];
+              if (next) setSelectedCategory(next.key);
+            }}
+            ariaLabel={t("editor.categoryLabel")}
+          />
+        )}
+
+        <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 10 }}>
           <span className="mc-caption">
             {t("launchers.countLabel", { count: filtered.length })}
           </span>
-          <Segmented
-            items={[
-              t("launchers.viewList"),
-              t("launchers.viewPosters"),
-              t("launchers.viewBanners"),
-            ]}
-            current={Math.max(0, VIEW_MODES.indexOf(viewMode))}
-            onChange={changeViewMode}
-          />
+          <div className="mc-row" style={{ flexWrap: "wrap", gap: 10 }}>
+            {viewMode !== "list" && (
+              <div className="mch-zoom-control" title={t("launchers.zoom")}>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  width={14}
+                  height={14}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  style={{ opacity: 0.7 }}
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5M11 8v6M8 11h6" />
+                </svg>
+                <input
+                  type="range"
+                  className="mch-zoom-slider"
+                  min={ZOOM_MIN}
+                  max={ZOOM_MAX}
+                  step={5}
+                  value={cardZoom}
+                  aria-label={t("launchers.zoom")}
+                  onChange={(e) => changeCardZoom(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="mch-zoom-value"
+                  title={t("launchers.zoomReset")}
+                  onClick={() => changeCardZoom(ZOOM_DEFAULT)}
+                >
+                  {cardZoom}%
+                </button>
+              </div>
+            )}
+            <Segmented
+              items={[
+                t("launchers.viewList"),
+                t("launchers.viewPosters"),
+                t("launchers.viewBanners"),
+              ]}
+              current={Math.max(0, VIEW_MODES.indexOf(viewMode))}
+              onChange={changeViewMode}
+            />
+          </div>
         </div>
 
         {filtered.length === 0 ? (
@@ -576,7 +824,7 @@ export function LaunchersPage({
               : t("launchers.emptyFilter")}
           </p>
         ) : viewMode === "posters" ? (
-          <div className="mch-poster-grid">
+          <div className="mch-poster-grid" style={posterGridStyle}>
             {filtered.map((launcher) => {
               const art = launcherArtwork[launcher.name];
               const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
@@ -639,7 +887,7 @@ export function LaunchersPage({
             })}
           </div>
         ) : viewMode === "banners" ? (
-          <div className="mch-banner-grid">
+          <div className="mch-banner-grid" style={bannerGridStyle}>
             {filtered.map((launcher) => {
               const art = launcherArtwork[launcher.name];
               const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);

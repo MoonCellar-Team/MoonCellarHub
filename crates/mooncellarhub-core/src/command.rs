@@ -180,37 +180,37 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let id = opt(&info.id);
             let leg = crate::legendary::command_path(paths);
             let runner_type = info.runner_type.as_deref().unwrap_or("wine");
-            let prefix = if runner_type == "proton" {
-                format!("{}/pfx", opt(&info.prefix))
-            } else {
-                opt(&info.prefix)
-            };
+            let trimmed_prefix = info
+                .prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let mut had_pre_step = false;
             if let Some(save_path) = info.save_path.as_deref().filter(|s| !s.is_empty()) {
                 complete.push(format!(
                     "{leg} sync-saves -y --skip-upload --save-path \"{}\" {} {};",
                     save_path, id, debug
                 ));
+                had_pre_step = true;
             }
-            complete.push(format!(
-                "{leg} update -y --update-only \"{}\" {};",
-                id,
-                debug.replace('>', ">>")
-            ));
             if runner_type == "wine" {
                 let runner =
                     resolve_with_default(&info.runner, app_cfg.default_executable_for("wine"));
                 complete.extend(pre.clone());
-                complete.push(format!(
-                    "{leg} launch --wine \"{}\" --wine-prefix \"{}\" {}",
-                    runner,
-                    prefix,
-                    id
-                ));
+                let mut cmd = format!("{leg} launch --skip-version-check --wine \"{}\"", runner);
+                if let Some(pfx) = trimmed_prefix {
+                    cmd.push_str(&format!(" --wine-prefix \"{}\"", pfx));
+                }
+                cmd.push_str(&format!(" {}", id));
+                complete.push(cmd);
             } else if runner_type == "umu" {
                 let runner =
                     resolve_with_default(&info.runner, app_cfg.default_executable_for("umu"));
                 let proton = crate::umu::normalize_proton_path(&runner, paths);
                 let umu_bin = crate::umu::umu_run_command_path(paths);
+                let prefix = trimmed_prefix
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
                 complete.push("UMU_USE_STEAM=1".to_string());
                 complete.push("UMU_CONTAINER_NSENTER=1".to_string());
                 if paths.umu_eac_dir().is_dir() {
@@ -225,7 +225,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                         paths.umu_be_dir().display()
                     ));
                 }
-                complete.push(format!("WINEPREFIX=\"{}\"", opt(&info.prefix)));
+                complete.push(format!("WINEPREFIX=\"{}\"", prefix));
                 complete.push(format!("PROTONPATH=\"{}\"", proton));
                 let effective_game_id = info
                     .game_id
@@ -240,28 +240,40 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     complete.push(format!("GAMEID=\"{}\"", game_id));
                 }
                 complete.push("STORE=\"egs\"".to_string());
+                if debug_enabled {
+                    complete.push("UMU_LOG=1".to_string());
+                    complete.push("PROTON_LOG=1".to_string());
+                    complete.push(format!("PROTON_LOG_DIR=\"{}\"", paths.logs().display()));
+                }
                 complete.extend(pre.clone());
                 complete.push(format!(
-                    "{leg} launch --no-wine --wrapper \"{}\" {}",
+                    "{leg} launch --skip-version-check --no-wine --wrapper \"{}\" {}",
                     umu_bin, id
                 ));
             } else {
                 let runner =
                     resolve_with_default(&info.runner, app_cfg.default_executable_for("proton"));
+                let prefix = trimmed_prefix
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
                 complete.push(format!(
                     "STEAM_COMPAT_CLIENT_INSTALL_PATH=\"{}\"",
                     steam_path
                 ));
-                complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", opt(&info.prefix)));
+                complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", prefix));
                 complete.extend(pre.clone());
                 complete.push(format!(
-                    "{leg} launch --no-wine --wrapper \"{}\" run {}",
+                    "{leg} launch --skip-version-check --no-wine --wrapper \"\\\"{}\\\" run\" {}",
                     runner,
                     id
                 ));
             }
             complete.extend(post.clone());
-            complete.push(debug.replace('>', ">>"));
+            complete.push(if had_pre_step {
+                debug.replace('>', ">>")
+            } else {
+                debug
+            });
         }
         "steam" => {
             complete.extend(pre.clone());
@@ -732,6 +744,57 @@ mod tests {
         let cmd = build(&l, &paths());
         assert!(cmd.contains("GAMEID=\"Sugar\""));
         assert!(cmd.contains("STORE=\"egs\""));
+    }
+
+    #[test]
+    fn legendary_empty_prefix_uses_safe_defaults_and_skips_blocking_update() {
+        let p = paths();
+
+        let mut umu_info = LauncherInfo::new("legendary");
+        umu_info.id = Some("e7d92786abe54fae9319c1ddb94ae271".into());
+        umu_info.runner_type = Some("umu".into());
+        let umu_cmd = build(
+            &Launcher {
+                name: "Cris Tales".into(),
+                info: umu_info,
+                settings: vec![],
+            },
+            &p,
+        );
+        assert!(!umu_cmd.contains("WINEPREFIX=\"\""));
+        assert!(umu_cmd.contains(&format!("WINEPREFIX=\"{}\"", p.proton().display())));
+        assert!(!umu_cmd.contains("update -y --update-only"));
+        assert!(umu_cmd.contains("launch --skip-version-check --no-wine --wrapper"));
+
+        let mut proton_info = LauncherInfo::new("legendary");
+        proton_info.id = Some("Sugar".into());
+        proton_info.runner_type = Some("proton".into());
+        proton_info.runner = Some("/compat/Proton-GE/proton".into());
+        let proton_cmd = build(
+            &Launcher {
+                name: "Rocket League".into(),
+                info: proton_info,
+                settings: vec![],
+            },
+            &p,
+        );
+        assert!(proton_cmd.contains(&format!("STEAM_COMPAT_DATA_PATH=\"{}\"", p.proton().display())));
+        assert!(proton_cmd.contains("--wrapper \"\\\"/compat/Proton-GE/proton\\\" run\" Sugar"));
+
+        let mut wine_info = LauncherInfo::new("legendary");
+        wine_info.id = Some("Sugar".into());
+        wine_info.runner_type = Some("wine".into());
+        wine_info.runner = Some("/usr/bin/wine".into());
+        let wine_cmd = build(
+            &Launcher {
+                name: "Rocket League".into(),
+                info: wine_info,
+                settings: vec![],
+            },
+            &p,
+        );
+        assert!(!wine_cmd.contains("--wine-prefix \"\""));
+        assert!(wine_cmd.contains("launch --skip-version-check --wine \"/usr/bin/wine\" Sugar"));
     }
 
     #[test]
