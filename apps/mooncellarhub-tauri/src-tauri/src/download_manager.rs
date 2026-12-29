@@ -5,13 +5,15 @@
 //! (percent, bytes, speed, ETA, connections) to the frontend via
 //! `mooncellarhub-downloads` events, and supports cancellation.
 
+use mooncellarhub_core::ddl;
 use mooncellarhub_core::http;
+use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
-use mooncellarhub_core::shell;
+use mooncellarhub_core::{shell, HubPaths};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +61,7 @@ pub struct StartDownloadParams {
     pub torrent_handler: TorrentHandler,
     pub executable_hint: Option<String>,
     pub headers: BTreeMap<String, String>,
+    pub archive_password: Option<String>,
 }
 
 struct ActiveControl {
@@ -194,6 +197,7 @@ impl DownloadManager {
         let target_dir = params.target_dir;
         let hint = params.executable_hint;
         let headers = params.headers;
+        let archive_password = params.archive_password;
         let task_id = id.clone();
 
         std::thread::spawn(move || {
@@ -215,6 +219,7 @@ impl DownloadManager {
                     &uri,
                     &target_dir,
                     &headers,
+                    archive_password.as_deref(),
                     &cancelled,
                     &pid_slot,
                 )
@@ -473,21 +478,41 @@ fn run_http_download(
     uri: &str,
     dest_dir: &PathBuf,
     headers: &BTreeMap<String, String>,
+    archive_password: Option<&str>,
     cancelled: &Arc<AtomicBool>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
 ) -> Result<(), String> {
-    let filename = sources::infer_filename_from_url(uri);
+    let paths = HubPaths::detect();
+    let merged_headers = site_auth::merge_headers_for_url(&paths, uri, headers);
+    let resolved = ddl::resolve_ddl_url(uri, &merged_headers).map_err(|e| e.to_string())?;
+    let effective_uri = resolved.url;
+    let effective_headers = resolved.headers;
+    let filename = resolved
+        .filename_hint
+        .filter(|s| !s.trim().is_empty() && !s.contains(['/', '\\']))
+        .unwrap_or_else(|| sources::infer_filename_from_url(&effective_uri));
     let archive_path = dest_dir.join(&filename);
     let _ = app.emit(
         "mooncellarhub-log",
-        format!("Downloading {} -> {}", uri, archive_path.display()),
+        format!("Downloading {} -> {}", effective_uri, archive_path.display()),
     );
 
+    let config = http::format_curl_config(&effective_headers);
     let mut cmd = Command::new("curl");
-    cmd.args(["-L", "--fail", "--retry", "2", "--connect-timeout", "20"]);
-    http::apply_curl_headers(&mut cmd, headers);
-    cmd.args(["-o", &archive_path.to_string_lossy(), uri])
-    .stdin(Stdio::null())
+    cmd.args([
+        "-L",
+        "--fail",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "20",
+        "-K",
+        "-",
+        "-o",
+        &archive_path.to_string_lossy(),
+        &effective_uri,
+    ])
+    .stdin(Stdio::piped())
     .stdout(Stdio::null())
     .stderr(Stdio::piped());
     shell::clean_host_command(&mut cmd);
@@ -495,6 +520,9 @@ fn run_http_download(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to start curl: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
 
     if let Ok(mut slot) = pid_slot.lock() {
         *slot = Some(child.id());
@@ -578,7 +606,8 @@ fn run_http_download(
             "mooncellarhub-log",
             format!("Extracting {}", archive_path.display()),
         );
-        sources::extract_archive(&archive_path, dest_dir).map_err(|e| e.to_string())?;
+        sources::extract_archive_with_password(&archive_path, dest_dir, archive_password)
+            .map_err(|e| e.to_string())?;
     }
 
     Ok(())

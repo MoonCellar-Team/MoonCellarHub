@@ -508,6 +508,7 @@ pub async fn mooncellar_start_download(
             torrent_handler: cfg.torrent_handler,
             executable_hint,
             headers: headers.unwrap_or_default(),
+            archive_password: None,
         },
     )
 }

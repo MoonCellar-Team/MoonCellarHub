@@ -18,6 +18,9 @@ import type {
   DeviceTokenPoll,
   MoonCellarConfig,
   PrefixLists,
+  SiteAuthEntry,
+  SiteAuthStore,
+  SiteAuthTestResult,
   SourceKind,
   TorrentHandler,
   TrayStatus,
@@ -77,6 +80,134 @@ export function SettingsPage({
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
   const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file
+
+  const [siteAuth, setSiteAuth] = useState<SiteAuthStore>({ sites: {} });
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authDomain, setAuthDomain] = useState("f95zone.to");
+  const [authCookie, setAuthCookie] = useState("");
+  const [authUserAgent, setAuthUserAgent] = useState("");
+  const [authToken, setAuthToken] = useState("");
+  const [loginWindowOpenFor, setLoginWindowOpenFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    void invokeOrFallback<SiteAuthStore>("site_auth_get", {}, () => ({ sites: {} })).then(
+      setSiteAuth,
+    );
+  }, []);
+
+  const saveSiteAuth = async () => {
+    const dom = authDomain.trim();
+    if (!dom) return;
+    setAuthBusy(true);
+    try {
+      const entry: SiteAuthEntry = {
+        domain: dom,
+        enabled: true,
+        cookie: authCookie.trim(),
+        userAgent: authUserAgent.trim(),
+        authorization: authToken.trim(),
+      };
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_upsert",
+        { entry },
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      onNotify(t("siteAuth.title"), t("siteAuth.saved", { domain: dom }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const removeSiteAuth = async (domain: string) => {
+    setAuthBusy(true);
+    try {
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_remove",
+        { domain },
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      onNotify(t("siteAuth.title"), t("siteAuth.removed", { domain }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const testSiteAuth = async (domain: string) => {
+    setAuthBusy(true);
+    try {
+      const res = await invokeOrFallback<SiteAuthTestResult | null>(
+        "site_auth_test",
+        { domain },
+        () => null,
+      );
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_get",
+        {},
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      if (res) {
+        onNotify(`${t("siteAuth.title")} (${res.domain})`, res.message);
+      }
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const openLoginWindow = async (domain: string) => {
+    const dom = domain.trim();
+    if (!dom) return;
+    setAuthBusy(true);
+    try {
+      await invokeOrFallback("site_auth_open_login_window", { domain: dom }, () => null);
+      setLoginWindowOpenFor(dom);
+      onNotify(t("siteAuth.title"), t("siteAuth.windowOpened", { domain: dom }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const captureWindowCookies = async (domain: string) => {
+    const dom = domain.trim();
+    if (!dom) return;
+    setAuthBusy(true);
+    try {
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_capture_window_cookies",
+        { domain: dom },
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      setLoginWindowOpenFor(null);
+      const saved = updated.sites[dom.toLowerCase()];
+      if (saved) {
+        setAuthCookie(saved.cookie);
+      }
+      onNotify(t("siteAuth.title"), t("siteAuth.captured", { domain: dom }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const loadSiteIntoForm = (domain: string) => {
+    setAuthDomain(domain);
+    const existing = siteAuth.sites[domain];
+    setAuthCookie(existing?.cookie ?? "");
+    setAuthUserAgent(existing?.userAgent ?? "");
+    setAuthToken(existing?.authorization ?? "");
+  };
 
   const [execDraft, setExecDraft] = useState<Record<string, string>>(
     () => ({ ...defaultLauncherExecutables }),
@@ -666,6 +797,150 @@ export function SettingsPage({
                     onClick={() => void removeSource(src.id)}
                   >
                     {t("mc.removeSource")}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Box>
+
+      <Box>
+        <div className="mc-row mc-row--between">
+          <div>
+            <SectionTitle>{t("siteAuth.title")}</SectionTitle>
+            <p className="mc-caption">{t("siteAuth.caption")}</p>
+          </div>
+          <div className="mc-row">
+            <Button kind="ghost" onClick={() => loadSiteIntoForm("f95zone.to")}>
+              F95Zone
+            </Button>
+            <Button kind="ghost" onClick={() => loadSiteIntoForm("dl.rpdl.net")}>
+              RPDL
+            </Button>
+          </div>
+        </div>
+
+        <div className="mch-grid-2">
+          <div className="mch-field-col">
+            <span className="mch-field-label">Domain</span>
+            <Input
+              value={authDomain}
+              onChange={setAuthDomain}
+              placeholder={t("siteAuth.domainPlaceholder")}
+            />
+          </div>
+          <div className="mch-field-col">
+            <span className="mch-field-label">{t("siteAuth.userAgentLabel")}</span>
+            <Input
+              value={authUserAgent}
+              onChange={setAuthUserAgent}
+              placeholder={t("siteAuth.userAgentPlaceholder")}
+            />
+          </div>
+        </div>
+
+        <div className="mch-field-col">
+          <span className="mch-field-label">{t("siteAuth.cookieLabel")}</span>
+          <textarea
+            className="mc-input"
+            rows={3}
+            style={{ width: "100%", fontFamily: "monospace", fontSize: 12, resize: "vertical" }}
+            value={authCookie}
+            onChange={(e) => setAuthCookie(e.target.value)}
+            placeholder={t("siteAuth.cookiePlaceholder")}
+          />
+        </div>
+
+        <div className="mch-field-col">
+          <span className="mch-field-label">{t("siteAuth.authLabel")}</span>
+          <Input
+            value={authToken}
+            onChange={setAuthToken}
+            placeholder={t("siteAuth.authPlaceholder")}
+          />
+        </div>
+
+        <div className="mc-row">
+          <Button
+            kind="accent"
+            disabled={authBusy || !authDomain.trim()}
+            onClick={() => void saveSiteAuth()}
+          >
+            {t("siteAuth.save")}
+          </Button>
+          {isTauri && (
+            <>
+              <Button
+                kind="ghost"
+                disabled={authBusy || !authDomain.trim()}
+                onClick={() => void openLoginWindow(authDomain)}
+              >
+                {t("siteAuth.signInWindow")}
+              </Button>
+              {loginWindowOpenFor && (
+                <Button
+                  kind="accent"
+                  disabled={authBusy}
+                  onClick={() => void captureWindowCookies(loginWindowOpenFor)}
+                >
+                  {t("siteAuth.captureCookies")}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+
+        {Object.keys(siteAuth.sites).length === 0 ? (
+          <p className="mc-caption">{t("siteAuth.empty")}</p>
+        ) : (
+          <div className="mch-list">
+            {Object.values(siteAuth.sites).map((entry) => (
+              <div className="mch-list-row" key={entry.domain}>
+                <div className="mch-list-row__main">
+                  <span className="mch-list-row__title">
+                    {entry.domain}{" "}
+                    {entry.lastStatus && (
+                      <StatusBadge
+                        tone={
+                          entry.lastStatus === "ok"
+                            ? "positive"
+                            : entry.lastStatus === "search_only"
+                              ? "attention"
+                              : "negative"
+                        }
+                      >
+                        {entry.lastStatus}
+                      </StatusBadge>
+                    )}
+                  </span>
+                  <span className="mch-list-row__sub">
+                    {entry.cookie ? "Cookie set" : "No cookie"}
+                    {entry.userAgent ? " · Custom UA" : ""}
+                    {entry.authorization ? " · Token set" : ""}
+                  </span>
+                </div>
+                <div className="mc-row">
+                  <Button
+                    kind="ghost"
+                    disabled={authBusy}
+                    onClick={() => void testSiteAuth(entry.domain)}
+                  >
+                    {t("siteAuth.test")}
+                  </Button>
+                  <Button
+                    kind="ghost"
+                    disabled={authBusy}
+                    onClick={() => loadSiteIntoForm(entry.domain)}
+                  >
+                    {t("siteAuth.edit")}
+                  </Button>
+                  <Button
+                    kind="danger"
+                    disabled={authBusy}
+                    onClick={() => void removeSiteAuth(entry.domain)}
+                  >
+                    {t("siteAuth.remove")}
                   </Button>
                 </div>
               </div>

@@ -21,6 +21,9 @@ import type {
   LutrisImportOptions,
   LutrisImportPreview,
   LutrisSource,
+  WlibImportOptions,
+  WlibImportPreview,
+  WlibSource,
 } from "../types";
 
 export function ImportModal({
@@ -28,23 +31,27 @@ export function ImportModal({
   initialMode = 0,
   faugusSources,
   lutrisSources,
+  wlibSources,
   legacyHlu,
   busy,
   onClose,
   onImportFaugus,
   onImportLutris,
+  onImportWlib,
   onImportLegacy,
   onNotify,
 }: {
   open: boolean;
-  initialMode?: 0 | 1 | 2;
+  initialMode?: 0 | 1 | 2 | 3;
   faugusSources: FaugusSource[];
   lutrisSources: LutrisSource[];
+  wlibSources: WlibSource[];
   legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onClose: () => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLutris: (options: LutrisImportOptions) => Promise<void>;
+  onImportWlib: (options: WlibImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onNotify: (title: string, text: string) => void;
 }) {
@@ -87,8 +94,19 @@ export function ImportModal({
   const [legacyCatalog, setLegacyCatalog] = useState(true);
   const [legacyGenerateFiles, setLegacyGenerateFiles] = useState(true);
 
+  // wLib state
+  const [wlibDataDir, setWlibDataDir] = useState("");
+  const [wlibPreview, setWlibPreview] = useState<WlibImportPreview | null>(null);
+  const [wlibSelected, setWlibSelected] = useState<Record<number, boolean>>({});
+  const [wlibOverwrite, setWlibOverwrite] = useState(false);
+  const [wlibImportIcons, setWlibImportIcons] = useState(true);
+  const [wlibImportPlaytime, setWlibImportPlaytime] = useState(true);
+  const [wlibRegisterPrefixes, setWlibRegisterPrefixes] = useState(true);
+  const [wlibGenerateFiles, setWlibGenerateFiles] = useState(true);
+
   const [loadingFaugus, setLoadingFaugus] = useState(false);
   const [loadingLutris, setLoadingLutris] = useState(false);
+  const [loadingWlib, setLoadingWlib] = useState(false);
   const [loadingLegacy, setLoadingLegacy] = useState(false);
 
   const scanFaugus = async (dataDir: string, configDir: string | null) => {
@@ -145,6 +163,33 @@ export function ImportModal({
     }
   };
 
+  const scanWlib = async (dataDir: string) => {
+    if (!dataDir.trim()) return;
+    setLoadingWlib(true);
+    try {
+      const preview = await invokeOrFallback<WlibImportPreview | null>(
+        "wlib_preview_import",
+        { dataDir: dataDir.trim() },
+        () => null,
+      );
+      setWlibPreview(preview);
+      if (preview) {
+        const nextSel: Record<number, boolean> = {};
+        for (const g of preview.games) {
+          if (g.supported && !g.alreadyExists) {
+            nextSel[g.id] = true;
+          }
+        }
+        setWlibSelected(nextSel);
+      }
+    } catch (err) {
+      setWlibPreview(null);
+      onNotify(t("task.importWlib"), String(err));
+    } finally {
+      setLoadingWlib(false);
+    }
+  };
+
   const scanLegacy = async (sourceDir: string) => {
     if (!sourceDir.trim()) return;
     setLoadingLegacy(true);
@@ -196,6 +241,14 @@ export function ImportModal({
       scanLutris(nextLutrisData, nextLutrisCfg);
     }
 
+    const nextWlibData = wlibDataDir || wlibSources[0]?.dataDir || "";
+    if (nextWlibData) {
+      if (!wlibDataDir) {
+        setWlibDataDir(nextWlibData);
+      }
+      scanWlib(nextWlibData);
+    }
+
     const nextLegacyDir =
       legacyDir && legacyDir !== "~/.local/share/Hist"
         ? legacyDir
@@ -221,6 +274,10 @@ export function ImportModal({
   );
   const selectedLutrisIds = visibleLutrisGames
     .filter((g) => g.supported && lutrisSelected[g.id])
+    .map((g) => g.id);
+
+  const selectedWlibIds = (wlibPreview?.games ?? [])
+    .filter((g) => g.supported && wlibSelected[g.id])
     .map((g) => g.id);
 
   const selectedLegacyNames = (legacyPreview?.launchers ?? [])
@@ -310,6 +367,30 @@ export function ImportModal({
           {t("common.close")}
         </Button>
       </>
+    ) : mode === 3 && wlibPreview ? (
+      <>
+        <Button
+          kind="accent"
+          disabled={busy || loadingWlib || selectedWlibIds.length === 0}
+          onClick={async () => {
+            await onImportWlib({
+              dataDir: wlibPreview.dataDir,
+              selectedIds: selectedWlibIds,
+              overwrite: wlibOverwrite,
+              importIcons: wlibImportIcons,
+              importPlaytime: wlibImportPlaytime,
+              registerPrefixes: wlibRegisterPrefixes,
+              generateFiles: wlibGenerateFiles,
+            });
+            onClose();
+          }}
+        >
+          {t("import.wlibTab")} ({selectedWlibIds.length})
+        </Button>
+        <Button kind="ghost" onClick={onClose}>
+          {t("common.close")}
+        </Button>
+      </>
     ) : (
       <Button kind="ghost" onClick={onClose}>
         {t("common.close")}
@@ -319,7 +400,12 @@ export function ImportModal({
   return (
     <Modal open={open} title={t("import.title")} size="wide" footer={footer} onClose={onClose}>
       <Segmented
-        items={[t("import.tabFaugus"), t("import.tabLutris"), t("import.tabLegacy")]}
+        items={[
+          t("import.tabFaugus"),
+          t("import.tabLutris"),
+          t("import.tabLegacy"),
+          t("import.wlibTab"),
+        ]}
         current={mode}
         onChange={setMode}
       />
@@ -722,6 +808,145 @@ export function ImportModal({
                   onChange={setLegacyGenerateFiles}
                 />
               </div>
+            </>
+          )}
+        </>
+      )}
+
+      {mode === 3 && (
+        <>
+          <p className="mc-caption">{t("import.wlibHint")}</p>
+
+          {wlibSources.length > 0 && (
+            <div className="mc-row">
+              {wlibSources.map((src) => (
+                <Button
+                  key={src.dataDir}
+                  kind={wlibDataDir === src.dataDir ? "accent" : "default"}
+                  onClick={() => {
+                    setWlibDataDir(src.dataDir);
+                    scanWlib(src.dataDir);
+                  }}
+                  disabled={loadingWlib || busy}
+                >
+                  {src.label} ({src.installedCount})
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div className="mc-row">
+            <Input
+              value={wlibDataDir}
+              onChange={setWlibDataDir}
+              placeholder={t("import.wlibDir")}
+            />
+            <Button
+              kind="ghost"
+              onClick={() => void scanWlib(wlibDataDir)}
+              disabled={loadingWlib || busy || !wlibDataDir.trim()}
+            >
+              {loadingWlib ? t("common.scanning") : t("common.scan")}
+            </Button>
+          </div>
+
+          {wlibPreview && (
+            <>
+              {wlibPreview.games.length === 0 ? (
+                <p className="mc-caption">{t("import.wlibNoGames")}</p>
+              ) : (
+                <>
+                  <div className="mc-row mc-row--between">
+                    <SectionTitle>
+                      {selectedWlibIds.length} / {wlibPreview.games.length}
+                    </SectionTitle>
+                    <div className="mc-row">
+                      <Button
+                        kind="ghost"
+                        onClick={() => {
+                          const all: Record<number, boolean> = {};
+                          for (const g of wlibPreview.games) {
+                            if (g.supported) all[g.id] = true;
+                          }
+                          setWlibSelected(all);
+                        }}
+                      >
+                        {t("common.selectAll")}
+                      </Button>
+                      <Button kind="ghost" onClick={() => setWlibSelected({})}>
+                        {t("common.clearAll")}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <Scrollbar maxHeight={220} contentClassName="mch-list">
+                    {wlibPreview.games.map((g) => (
+                      <div key={g.id} className="mch-list-row">
+                        <div className="mch-list-row__main">
+                          {g.supported ? (
+                            <ToggleSwitch
+                              label={g.title}
+                              checked={Boolean(wlibSelected[g.id])}
+                              onChange={(checked) =>
+                                setWlibSelected((prev) => ({ ...prev, [g.id]: checked }))
+                              }
+                            />
+                          ) : (
+                            <span className="mch-list-row__title">{g.title}</span>
+                          )}
+                          <span className="mch-list-row__sub">
+                            {g.engine ? `${g.engine} · ` : ""}
+                            {g.exec}
+                          </span>
+                        </div>
+                        <div className="mc-row">
+                          <StatusBadge tone={g.supported ? "accent" : "negative"}>
+                            {g.resolvedType}
+                          </StatusBadge>
+                          {(g.sandboxEnabled || g.blockNetwork) && (
+                            <StatusBadge tone="attention">
+                              {t("import.wlibSandboxWarn")}
+                            </StatusBadge>
+                          )}
+                          {g.alreadyExists && (
+                            <StatusBadge tone="attention">
+                              {t("common.alreadyExists")}
+                            </StatusBadge>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </Scrollbar>
+
+                  <div className="mch-grid-2">
+                    <ToggleSwitch
+                      label={t("import.importIcons")}
+                      checked={wlibImportIcons}
+                      onChange={setWlibImportIcons}
+                    />
+                    <ToggleSwitch
+                      label={t("import.importPlaytime")}
+                      checked={wlibImportPlaytime}
+                      onChange={setWlibImportPlaytime}
+                    />
+                    <ToggleSwitch
+                      label={t("import.registerPrefixes")}
+                      checked={wlibRegisterPrefixes}
+                      onChange={setWlibRegisterPrefixes}
+                    />
+                    <ToggleSwitch
+                      label={t("import.overwrite")}
+                      checked={wlibOverwrite}
+                      onChange={setWlibOverwrite}
+                    />
+                    <ToggleSwitch
+                      label={t("import.generateFiles")}
+                      checked={wlibGenerateFiles}
+                      onChange={setWlibGenerateFiles}
+                    />
+                  </div>
+                </>
+              )}
             </>
           )}
         </>

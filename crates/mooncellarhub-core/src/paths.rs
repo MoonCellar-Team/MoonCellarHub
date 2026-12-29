@@ -92,8 +92,16 @@ impl HubPaths {
         self.root.join("mooncellar.json")
     }
 
+    pub fn site_auth_file(&self) -> PathBuf {
+        self.root.join("site-auth.json")
+    }
+
     pub fn sources_cache_dir(&self) -> PathBuf {
         self.root.join("Cache").join("sources")
+    }
+
+    pub fn providers_cache_dir(&self) -> PathBuf {
+        self.root.join("Cache").join("providers")
     }
 
     pub fn downloads_dir(&self) -> PathBuf {

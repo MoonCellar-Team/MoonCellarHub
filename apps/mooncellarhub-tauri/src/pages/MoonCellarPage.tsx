@@ -18,12 +18,15 @@ import {
   Modal,
   ProgressBar,
   SectionTitle,
+  Segmented,
   Select,
   StatusBadge,
 } from "../mooncellar-ui";
 import type {
   ArtworkSyncResult,
   DownloadTask,
+  F95SearchItem,
+  F95ThreadBuilds,
   Launcher,
   MatchedRelease,
   MoonCellarConfig,
@@ -32,6 +35,7 @@ import type {
   MoonCellarSearchResult,
   MoonCellarUserLibrary,
   MoonCellarUserRating,
+  RpdlTorrent,
 } from "../types";
 
 type CatalogTab = "all" | "playing" | "wishlist" | "backlog";
@@ -108,6 +112,25 @@ export function MoonCellarPage({
   const [selected, setSelected] = useState<MoonCellarGame | null>(null);
   const [releases, setReleases] = useState<MatchedRelease[]>([]);
   const [matchingLoading, setMatchingLoading] = useState(false);
+
+  const [releaseTab, setReleaseTab] = useState(0); // 0 = JSON sources, 1 = F95Zone, 2 = RPDL
+  const [f95Loading, setF95Loading] = useState(false);
+  const [f95Results, setF95Results] = useState<F95SearchItem[]>([]);
+  const [f95Searched, setF95Searched] = useState(false);
+  const [f95BuildsLoading, setF95BuildsLoading] = useState<number | null>(null);
+  const [f95BuildsByThread, setF95BuildsByThread] = useState<Record<number, F95ThreadBuilds>>({});
+  const [rpdlLoading, setRpdlLoading] = useState(false);
+  const [rpdlResults, setRpdlResults] = useState<RpdlTorrent[]>([]);
+  const [rpdlSearched, setRpdlSearched] = useState(false);
+
+  useEffect(() => {
+    setReleaseTab(0);
+    setF95Results([]);
+    setF95Searched(false);
+    setF95BuildsByThread({});
+    setRpdlResults([]);
+    setRpdlSearched(false);
+  }, [selected?.id]);
 
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -397,6 +420,130 @@ export function MoonCellarPage({
     } finally {
       setStartingDownload(false);
     }
+  };
+
+  const searchF95ForSelected = async (refresh = false) => {
+    if (!selected) return;
+    setF95Loading(true);
+    try {
+      const items = await invokeOrFallback<F95SearchItem[]>(
+        "f95_search",
+        { query: selected.name, refresh },
+        () => [],
+      );
+      setF95Results(items);
+      setF95Searched(true);
+    } catch (err) {
+      onNotify(t("f95.tab"), String(err));
+    } finally {
+      setF95Loading(false);
+    }
+  };
+
+  const loadF95ThreadBuilds = async (threadId: number) => {
+    setF95BuildsLoading(threadId);
+    try {
+      const builds = await invokeOrFallback<F95ThreadBuilds | null>(
+        "f95_thread_builds",
+        { threadUrlOrId: String(threadId) },
+        () => null,
+      );
+      if (builds) {
+        setF95BuildsByThread((prev) => ({ ...prev, [threadId]: builds }));
+      }
+    } catch (err) {
+      onNotify(t("f95.tab"), String(err));
+    } finally {
+      setF95BuildsLoading(null);
+    }
+  };
+
+  const startF95Download = async (
+    mirrorUrl: string,
+    releaseTitle: string,
+    archivePassword?: string | null,
+  ) => {
+    if (!selected) return;
+    setStartingDownload(true);
+    try {
+      const task = await invokeOrFallback<DownloadTask | null>(
+        "f95_start_download",
+        {
+          gameId: selected.id,
+          gameSlug: selected.slug,
+          gameName: selected.name,
+          gameCover: selected.cover ?? null,
+          releaseTitle,
+          mirrorUrl,
+          archivePassword: archivePassword ?? null,
+          destDir: customInstallDir.trim() || null,
+        },
+        () => null,
+      );
+      if (task) {
+        setActiveTaskId(task.id);
+        onNotify(t("f95.tab"), t("downloads.started", { name: selected.name }));
+      }
+    } catch (err) {
+      onNotify(t("f95.tab"), String(err));
+    } finally {
+      setStartingDownload(false);
+    }
+  };
+
+  const searchRpdlForSelected = async (refresh = false) => {
+    if (!selected) return;
+    setRpdlLoading(true);
+    try {
+      const items = await invokeOrFallback<RpdlTorrent[]>(
+        "rpdl_search",
+        { query: selected.name, refresh },
+        () => [],
+      );
+      setRpdlResults(items);
+      setRpdlSearched(true);
+    } catch (err) {
+      onNotify(t("rpdl.tab"), String(err));
+    } finally {
+      setRpdlLoading(false);
+    }
+  };
+
+  const startRpdlDownload = async (torrent: RpdlTorrent) => {
+    if (!selected) return;
+    setStartingDownload(true);
+    try {
+      const task = await invokeOrFallback<DownloadTask | null>(
+        "rpdl_start_download",
+        {
+          gameId: selected.id,
+          gameSlug: selected.slug,
+          gameName: selected.name,
+          gameCover: selected.cover ?? null,
+          releaseTitle: torrent.title,
+          torrentId: torrent.id,
+          destDir: customInstallDir.trim() || null,
+        },
+        () => null,
+      );
+      if (task) {
+        setActiveTaskId(task.id);
+        onNotify(
+          t("rpdl.tab"),
+          task.status === "handedOff"
+            ? t("mc.downloadHandedOff")
+            : t("downloads.started", { name: selected.name }),
+        );
+      }
+    } catch (err) {
+      onNotify(t("rpdl.tab"), String(err));
+    } finally {
+      setStartingDownload(false);
+    }
+  };
+
+  const openExternal = async (url: string) => {
+    await invokeOrFallback("open_external_url", { url }, () => null);
   };
 
   const rescanCurrentTask = async () => {
@@ -848,54 +995,238 @@ export function MoonCellarPage({
               />
             </div>
 
-            <SectionTitle>{t("mc.releasesTitle")}</SectionTitle>
-            {matchingLoading ? (
-              <p className="mc-caption">{t("shell.busy")}</p>
-            ) : releases.length === 0 ? (
-              <p className="mc-caption">{t("mc.noReleasesMatched")}</p>
-            ) : (
-              <div className="mch-list" style={{ maxHeight: 240, overflow: "auto" }}>
-                {releases.map((item, idx) => (
-                  <div className="mch-list-row" key={`${item.sourceId}-${idx}`}>
-                    <div className="mch-list-row__main">
-                      <span className="mch-list-row__title">{item.release.title}</span>
-                      <span className="mch-list-row__sub">
-                        {item.sourceName}
-                        {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
-                        {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
-                      </span>
+            <div className="mc-row mc-row--between">
+              <SectionTitle>{t("mc.releasesTitle")}</SectionTitle>
+              <Segmented
+                items={[t("mc.sourcesTitle"), t("f95.tab"), t("rpdl.tab")]}
+                current={releaseTab}
+                onChange={(idx) => {
+                  setReleaseTab(idx);
+                  if (idx === 1 && !f95Searched && !f95Loading) {
+                    void searchF95ForSelected(false);
+                  } else if (idx === 2 && !rpdlSearched && !rpdlLoading) {
+                    void searchRpdlForSelected(false);
+                  }
+                }}
+              />
+            </div>
+
+            {releaseTab === 0 && (
+              matchingLoading ? (
+                <p className="mc-caption">{t("shell.busy")}</p>
+              ) : releases.length === 0 ? (
+                <p className="mc-caption">{t("mc.noReleasesMatched")}</p>
+              ) : (
+                <div className="mch-list" style={{ maxHeight: 240, overflow: "auto" }}>
+                  {releases.map((item, idx) => (
+                    <div className="mch-list-row" key={`${item.sourceId}-${idx}`}>
+                      <div className="mch-list-row__main">
+                        <span className="mch-list-row__title">{item.release.title}</span>
+                        <span className="mch-list-row__sub">
+                          {item.sourceName}
+                          {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
+                          {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
+                        </span>
+                      </div>
+                      <div className="mc-row">
+                        {item.release.uris.slice(0, 2).map((uri, uIdx) => {
+                          const isMagnet =
+                            uri.toLowerCase().startsWith("magnet:") ||
+                            uri.toLowerCase().includes(".torrent");
+                          const activeForGame =
+                            currentTask !== null && isActiveDownload(currentTask);
+                          return (
+                            <Button
+                              key={uIdx}
+                              kind="accent"
+                              disabled={startingDownload || activeForGame || busy}
+                              onClick={() =>
+                                void startDownload(
+                                  uri,
+                                  item.release.title,
+                                  item.release.executableHint,
+                                  item.headers ?? item.release.headers,
+                                )
+                              }
+                            >
+                              {activeForGame
+                                ? t("mc.downloading")
+                                : `${t("mc.downloadAndInstall")} (${isMagnet ? "Torrent" : "HTTP"})`}
+                            </Button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="mc-row">
-                      {item.release.uris.slice(0, 2).map((uri, uIdx) => {
-                        const isMagnet =
-                          uri.toLowerCase().startsWith("magnet:") ||
-                          uri.toLowerCase().includes(".torrent");
-                        const activeForGame =
-                          currentTask !== null && isActiveDownload(currentTask);
-                        return (
+                  ))}
+                </div>
+              )
+            )}
+
+            {releaseTab === 1 && (
+              <>
+                <div className="mc-row">
+                  <Button
+                    kind="ghost"
+                    disabled={f95Loading || busy}
+                    onClick={() => void searchF95ForSelected(true)}
+                  >
+                    {f95Loading ? t("shell.busy") : t("f95.search")}
+                  </Button>
+                </div>
+                {f95Loading ? (
+                  <p className="mc-caption">{t("shell.busy")}</p>
+                ) : f95Results.length === 0 ? (
+                  <p className="mc-caption">{t("f95.noResults")}</p>
+                ) : (
+                  <div className="mch-list" style={{ maxHeight: 280, overflow: "auto" }}>
+                    {f95Results.map((item) => {
+                      const threadBuilds = f95BuildsByThread[item.threadId];
+                      const activeForGame =
+                        currentTask !== null && isActiveDownload(currentTask);
+                      return (
+                        <div
+                          key={item.threadId}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                            padding: "8px 0",
+                            borderBottom: "1px solid var(--mc-border, rgba(255,255,255,0.08))",
+                          }}
+                        >
+                          <div className="mch-list-row" style={{ borderBottom: "none", padding: 0 }}>
+                            <div className="mch-list-row__main">
+                              <span className="mch-list-row__title">
+                                {item.title}
+                                {item.version ? ` [${item.version}]` : ""}
+                              </span>
+                              <span className="mch-list-row__sub">
+                                {item.creator ? `${item.creator} · ` : ""}
+                                {item.rating ? `★ ${item.rating.toFixed(1)} · ` : ""}
+                                #{item.threadId}
+                              </span>
+                            </div>
+                            <div className="mc-row">
+                              <Button
+                                kind="ghost"
+                                onClick={() => void openExternal(item.url)}
+                              >
+                                {t("f95.openBrowser")}
+                              </Button>
+                              <Button
+                                kind="accent"
+                                disabled={f95BuildsLoading === item.threadId || busy}
+                                onClick={() => void loadF95ThreadBuilds(item.threadId)}
+                              >
+                                {f95BuildsLoading === item.threadId
+                                  ? t("shell.busy")
+                                  : t("f95.loadMirrors")}
+                              </Button>
+                            </div>
+                          </div>
+
+                          {threadBuilds && (
+                            <div style={{ paddingLeft: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+                              {!threadBuilds.signedIn && (
+                                <StatusBadge tone="negative">{t("f95.notSignedIn")}</StatusBadge>
+                              )}
+                              {threadBuilds.archivePassword && (
+                                <StatusBadge tone="attention">
+                                  {t("f95.password", { password: threadBuilds.archivePassword })}
+                                </StatusBadge>
+                              )}
+                              {threadBuilds.builds.map((b, bIdx) => (
+                                <div key={bIdx} className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 6 }}>
+                                  <span className="mc-caption">
+                                    <strong>{b.label}</strong> ({b.platform} / {b.kind})
+                                  </span>
+                                  <div className="mc-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                                    {b.mirrors.map((m, mIdx) =>
+                                      m.inAppSupported ? (
+                                        <Button
+                                          key={mIdx}
+                                          kind="accent"
+                                          disabled={startingDownload || activeForGame || busy}
+                                          onClick={() =>
+                                            void startF95Download(
+                                              m.url,
+                                              `${item.title} (${b.label})`,
+                                              threadBuilds.archivePassword,
+                                            )
+                                          }
+                                        >
+                                          {t("f95.download")} ({m.label})
+                                        </Button>
+                                      ) : (
+                                        <Button
+                                          key={mIdx}
+                                          kind="ghost"
+                                          onClick={() => void openExternal(m.url)}
+                                        >
+                                          {m.label}
+                                        </Button>
+                                      ),
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            {releaseTab === 2 && (
+              <>
+                <div className="mc-row">
+                  <Button
+                    kind="ghost"
+                    disabled={rpdlLoading || busy}
+                    onClick={() => void searchRpdlForSelected(true)}
+                  >
+                    {rpdlLoading ? t("shell.busy") : t("rpdl.search")}
+                  </Button>
+                </div>
+                {rpdlLoading ? (
+                  <p className="mc-caption">{t("shell.busy")}</p>
+                ) : rpdlResults.length === 0 ? (
+                  <p className="mc-caption">{t("rpdl.noResults")}</p>
+                ) : (
+                  <div className="mch-list" style={{ maxHeight: 260, overflow: "auto" }}>
+                    {rpdlResults.map((tor) => {
+                      const activeForGame =
+                        currentTask !== null && isActiveDownload(currentTask);
+                      return (
+                        <div className="mch-list-row" key={tor.id}>
+                          <div className="mch-list-row__main">
+                            <span className="mch-list-row__title">{tor.title}</span>
+                            <span className="mch-list-row__sub">
+                              {tor.sizeBytes ? formatBytes(tor.sizeBytes) : ""}
+                              {tor.seeders !== null && tor.seeders !== undefined
+                                ? ` · S:${tor.seeders}`
+                                : ""}
+                              {tor.leechers !== null && tor.leechers !== undefined
+                                ? ` / L:${tor.leechers}`
+                                : ""}
+                            </span>
+                          </div>
                           <Button
-                            key={uIdx}
                             kind="accent"
                             disabled={startingDownload || activeForGame || busy}
-                            onClick={() =>
-                              void startDownload(
-                                uri,
-                                item.release.title,
-                                item.release.executableHint,
-                                item.headers ?? item.release.headers,
-                              )
-                            }
+                            onClick={() => void startRpdlDownload(tor)}
                           >
-                            {activeForGame
-                              ? t("mc.downloading")
-                              : `${t("mc.downloadAndInstall")} (${isMagnet ? "Torrent" : "HTTP"})`}
+                            {t("rpdl.downloadTorrent")}
                           </Button>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
+                )}
+              </>
             )}
 
             {currentTask && (

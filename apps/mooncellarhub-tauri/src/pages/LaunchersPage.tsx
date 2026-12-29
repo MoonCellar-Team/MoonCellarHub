@@ -24,6 +24,8 @@ import type {
   LutrisSource,
   RunningLauncher,
   SteamAccount,
+  WlibImportOptions,
+  WlibSource,
 } from "../types";
 
 type LaunchersViewMode = "list" | "posters" | "banners";
@@ -154,6 +156,7 @@ export function LaunchersPage({
   steamAccounts,
   faugusSources,
   lutrisSources,
+  wlibSources,
   legacyHlu,
   busy,
   onCreate,
@@ -165,6 +168,7 @@ export function LaunchersPage({
   onDelete,
   onImportFaugus,
   onImportLutris,
+  onImportWlib,
   onImportLegacy,
   onArtworkUpdated,
   onCopy,
@@ -179,6 +183,7 @@ export function LaunchersPage({
   steamAccounts: SteamAccount[];
   faugusSources: FaugusSource[];
   lutrisSources: LutrisSource[];
+  wlibSources: WlibSource[];
   legacyHlu: LegacyHluSource | null;
   busy: boolean;
   onCreate: () => void;
@@ -190,6 +195,7 @@ export function LaunchersPage({
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLutris: (options: LutrisImportOptions) => Promise<void>;
+  onImportWlib: (options: WlibImportOptions) => Promise<void>;
   onImportLegacy: (options: LegacyImportOptions) => Promise<void>;
   onArtworkUpdated: (
     name: string,
@@ -837,11 +843,13 @@ export function LaunchersPage({
         initialMode={importMode}
         faugusSources={faugusSources}
         lutrisSources={lutrisSources}
+        wlibSources={wlibSources}
         legacyHlu={legacyHlu}
         busy={busy}
         onClose={() => setImportOpen(false)}
         onImportFaugus={onImportFaugus}
         onImportLutris={onImportLutris}
+        onImportWlib={onImportWlib}
         onImportLegacy={onImportLegacy}
         onNotify={onNotify}
       />

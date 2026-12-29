@@ -8,12 +8,214 @@ use crate::Reporter;
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 pub const DEFAULT_UA: &str = "MoonCellarHub/0.1";
 const UA: &str = DEFAULT_UA;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+    pub final_url: String,
+}
+
+fn escape_curl_config_value(val: &str) -> String {
+    let mut out = String::with_capacity(val.len() + 2);
+    out.push('"');
+    for ch in val.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => {}
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Formats `User-Agent` and custom headers for `curl -K -` (stdin config),
+/// preventing `Cookie` and `Authorization` values from appearing in `/proc/<pid>/cmdline`.
+pub fn format_curl_config(headers: &BTreeMap<String, String>) -> String {
+    let mut lines = Vec::new();
+    let mut custom_ua: Option<&str> = None;
+    for (key, value) in headers {
+        let k = key.trim();
+        let v = value.trim();
+        if k.is_empty() || v.is_empty() || k.contains(['\r', '\n']) || v.contains(['\r', '\n']) {
+            continue;
+        }
+        if k.eq_ignore_ascii_case("user-agent") {
+            custom_ua = Some(v);
+        } else {
+            lines.push(format!(
+                "header = {}",
+                escape_curl_config_value(&format!("{}: {}", k, v))
+            ));
+        }
+    }
+    lines.push(format!(
+        "user-agent = {}",
+        escape_curl_config_value(custom_ua.unwrap_or(DEFAULT_UA))
+    ));
+    lines.join("\n") + "\n"
+}
+
+/// Executes an HTTP request using `curl -K -` so sensitive headers (`Cookie`, `Authorization`)
+/// stay off the command line. Does NOT treat non-2xx HTTP statuses as process errors; callers
+/// inspect `HttpResponse.status`.
+pub fn request_with_map(
+    method: &str,
+    url: &str,
+    raw_body: Option<(&str, &str)>,
+    headers: &BTreeMap<String, String>,
+    timeout_secs: u64,
+    follow_redirects: bool,
+) -> Result<HttpResponse> {
+    let mut cmd = Command::new("curl");
+    let timeout = timeout_secs.max(1).to_string();
+    cmd.args(["-sS", "--max-time", &timeout, "-X", method]);
+    if follow_redirects {
+        cmd.arg("-L");
+    }
+    cmd.args(["-K", "-"]);
+
+    let mut config = format_curl_config(headers);
+    if let Some((content_type, payload)) = raw_body {
+        config.push_str(&format!(
+            "header = {}\n",
+            escape_curl_config_value(&format!("Content-Type: {}", content_type))
+        ));
+        cmd.args(["--data-raw", payload]);
+    }
+
+    const SENTINEL: &str = "\n__MCH_HTTP_META__\n";
+    cmd.args([
+        "-w",
+        &format!("{}%{{http_code}}\n%{{url_effective}}", SENTINEL),
+        url,
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|err| anyhow::anyhow!("curl failed for {}: {}", url, err))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr
+            .trim()
+            .lines()
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("exit status {}", out.status));
+        bail!("request failed for {}: {}", url, detail);
+    }
+
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (body, meta) = raw
+        .rsplit_once(SENTINEL)
+        .ok_or_else(|| anyhow::anyhow!("unexpected curl response format for {}", url))?;
+    let mut meta_lines = meta.lines();
+    let status = meta_lines
+        .next()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+    let final_url = meta_lines.next().unwrap_or(url).trim().to_string();
+
+    Ok(HttpResponse {
+        status,
+        body: body.to_string(),
+        final_url,
+    })
+}
+
+/// Executes an HTTP GET returning `(status_code, raw_bytes)` using `curl -K -`.
+pub fn request_bytes_with_map(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    timeout_secs: u64,
+    follow_redirects: bool,
+) -> Result<(u16, Vec<u8>)> {
+    let mut cmd = Command::new("curl");
+    let timeout = timeout_secs.max(1).to_string();
+    cmd.args(["-sS", "--max-time", &timeout]);
+    if follow_redirects {
+        cmd.arg("-L");
+    }
+    cmd.args(["-K", "-"]);
+
+    let config = format_curl_config(headers);
+    const SENTINEL: &[u8] = b"\n__MCH_STATUS__:";
+    cmd.args(["-w", "\n__MCH_STATUS__:%{http_code}", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|err| anyhow::anyhow!("curl failed for {}: {}", url, err))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr
+            .trim()
+            .lines()
+            .last()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("exit status {}", out.status));
+        bail!("request failed for {}: {}", url, detail);
+    }
+
+    let bytes = out.stdout;
+    let pos = bytes
+        .windows(SENTINEL.len())
+        .rposition(|w| w == SENTINEL)
+        .ok_or_else(|| anyhow::anyhow!("unexpected curl response format for {}", url))?;
+    let status_bytes = &bytes[pos + SENTINEL.len()..];
+    let status = std::str::from_utf8(status_bytes)
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+    Ok((status, bytes[..pos].to_vec()))
+}
+
+/// GET returning body text with custom headers (using stdin curl config). Fails on HTTP >= 400.
+pub fn get_text_with_headers(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    timeout_secs: u64,
+) -> Result<String> {
+    let resp = request_with_map("GET", url, None, headers, timeout_secs, true)?;
+    if resp.status >= 400 || resp.status == 0 {
+        bail!("HTTP {} for {}", resp.status, url);
+    }
+    Ok(resp.body)
+}
 
 /// Appends User-Agent (`-A`, defaulting to `DEFAULT_UA`) and any custom `-H` headers to `curl`.
 pub fn apply_curl_headers(cmd: &mut Command, headers: &BTreeMap<String, String>) {

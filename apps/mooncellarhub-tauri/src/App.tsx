@@ -119,6 +119,7 @@ const EMPTY_STATE: AppState = {
   },
   faugusSources: [],
   lutrisSources: [],
+  wlibSources: [],
   legacyHlu: null,
   steamAccounts: [],
 };
@@ -792,6 +793,7 @@ export function App() {
           steamAccounts={state.steamAccounts}
           faugusSources={state.faugusSources}
           lutrisSources={state.lutrisSources}
+          wlibSources={state.wlibSources}
           legacyHlu={state.legacyHlu}
           busy={busy}
           onCreate={() => {
@@ -818,6 +820,9 @@ export function App() {
           }}
           onImportLutris={async (options) => {
             await runTask(t("task.importLutris"), "lutris_import_games", { options });
+          }}
+          onImportWlib={async (options) => {
+            await runTask(t("task.importWlib"), "wlib_import_games", { options });
           }}
           onImportLegacy={async (options) => {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });

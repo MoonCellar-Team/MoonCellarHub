@@ -2,6 +2,7 @@ mod download_manager;
 mod gamepad;
 mod mooncellar_cmd;
 mod process_manager;
+mod providers_cmd;
 mod tray;
 mod window_state;
 
@@ -12,7 +13,8 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, sgdb, shell, steam_shortcuts, store, umu, update, wine, HubPaths, Reporter,
+    packages, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import, HubPaths,
+    Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -161,6 +163,7 @@ struct AppStateDto {
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
     lutris_sources: Vec<lutris_import::LutrisSource>,
+    wlib_sources: Vec<wlib_import::WlibSource>,
     legacy_hlu: Option<legacy_import::LegacyHluSource>,
     steam_accounts: Vec<steam_shortcuts::SteamAccount>,
 }
@@ -407,6 +410,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let lutris_sources = lutris_import::detect_installations(&paths);
+        let wlib_sources = wlib_import::detect_sources(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
         let steam_accounts = steam_shortcuts::list_steam_accounts(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
@@ -437,6 +441,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             umu: umu_status,
             faugus_sources,
             lutris_sources,
+            wlib_sources,
             legacy_hlu,
             steam_accounts,
         })
@@ -1857,6 +1862,56 @@ async fn faugus_import_games(
 }
 
 #[tauri::command]
+async fn wlib_preview_import(data_dir: String) -> Result<wlib_import::WlibImportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        wlib_import::preview_import(&paths, std::path::Path::new(&data_dir))
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn wlib_import_games(
+    app: AppHandle,
+    options: wlib_import::WlibImportOptions,
+) -> Result<String, String> {
+    let reporter_app = app.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app: reporter_app };
+        let report = wlib_import::import_wlib(&paths, &options, &reporter)
+            .map_err(|e| format!("{e:#}"))?;
+        let summary = if tray::is_ru() {
+            format!(
+                "Импорт из wLib: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        } else {
+            format!(
+                "wLib import: added {}, updated {}, skipped {}, icons {}, prefixes {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        };
+        Ok::<_, String>(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, load_launcher_names());
+    Ok(summary)
+}
+
+#[tauri::command]
 async fn lutris_preview_import(
     data_dir: String,
     config_dir: Option<String>,
@@ -2136,8 +2191,22 @@ pub fn run() {
             faugus_import_games,
             lutris_preview_import,
             lutris_import_games,
+            wlib_preview_import,
+            wlib_import_games,
             legacy_preview_import,
             legacy_import_hlu,
+            providers_cmd::site_auth_get,
+            providers_cmd::site_auth_upsert,
+            providers_cmd::site_auth_remove,
+            providers_cmd::site_auth_test,
+            providers_cmd::site_auth_open_login_window,
+            providers_cmd::site_auth_capture_window_cookies,
+            providers_cmd::f95_search,
+            providers_cmd::f95_thread_builds,
+            providers_cmd::f95_resolve_masked,
+            providers_cmd::f95_start_download,
+            providers_cmd::rpdl_search,
+            providers_cmd::rpdl_start_download,
             mooncellar_cmd::get_mooncellar_config,
             mooncellar_cmd::save_mooncellar_config,
             mooncellar_cmd::mooncellar_search_games,

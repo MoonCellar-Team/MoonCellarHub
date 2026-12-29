@@ -4,7 +4,9 @@
 //! terminal, a GUI or a test can all show progress.
 
 pub mod command;
+pub mod ddl;
 pub mod detect;
+pub mod f95;
 pub mod faugus_import;
 pub mod http;
 pub mod init;
@@ -16,15 +18,18 @@ pub mod model;
 pub mod mooncellar;
 pub mod packages;
 pub mod paths;
+pub mod rpdl;
 pub mod settings;
 pub mod sgdb;
 pub mod shell;
+pub mod site_auth;
 pub mod sources;
 pub mod steam_shortcuts;
 pub mod store;
 pub mod umu;
 pub mod update;
 pub mod wine;
+pub mod wlib_import;
 
 pub use paths::HubPaths;
 
