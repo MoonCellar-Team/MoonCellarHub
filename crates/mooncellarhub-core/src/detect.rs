@@ -283,6 +283,7 @@ fn flatpak_info_dir(paths: &HubPaths) -> Option<PathBuf> {
 
 pub fn scan_cores() -> Vec<RetroCore> {
     let paths = HubPaths::detect();
+    let cached_info_dir = crate::retroarch::cached_info_dir(&paths);
     let mut cores = Vec::new();
     for (core_dir, info_dir) in retroarch_core_dirs(&paths) {
         let Ok(entries) = std::fs::read_dir(&core_dir) else {
@@ -297,13 +298,16 @@ pub fn scan_cores() -> Vec<RetroCore> {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let info = info_dir.join(format!("{}.info", stem));
-            let name = std::fs::read_to_string(&info)
-                .ok()
+            let info_file = format!("{}.info", stem);
+            let info_text = std::fs::read_to_string(info_dir.join(&info_file))
+                .or_else(|_| std::fs::read_to_string(cached_info_dir.join(&info_file)))
+                .ok();
+            let name = info_text
                 .and_then(|text| {
                     text.lines()
                         .find_map(|line| line.strip_prefix("display_name = "))
-                        .map(|s| s.trim().to_string())
+                        .map(|s| s.trim().trim_matches('"').trim().to_string())
+                        .filter(|s| !s.is_empty())
                 })
                 .unwrap_or(stem);
             cores.push(RetroCore {

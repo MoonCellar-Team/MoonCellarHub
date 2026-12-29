@@ -2,6 +2,7 @@ mod download_manager;
 mod gamepad;
 mod mooncellar_cmd;
 mod process_manager;
+mod providers_cmd;
 mod tray;
 mod window_state;
 
@@ -12,7 +13,8 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, sgdb, shell, steam_shortcuts, store, umu, update, wine, HubPaths, Reporter,
+    packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import,
+    HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -161,6 +163,7 @@ struct AppStateDto {
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
     lutris_sources: Vec<lutris_import::LutrisSource>,
+    wlib_sources: Vec<wlib_import::WlibSource>,
     legacy_hlu: Option<legacy_import::LegacyHluSource>,
     steam_accounts: Vec<steam_shortcuts::SteamAccount>,
 }
@@ -407,6 +410,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let lutris_sources = lutris_import::detect_installations(&paths);
+        let wlib_sources = wlib_import::detect_sources(&paths);
         let legacy_hlu = legacy_import::detect_legacy_hlu(&paths);
         let steam_accounts = steam_shortcuts::list_steam_accounts(&paths);
         let cfg = store::load_app_config(&paths).unwrap_or_default();
@@ -437,6 +441,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             umu: umu_status,
             faugus_sources,
             lutris_sources,
+            wlib_sources,
             legacy_hlu,
             steam_accounts,
         })
@@ -890,6 +895,40 @@ async fn winetricks_install(app: AppHandle) -> Result<packages::WinetricksInstal
 }
 
 #[tauri::command]
+async fn retroarch_list_cores_catalog(
+    refresh: Option<bool>,
+) -> Result<retroarch::RetroCoreCatalog, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        retroarch::fetch_catalog(&paths, refresh.unwrap_or(false)).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn retroarch_install_core(app: AppHandle, core_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        retroarch::install_core(&paths, &core_id, &reporter).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn retroarch_remove_core(core_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        retroarch::remove_core(&paths, &core_id).map_err(|e| format!("{e:#}"))?;
+        Ok(core_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn prefix_create(
     app: AppHandle,
     kind: String,
@@ -1138,6 +1177,38 @@ async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_check_updates() -> Result<Vec<legendary::LegendaryUpdateInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        legendary::check_updates_in(&paths).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn legendary_start_download(
+    app: AppHandle,
+    action: String,
+    app_name: String,
+    app_title: String,
+    cover: Option<String>,
+    base_path: Option<String>,
+) -> Result<download_manager::DownloadTask, String> {
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_legendary(
+        app.clone(),
+        download_manager::StartLegendaryDownloadParams {
+            action,
+            app_name,
+            app_title,
+            cover,
+            base_path,
+        },
+    )
 }
 
 #[tauri::command]
@@ -1857,6 +1928,56 @@ async fn faugus_import_games(
 }
 
 #[tauri::command]
+async fn wlib_preview_import(data_dir: String) -> Result<wlib_import::WlibImportPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        wlib_import::preview_import(&paths, std::path::Path::new(&data_dir))
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn wlib_import_games(
+    app: AppHandle,
+    options: wlib_import::WlibImportOptions,
+) -> Result<String, String> {
+    let reporter_app = app.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app: reporter_app };
+        let report = wlib_import::import_wlib(&paths, &options, &reporter)
+            .map_err(|e| format!("{e:#}"))?;
+        let summary = if tray::is_ru() {
+            format!(
+                "Импорт из wLib: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        } else {
+            format!(
+                "wLib import: added {}, updated {}, skipped {}, icons {}, prefixes {}",
+                report.imported,
+                report.updated,
+                report.skipped,
+                report.icons_copied,
+                report.prefixes_added
+            )
+        };
+        Ok::<_, String>(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    tray::refresh_menu(&app, load_launcher_names());
+    Ok(summary)
+}
+
+#[tauri::command]
 async fn lutris_preview_import(
     data_dir: String,
     config_dir: Option<String>,
@@ -2105,6 +2226,9 @@ pub fn run() {
             luxtorpeda_install_release,
             legendary_install,
             winetricks_install,
+            retroarch_list_cores_catalog,
+            retroarch_install_core,
+            retroarch_remove_core,
             prefix_create,
             prefix_delete,
             prefix_run,
@@ -2115,6 +2239,8 @@ pub fn run() {
             runner_delete,
             legendary_list,
             legendary_info,
+            legendary_check_updates,
+            legendary_start_download,
             legendary_action,
             legendary_open_auth_url,
             legendary_auth_code,
@@ -2136,8 +2262,21 @@ pub fn run() {
             faugus_import_games,
             lutris_preview_import,
             lutris_import_games,
+            wlib_preview_import,
+            wlib_import_games,
             legacy_preview_import,
             legacy_import_hlu,
+            providers_cmd::site_auth_get,
+            providers_cmd::site_auth_upsert,
+            providers_cmd::site_auth_remove,
+            providers_cmd::site_auth_test,
+            providers_cmd::site_auth_import_from_browser,
+            providers_cmd::f95_search,
+            providers_cmd::f95_thread_builds,
+            providers_cmd::f95_resolve_masked,
+            providers_cmd::f95_start_download,
+            providers_cmd::rpdl_search,
+            providers_cmd::rpdl_start_download,
             mooncellar_cmd::get_mooncellar_config,
             mooncellar_cmd::save_mooncellar_config,
             mooncellar_cmd::mooncellar_search_games,
@@ -2168,6 +2307,8 @@ pub fn run() {
             mooncellar_cmd::mooncellar_rescan_download,
             mooncellar_cmd::mooncellar_has_aria2c,
             mooncellar_cmd::mooncellar_scan_executables,
+            mooncellar_cmd::mooncellar_list_downloaded_dirs,
+            mooncellar_cmd::mooncellar_list_game_files,
             mooncellar_cmd::detect_emulators,
             save_default_launcher_executables,
             mooncellar_cmd::mooncellar_toggle_launcher_private,

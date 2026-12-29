@@ -142,8 +142,19 @@ pub fn cache_path(paths: &HubPaths, source_id: &str) -> PathBuf {
 /// Fetches (or reads from disk) a user-configured source JSON, parses it, and caches it locally.
 pub fn sync_source(paths: &HubPaths, source: &mut DownloadSource) -> Result<usize> {
     let raw_text = match source.kind {
-        SourceKind::Url => http::get_text(&source.location, None)
-            .with_context(|| format!("Failed to fetch source '{}'", source.name))?,
+        SourceKind::Url => {
+            let headers = crate::site_auth::merge_headers_for_url(
+                paths,
+                &source.location,
+                &BTreeMap::new(),
+            );
+            if headers.is_empty() {
+                http::get_text(&source.location, None)
+            } else {
+                http::get_text_with_headers(&source.location, &headers, 60)
+            }
+            .with_context(|| format!("Failed to fetch source '{}'", source.name))?
+        }
         SourceKind::File => fs::read_to_string(&source.location)
             .with_context(|| format!("Failed to read source file '{}'", source.location))?,
     };
@@ -761,12 +772,29 @@ pub fn is_archive_path(path: &Path) -> bool {
 }
 
 pub fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<()> {
+    extract_archive_with_password(archive, dest_dir, None)
+}
+
+pub fn extract_archive_with_password(
+    archive: &Path,
+    dest_dir: &Path,
+    password: Option<&str>,
+) -> Result<()> {
     let lower = archive.to_string_lossy().to_ascii_lowercase();
     let archive_str = archive.to_string_lossy().into_owned();
     let dest_str = dest_dir.to_string_lossy().into_owned();
+    let pw = password.map(str::trim).filter(|s| !s.is_empty());
 
     let (program, args): (&str, Vec<String>) = if lower.ends_with(".zip") {
-        ("unzip", vec!["-o".into(), archive_str, "-d".into(), dest_str])
+        let mut a = vec!["-o".into()];
+        if let Some(p) = pw {
+            a.push("-P".into());
+            a.push(p.to_string());
+        }
+        a.push(archive_str);
+        a.push("-d".into());
+        a.push(dest_str);
+        ("unzip", a)
     } else if lower.ends_with(".tar.gz")
         || lower.ends_with(".tgz")
         || lower.ends_with(".tar.xz")
@@ -775,12 +803,21 @@ pub fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<()> {
     {
         ("tar", vec!["-xf".into(), archive_str, "-C".into(), dest_str])
     } else if lower.ends_with(".7z") {
-        (
-            "7z",
-            vec!["x".into(), "-y".into(), format!("-o{}", dest_str), archive_str],
-        )
+        let mut a = vec!["x".into(), "-y".into()];
+        if let Some(p) = pw {
+            a.push(format!("-p{}", p));
+        }
+        a.push(format!("-o{}", dest_str));
+        a.push(archive_str);
+        ("7z", a)
     } else if lower.ends_with(".rar") {
-        ("unrar", vec!["x".into(), "-o+".into(), archive_str, dest_str])
+        let mut a = vec!["x".into(), "-o+".into()];
+        if let Some(p) = pw {
+            a.push(format!("-p{}", p));
+        }
+        a.push(archive_str);
+        a.push(dest_str);
+        ("unrar", a)
     } else {
         return Ok(());
     };

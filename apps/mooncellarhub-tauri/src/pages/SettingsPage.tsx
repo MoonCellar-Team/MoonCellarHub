@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SubTabs } from "../components/SubTabs";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -6,6 +7,7 @@ import {
   Box,
   Button,
   Input,
+  Modal,
   SectionTitle,
   Segmented,
   Select,
@@ -13,15 +15,21 @@ import {
   ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
+  BrowserCookieImportResult,
   CompatTool,
   DeviceCodeResponse,
   DeviceTokenPoll,
   MoonCellarConfig,
   PrefixLists,
+  SiteAuthEntry,
+  SiteAuthStore,
+  SiteAuthTestResult,
   SourceKind,
   TorrentHandler,
   TrayStatus,
 } from "../types";
+
+export type SettingsTab = "general" | "executables" | "mooncellar" | "sources" | "siteAuth";
 
 export function SettingsPage({
   locale,
@@ -33,6 +41,7 @@ export function SettingsPage({
   defaultLauncherExecutables,
   runners,
   protonTools,
+  initialTab = "general",
   onChangeLocale,
   onSetCloseToTray,
   onMooncellarConfigChanged,
@@ -51,6 +60,7 @@ export function SettingsPage({
   defaultLauncherExecutables: Record<string, string>;
   runners: PrefixLists;
   protonTools: CompatTool[];
+  initialTab?: SettingsTab;
   onChangeLocale: (next: Locale) => void;
   onSetCloseToTray: (closeToTray: boolean) => void;
   onMooncellarConfigChanged: (next: MoonCellarConfig) => void;
@@ -64,6 +74,7 @@ export function SettingsPage({
 }) {
   const { t } = useI18n();
   const exitOnClose = !tray.closeToTray;
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   const [mcBusy, setMcBusy] = useState(false);
   const [deviceAuth, setDeviceAuth] = useState<DeviceCodeResponse | null>(null);
@@ -77,6 +88,146 @@ export function SettingsPage({
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
   const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file
+  const [importSourcesOpen, setImportSourcesOpen] = useState(false);
+  const [importSourcesText, setImportSourcesText] = useState("");
+
+  const [siteAuth, setSiteAuth] = useState<SiteAuthStore>({ sites: {} });
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authDomain, setAuthDomain] = useState("f95zone.to");
+  const [authCookie, setAuthCookie] = useState("");
+  const [authUserAgent, setAuthUserAgent] = useState("");
+  const [authToken, setAuthToken] = useState("");
+
+  useEffect(() => {
+    void invokeOrFallback<SiteAuthStore>("site_auth_get", {}, () => ({ sites: {} })).then(
+      setSiteAuth,
+    );
+  }, []);
+
+  const saveSiteAuth = async () => {
+    const dom = authDomain.trim();
+    if (!dom) return;
+    setAuthBusy(true);
+    try {
+      const entry: SiteAuthEntry = {
+        domain: dom,
+        enabled: true,
+        cookie: authCookie.trim(),
+        userAgent: authUserAgent.trim(),
+        authorization: authToken.trim(),
+      };
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_upsert",
+        { entry },
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      onNotify(t("siteAuth.title"), t("siteAuth.saved", { domain: dom }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const removeSiteAuth = async (domain: string) => {
+    setAuthBusy(true);
+    try {
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_remove",
+        { domain },
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      onNotify(t("siteAuth.title"), t("siteAuth.removed", { domain }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const testSiteAuth = async (domain: string) => {
+    setAuthBusy(true);
+    try {
+      const res = await invokeOrFallback<SiteAuthTestResult | null>(
+        "site_auth_test",
+        { domain },
+        () => null,
+      );
+      const updated = await invokeOrFallback<SiteAuthStore>(
+        "site_auth_get",
+        {},
+        () => siteAuth,
+      );
+      setSiteAuth(updated);
+      if (res) {
+        onNotify(`${t("siteAuth.title")} (${res.domain})`, res.message);
+      }
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const openSiteInBrowser = async (domain: string) => {
+    const dom = domain.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0] ?? "";
+    if (!dom) return;
+    const url =
+      dom === "f95zone.to"
+        ? "https://f95zone.to/login"
+        : dom === "dl.rpdl.net"
+          ? "https://dl.rpdl.net/"
+          : `https://${dom}/`;
+    try {
+      await invokeOrFallback("open_external_url", { url }, () => window.open(url, "_blank"));
+      onNotify(t("siteAuth.title"), t("siteAuth.browserOpened", { domain: dom }));
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    }
+  };
+
+  const importCookiesFromBrowser = async (domain: string) => {
+    const dom = domain.trim();
+    if (!dom) return;
+    setAuthBusy(true);
+    try {
+      const res = await invokeOrFallback<BrowserCookieImportResult | null>(
+        "site_auth_import_from_browser",
+        { domain: dom, browser: null },
+        () => null,
+      );
+      if (res) {
+        setSiteAuth(res.store);
+        const saved = res.store.sites[res.domain];
+        if (saved) {
+          setAuthDomain(saved.domain);
+          setAuthCookie(saved.cookie);
+        }
+        onNotify(
+          t("siteAuth.title"),
+          t("siteAuth.importedFromBrowser", {
+            count: res.cookieCount,
+            domain: res.domain,
+            browser: res.browser,
+          }),
+        );
+      }
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const loadSiteIntoForm = (domain: string) => {
+    setAuthDomain(domain);
+    const existing = siteAuth.sites[domain];
+    setAuthCookie(existing?.cookie ?? "");
+    setAuthUserAgent(existing?.userAgent ?? "");
+    setAuthToken(existing?.authorization ?? "");
+  };
 
   const [execDraft, setExecDraft] = useState<Record<string, string>>(
     () => ({ ...defaultLauncherExecutables }),
@@ -256,6 +407,114 @@ export function SettingsPage({
     }
   };
 
+  const exportSourcesJson = () => {
+    const payload = {
+      version: 1,
+      sources: mooncellarConfig.sources.map((src) => ({
+        name: src.name,
+        kind: src.kind,
+        location: src.location,
+        enabled: src.enabled,
+      })),
+    };
+    onCopy(JSON.stringify(payload, null, 2));
+    onNotify(
+      t("mc.sourcesTitle"),
+      t("mc.sourcesExported", { count: mooncellarConfig.sources.length }),
+    );
+  };
+
+  const pasteSourcesFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) setImportSourcesText(text);
+    } catch {
+      onNotify(t("common.error"), t("mc.clipboardReadError"));
+    }
+  };
+
+  const importSourcesFromJson = async () => {
+    const raw = importSourcesText.trim();
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      onNotify(t("common.error"), t("mc.importSourcesInvalid"));
+      return;
+    }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { sources?: unknown }).sources)
+        ? (parsed as { sources: unknown[] }).sources
+        : null;
+    if (!list) {
+      onNotify(t("common.error"), t("mc.importSourcesInvalid"));
+      return;
+    }
+    const normalized: Array<{ name: string; kind: SourceKind; location: string; enabled: boolean }> = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const location = typeof obj.location === "string" ? obj.location.trim() : "";
+      if (!location) continue;
+      const name = typeof obj.name === "string" ? obj.name.trim() : "";
+      const kind: SourceKind =
+        obj.kind === "file" || obj.kind === "url"
+          ? obj.kind
+          : /^https?:\/\//i.test(location)
+            ? "url"
+            : "file";
+      const enabled = typeof obj.enabled === "boolean" ? obj.enabled : true;
+      normalized.push({ name, kind, location, enabled });
+    }
+    if (normalized.length === 0) {
+      onNotify(t("common.error"), t("mc.importSourcesEmpty"));
+      return;
+    }
+    setMcBusy(true);
+    try {
+      let current = mooncellarConfig;
+      const existingLocations = new Set(current.sources.map((s) => s.location.trim()));
+      let added = 0;
+      let skipped = 0;
+      for (const item of normalized) {
+        if (existingLocations.has(item.location)) {
+          skipped += 1;
+          continue;
+        }
+        const prevIds = new Set(current.sources.map((s) => s.id));
+        current = await invokeOrFallback<MoonCellarConfig>(
+          "mooncellar_add_source",
+          { name: item.name, kind: item.kind, location: item.location },
+          () => current,
+        );
+        existingLocations.add(item.location);
+        if (!item.enabled) {
+          const addedSource = current.sources.find(
+            (s) => !prevIds.has(s.id) && s.location.trim() === item.location,
+          );
+          if (addedSource) {
+            current = await invokeOrFallback<MoonCellarConfig>(
+              "mooncellar_toggle_source",
+              { id: addedSource.id, enabled: false },
+              () => current,
+            );
+          }
+        }
+        added += 1;
+      }
+      onMooncellarConfigChanged(current);
+      setImportSourcesOpen(false);
+      setImportSourcesText("");
+      onNotify(t("mc.sourcesTitle"), t("mc.importSourcesResult", { added, skipped }));
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setMcBusy(false);
+    }
+  };
+
   const toggleSource = async (id: string, enabled: boolean) => {
     setMcBusy(true);
     try {
@@ -337,6 +596,27 @@ export function SettingsPage({
     }
   };
 
+  const savedSitesCount = Object.keys(siteAuth.sites).length;
+  const settingsTabs = [
+    { key: "general", label: t("settings.tabGeneral") },
+    { key: "executables", label: t("settings.tabExecutables") },
+    { key: "mooncellar", label: t("settings.tabMoonCellar") },
+    {
+      key: "sources",
+      label:
+        mooncellarConfig.sources.length > 0
+          ? `${t("settings.tabSources")} (${mooncellarConfig.sources.length})`
+          : t("settings.tabSources"),
+    },
+    {
+      key: "siteAuth",
+      label:
+        savedSitesCount > 0
+          ? `${t("settings.tabSiteAuth")} (${savedSitesCount})`
+          : t("settings.tabSiteAuth"),
+    },
+  ] as const;
+
   return (
     <>
       <Box>
@@ -347,6 +627,20 @@ export function SettingsPage({
           </Button>
         </div>
 
+        <SubTabs
+          items={settingsTabs.map((item) => item.label)}
+          current={settingsTabs.findIndex((item) => item.key === activeTab)}
+          onChange={(idx) => {
+            const next = settingsTabs[idx];
+            if (next) setActiveTab(next.key);
+          }}
+          ariaLabel={t("settings.title")}
+        />
+      </Box>
+
+      {activeTab === "general" && (
+        <>
+      <Box>
         <div className="mch-field-col">
           <span className="mch-list-row__title">{t("settings.languageTitle")}</span>
           <Select
@@ -396,6 +690,30 @@ export function SettingsPage({
       </Box>
 
       <Box>
+        <SectionTitle>{t("settings.dataAndSystem")}</SectionTitle>
+        <div className="mch-list">
+          <div className="mch-list-row">
+            <div className="mch-list-row__main">
+              <span className="mch-list-row__title">{t("settings.dataDir")}</span>
+              <span className="mch-list-row__sub">{dataDir}</span>
+            </div>
+            <Button kind="ghost" onClick={() => onCopy(dataDir)}>
+              {t("settings.copyPath")}
+            </Button>
+          </div>
+          <div className="mch-list-row">
+            <div className="mch-list-row__main">
+              <span className="mch-list-row__title">{t("settings.gpu")}</span>
+              <span className="mch-list-row__sub">{gpu}</span>
+            </div>
+          </div>
+        </div>
+      </Box>
+        </>
+      )}
+
+      {activeTab === "executables" && (
+      <Box>
         <div className="mc-row mc-row--between">
           <div>
             <SectionTitle>{t("settings.defaultExecTitle")}</SectionTitle>
@@ -415,7 +733,7 @@ export function SettingsPage({
           </div>
         </div>
 
-        <div className="mch-grid-2">
+        <div className="mch-exec-grid">
           {DEFAULT_LAUNCHER_EXECUTABLE_SPECS.map((spec) => {
             const value = execDraft[spec.key] ?? "";
             const detected = spec.kind === "emulator" ? detectedEmulators[spec.key] : undefined;
@@ -428,11 +746,11 @@ export function SettingsPage({
                     ? protonTools.slice(0, 3).map((p) => ({ label: p.name, value: p.path }))
                     : [];
             return (
-              <div className="mch-field-col" key={spec.key}>
-                <span className="mch-field-label">
-                  {spec.label}{" "}
-                  <span className="mc-caption">({spec.sub})</span>
-                </span>
+              <div className="mch-exec-card" key={spec.key}>
+                <div className="mch-exec-card__head">
+                  <span className="mch-exec-card__title">{spec.label}</span>
+                  <span className="mch-exec-card__sub">{spec.sub}</span>
+                </div>
                 <Input
                   value={value}
                   placeholder={detected || spec.placeholder}
@@ -440,24 +758,46 @@ export function SettingsPage({
                     setExecDraft((prev) => ({ ...prev, [spec.key]: nextVal }))
                   }
                 />
-                {detected && !value.trim() && (
-                  <span className="mc-caption">
-                    {t("settings.defaultExecDetectedHint", { value: detected })}
-                  </span>
-                )}
-                {quickOptions.length > 0 && (
-                  <div className="mc-row" style={{ flexWrap: "wrap" }}>
-                    {quickOptions.map((opt) => (
-                      <Button
-                        key={opt.value}
-                        kind="ghost"
+                {(detected || quickOptions.length > 0) && (
+                  <div className="mch-chip-list">
+                    {detected && (
+                      <button
+                        type="button"
+                        className={`mch-chip mch-chip--detected${
+                          value.trim() === detected.trim() ? " mch-chip--active" : ""
+                        }`}
+                        title={t("settings.defaultExecDetectedHint", { value: detected })}
                         onClick={() =>
-                          setExecDraft((prev) => ({ ...prev, [spec.key]: opt.value }))
+                          setExecDraft((prev) => ({ ...prev, [spec.key]: detected }))
                         }
                       >
-                        {opt.label}
-                      </Button>
-                    ))}
+                        {value.trim() === detected.trim() ? (
+                          <span className="mch-chip__check" aria-hidden="true">✓</span>
+                        ) : (
+                          <span className="mch-chip__dot" aria-hidden="true" />
+                        )}
+                        <span className="mch-chip__label mch-chip__mono">{detected}</span>
+                      </button>
+                    )}
+                    {quickOptions.map((opt) => {
+                      const isActive = value.trim() === opt.value.trim();
+                      return (
+                        <button
+                          type="button"
+                          key={opt.value}
+                          className={`mch-chip${isActive ? " mch-chip--active" : ""}`}
+                          title={opt.value}
+                          onClick={() =>
+                            setExecDraft((prev) => ({ ...prev, [spec.key]: opt.value }))
+                          }
+                        >
+                          {isActive && (
+                            <span className="mch-chip__check" aria-hidden="true">✓</span>
+                          )}
+                          <span className="mch-chip__label">{opt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -465,7 +805,9 @@ export function SettingsPage({
           })}
         </div>
       </Box>
+      )}
 
+      {activeTab === "mooncellar" && (
       <Box>
         <div className="mc-row mc-row--between">
           <SectionTitle>{t("mc.sectionAccount")}</SectionTitle>
@@ -556,28 +898,60 @@ export function SettingsPage({
           </Button>
         </div>
       </Box>
+      )}
 
+      {activeTab === "sources" && (
       <Box>
         <div className="mc-row mc-row--between">
           <div>
             <SectionTitle>{t("mc.sourcesTitle")}</SectionTitle>
             <p className="mc-caption">{t("mc.sourcesCaption")}</p>
           </div>
-          {mooncellarConfig.sources.length > 0 && (
-            <Button kind="ghost" disabled={mcBusy} onClick={() => void syncAllSources()}>
-              {t("mc.syncAllSources")}
+          <div className="mc-row">
+            <Button
+              kind="ghost"
+              disabled={mcBusy}
+              onClick={() => {
+                setImportSourcesText("");
+                setImportSourcesOpen(true);
+              }}
+            >
+              {t("mc.importSourcesJson")}
             </Button>
-          )}
+            {mooncellarConfig.sources.length > 0 && (
+              <>
+                <Button kind="ghost" disabled={mcBusy} onClick={exportSourcesJson}>
+                  {t("mc.exportSourcesJson")}
+                </Button>
+                <Button kind="ghost" disabled={mcBusy} onClick={() => void syncAllSources()}>
+                  {t("mc.syncAllSources")}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="mch-grid-2">
           <div className="mch-field-col">
             <span className="mch-field-label">{t("mc.defaultDownloadDir")}</span>
-            <Input
-              value={defaultDownloadDir}
-              onChange={setDefaultDownloadDir}
-              placeholder={t("mc.defaultDownloadDirPlaceholder")}
-            />
+            <div className="mc-row">
+              <Input
+                value={defaultDownloadDir}
+                onChange={setDefaultDownloadDir}
+                placeholder={t("mc.defaultDownloadDirPlaceholder")}
+              />
+              <Button
+                kind="ghost"
+                disabled={mcBusy}
+                onClick={() =>
+                  void saveMcConfig({
+                    defaultDownloadDir: defaultDownloadDir.trim() || undefined,
+                  })
+                }
+              >
+                {t("common.save")}
+              </Button>
+            </div>
           </div>
           <div className="mch-field-col">
             <div className="mc-row mc-row--between">
@@ -673,27 +1047,197 @@ export function SettingsPage({
           </div>
         )}
       </Box>
+      )}
 
+      {activeTab === "siteAuth" && (
       <Box>
-        <SectionTitle>{t("settings.dataAndSystem")}</SectionTitle>
-        <div className="mch-list">
-          <div className="mch-list-row">
-            <div className="mch-list-row__main">
-              <span className="mch-list-row__title">{t("settings.dataDir")}</span>
-              <span className="mch-list-row__sub">{dataDir}</span>
-            </div>
-            <Button kind="ghost" onClick={() => onCopy(dataDir)}>
-              {t("settings.copyPath")}
+        <div className="mc-row mc-row--between">
+          <div>
+            <SectionTitle>{t("siteAuth.title")}</SectionTitle>
+            <p className="mc-caption">{t("siteAuth.caption")}</p>
+          </div>
+          <div className="mc-row">
+            <Button
+              kind={authDomain.trim().toLowerCase() === "f95zone.to" ? "accent" : "ghost"}
+              onClick={() => loadSiteIntoForm("f95zone.to")}
+            >
+              F95Zone
+            </Button>
+            <Button
+              kind={authDomain.trim().toLowerCase() === "dl.rpdl.net" ? "accent" : "ghost"}
+              onClick={() => loadSiteIntoForm("dl.rpdl.net")}
+            >
+              RPDL
             </Button>
           </div>
-          <div className="mch-list-row">
-            <div className="mch-list-row__main">
-              <span className="mch-list-row__title">{t("settings.gpu")}</span>
-              <span className="mch-list-row__sub">{gpu}</span>
-            </div>
+        </div>
+
+        <div className="mch-grid-2">
+          <div className="mch-field-col">
+            <span className="mch-field-label">Domain</span>
+            <Input
+              value={authDomain}
+              onChange={setAuthDomain}
+              placeholder={t("siteAuth.domainPlaceholder")}
+            />
+          </div>
+          <div className="mch-field-col">
+            <span className="mch-field-label">{t("siteAuth.userAgentLabel")}</span>
+            <Input
+              value={authUserAgent}
+              onChange={setAuthUserAgent}
+              placeholder={t("siteAuth.userAgentPlaceholder")}
+            />
           </div>
         </div>
+
+        <div className="mch-field-col">
+          <span className="mch-field-label">{t("siteAuth.cookieLabel")}</span>
+          <textarea
+            className="mch-textarea"
+            rows={5}
+            spellCheck={false}
+            value={authCookie}
+            onChange={(e) => setAuthCookie(e.target.value)}
+            placeholder={t("siteAuth.cookiePlaceholder")}
+          />
+        </div>
+
+        <div className="mch-field-col">
+          <span className="mch-field-label">{t("siteAuth.authLabel")}</span>
+          <Input
+            value={authToken}
+            onChange={setAuthToken}
+            placeholder={t("siteAuth.authPlaceholder")}
+          />
+        </div>
+
+        <div className="mc-row">
+          <Button
+            kind="accent"
+            disabled={authBusy || !authDomain.trim()}
+            onClick={() => void saveSiteAuth()}
+          >
+            {t("siteAuth.save")}
+          </Button>
+          <Button
+            kind="ghost"
+            disabled={authBusy || !authDomain.trim()}
+            onClick={() => void openSiteInBrowser(authDomain)}
+          >
+            {t("siteAuth.openBrowser")}
+          </Button>
+          {isTauri && (
+            <Button
+              kind="ghost"
+              disabled={authBusy || !authDomain.trim()}
+              onClick={() => void importCookiesFromBrowser(authDomain)}
+            >
+              {t("siteAuth.importBrowser")}
+            </Button>
+          )}
+        </div>
+
+        {Object.keys(siteAuth.sites).length === 0 ? (
+          <p className="mc-caption">{t("siteAuth.empty")}</p>
+        ) : (
+          <div className="mch-list">
+            {Object.values(siteAuth.sites).map((entry) => (
+              <div className="mch-list-row" key={entry.domain}>
+                <div className="mch-list-row__main">
+                  <span className="mch-list-row__title">
+                    {entry.domain}{" "}
+                    {entry.lastStatus && (
+                      <StatusBadge
+                        tone={
+                          entry.lastStatus === "ok"
+                            ? "positive"
+                            : entry.lastStatus === "search_only"
+                              ? "attention"
+                              : "negative"
+                        }
+                      >
+                        {entry.lastStatus}
+                      </StatusBadge>
+                    )}
+                  </span>
+                  <span className="mch-list-row__sub">
+                    {entry.cookie ? "Cookie set" : "No cookie"}
+                    {entry.userAgent ? " · Custom UA" : ""}
+                    {entry.authorization ? " · Token set" : ""}
+                  </span>
+                </div>
+                <div className="mc-row">
+                  <Button
+                    kind="ghost"
+                    disabled={authBusy}
+                    onClick={() => void testSiteAuth(entry.domain)}
+                  >
+                    {t("siteAuth.test")}
+                  </Button>
+                  <Button
+                    kind="ghost"
+                    disabled={authBusy}
+                    onClick={() => loadSiteIntoForm(entry.domain)}
+                  >
+                    {t("siteAuth.edit")}
+                  </Button>
+                  <Button
+                    kind="danger"
+                    disabled={authBusy}
+                    onClick={() => void removeSiteAuth(entry.domain)}
+                  >
+                    {t("siteAuth.remove")}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Box>
+      )}
+
+      <Modal
+        open={importSourcesOpen}
+        title={t("mc.importSourcesTitle")}
+        onClose={() => {
+          if (!mcBusy) setImportSourcesOpen(false);
+        }}
+        footer={
+          <div className="mc-row mc-row--between" style={{ width: "100%" }}>
+            <Button kind="ghost" disabled={mcBusy} onClick={() => void pasteSourcesFromClipboard()}>
+              {t("mc.pasteClipboard")}
+            </Button>
+            <div className="mc-row">
+              <Button
+                kind="ghost"
+                disabled={mcBusy}
+                onClick={() => setImportSourcesOpen(false)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                kind="accent"
+                disabled={mcBusy || !importSourcesText.trim()}
+                onClick={() => void importSourcesFromJson()}
+              >
+                {t("mc.importSourcesAction")}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="mch-field-col">
+          <p className="mc-caption">{t("mc.importSourcesHint")}</p>
+          <textarea
+            className="mch-textarea"
+            rows={9}
+            value={importSourcesText}
+            onChange={(e) => setImportSourcesText(e.target.value)}
+            placeholder={t("mc.importSourcesPlaceholder")}
+          />
+        </div>
+      </Modal>
     </>
   );
 }

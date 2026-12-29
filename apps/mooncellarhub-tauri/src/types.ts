@@ -113,6 +113,31 @@ export interface RetroCore {
   path: string;
 }
 
+export interface RetroCoreCatalogItem {
+  id: string;
+  filename: string;
+  displayName: string;
+  coreName: string;
+  systemName: string;
+  manufacturer: string;
+  extensions: string[];
+  categories: string;
+  license: string;
+  notes: string;
+  buildDate: string;
+  downloadUrl: string;
+  installed: boolean;
+  installedPath?: string | null;
+  removable: boolean;
+}
+
+export interface RetroCoreCatalog {
+  arch: string;
+  coresDir: string;
+  infoDir: string;
+  cores: RetroCoreCatalogItem[];
+}
+
 export interface SystemInfo {
   gpu: string;
   tools: ToolsInfo;
@@ -362,6 +387,7 @@ export interface AppState {
   umu: UmuStatus;
   faugusSources: FaugusSource[];
   lutrisSources: LutrisSource[];
+  wlibSources: WlibSource[];
   legacyHlu: LegacyHluSource | null;
   steamAccounts: SteamAccount[];
 }
@@ -376,6 +402,17 @@ export interface LegendGame {
   appTitle: string;
   bannerUrl?: string | null;
   posterUrl?: string | null;
+}
+
+export interface LegendaryUpdateInfo {
+  appName: string;
+  appTitle: string;
+  installedVersion: string;
+  availableVersion: string;
+  updateAvailable: boolean;
+  installSize: number;
+  installPath: string;
+  platform: string;
 }
 
 export interface UmuDatabaseEntry {
@@ -687,7 +724,7 @@ export interface DownloadTask {
   gameCover?: string | null;
   releaseTitle: string;
   uri: string;
-  kind: "http" | "aria2c" | "system" | string;
+  kind: "http" | "aria2c" | "system" | "legendary" | string;
   status: DownloadTaskStatus | string;
   installDir: string;
   executableHint?: string | null;
@@ -701,4 +738,142 @@ export interface DownloadTask {
   message?: string | null;
   startedAt: number;
   finishedAt?: number | null;
+}
+
+export interface GameFileEntry {
+  path: string;
+  relativePath: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  launchable: boolean;
+}
+
+export interface WlibSource {
+  kind: string;
+  label: string;
+  dataDir: string;
+  gamesCount: number;
+  installedCount: number;
+}
+
+export interface WlibGamePreview {
+  id: number;
+  title: string;
+  developer: string;
+  engine: string;
+  launchMode: string;
+  resolvedType: string;
+  supported: boolean;
+  exec: string;
+  prefix: string;
+  runner: string;
+  playtimeSeconds: number;
+  coverPath?: string | null;
+  alreadyExists: boolean;
+  sandboxEnabled: boolean;
+  blockNetwork: boolean;
+}
+
+export interface WlibImportPreview {
+  dataDir: string;
+  defaultRunner: string;
+  defaultPrefix: string;
+  games: WlibGamePreview[];
+}
+
+export interface WlibImportOptions {
+  dataDir: string;
+  selectedIds: number[];
+  overwrite: boolean;
+  importIcons: boolean;
+  importPlaytime: boolean;
+  registerPrefixes: boolean;
+  generateFiles: boolean;
+}
+
+export interface SiteAuthEntry {
+  domain: string;
+  enabled: boolean;
+  cookie: string;
+  userAgent: string;
+  authorization: string;
+  headers?: Record<string, string>;
+  lastVerifiedUnix?: number | null;
+  lastStatus?: string | null;
+}
+
+export interface SiteAuthStore {
+  sites: Record<string, SiteAuthEntry>;
+}
+
+export interface SiteAuthTestResult {
+  domain: string;
+  ok: boolean;
+  status: string;
+  message: string;
+}
+
+export interface BrowserCookieImportResult {
+  domain: string;
+  browser: string;
+  cookieCount: number;
+  store: SiteAuthStore;
+}
+
+export interface F95SearchItem {
+  threadId: number;
+  title: string;
+  creator?: string | null;
+  version?: string | null;
+  rating?: number | null;
+  likes?: number | null;
+  views?: number | null;
+  updatedAt?: string | null;
+  coverUrl?: string | null;
+  url: string;
+  score: number;
+}
+
+export interface F95Mirror {
+  host: string;
+  label: string;
+  url: string;
+  isMasked: boolean;
+  inAppSupported: boolean;
+  part?: string | null;
+}
+
+export interface F95Build {
+  label: string;
+  platform: string;
+  kind: string;
+  mirrors: F95Mirror[];
+}
+
+export interface F95ThreadBuilds {
+  threadId: number;
+  title: string;
+  version?: string | null;
+  signedIn: boolean;
+  archivePassword?: string | null;
+  builds: F95Build[];
+}
+
+export interface F95ResolvedLink {
+  url: string;
+  host: string;
+  inAppSupported: boolean;
+  requiresBrowser: boolean;
+  message?: string | null;
+}
+
+export interface RpdlTorrent {
+  id: number;
+  title: string;
+  sizeBytes?: number | null;
+  seeders?: number | null;
+  leechers?: number | null;
+  uploadedAt?: string | null;
+  category?: string | null;
 }

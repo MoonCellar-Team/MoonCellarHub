@@ -5,13 +5,16 @@
 //! (percent, bytes, speed, ETA, connections) to the frontend via
 //! `mooncellarhub-downloads` events, and supports cancellation.
 
+use mooncellarhub_core::ddl;
 use mooncellarhub_core::http;
+use mooncellarhub_core::legendary;
+use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
-use mooncellarhub_core::shell;
+use mooncellarhub_core::{shell, HubPaths};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +62,17 @@ pub struct StartDownloadParams {
     pub torrent_handler: TorrentHandler,
     pub executable_hint: Option<String>,
     pub headers: BTreeMap<String, String>,
+    pub archive_password: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StartLegendaryDownloadParams {
+    /// `"install"` | `"update"` | `"verify"` | `"repair"`
+    pub action: String,
+    pub app_name: String,
+    pub app_title: String,
+    pub cover: Option<String>,
+    pub base_path: Option<String>,
 }
 
 struct ActiveControl {
@@ -194,6 +208,7 @@ impl DownloadManager {
         let target_dir = params.target_dir;
         let hint = params.executable_hint;
         let headers = params.headers;
+        let archive_password = params.archive_password;
         let task_id = id.clone();
 
         std::thread::spawn(move || {
@@ -215,6 +230,7 @@ impl DownloadManager {
                     &uri,
                     &target_dir,
                     &headers,
+                    archive_password.as_deref(),
                     &cancelled,
                     &pid_slot,
                 )
@@ -343,6 +359,361 @@ impl DownloadManager {
             Err("Download task not found".to_string())
         }
     }
+
+    pub fn start_legendary(
+        &self,
+        app: AppHandle,
+        params: StartLegendaryDownloadParams,
+    ) -> Result<DownloadTask, String> {
+        let app_name = params.app_name.trim().to_string();
+        if app_name.is_empty() {
+            return Err("Legendary app name is empty".to_string());
+        }
+        let action = params.action.trim().to_ascii_lowercase();
+        if !matches!(action.as_str(), "install" | "update" | "verify" | "repair") {
+            return Err(format!("Unsupported legendary download action: {}", action));
+        }
+
+        // Return existing active task for this game if already running.
+        if let Ok(list) = self.tasks.lock() {
+            if let Some(existing) = list.iter().find(|t| {
+                t.kind == "legendary"
+                    && t.game_slug == app_name
+                    && matches!(t.status.as_str(), "queued" | "downloading" | "extracting")
+            }) {
+                return Ok(existing.clone());
+            }
+        }
+
+        let paths = HubPaths::detect();
+        let program = match legendary::resolve_binary(&paths) {
+            Some((_, true)) => "legendary".to_string(),
+            Some((path, false)) => path.display().to_string(),
+            None => return Err("legendary is not installed".to_string()),
+        };
+
+        let base_path = params
+            .base_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let existing_install_dir = legendary::info_in(&paths, &app_name)
+            .ok()
+            .and_then(|v| v["install"]["install_path"].as_str().map(str::to_string))
+            .filter(|s| !s.is_empty());
+
+        let initial_dir = existing_install_dir
+            .or_else(|| base_path.clone())
+            .unwrap_or_else(|| legendary::default_install_base(&paths));
+
+        let action_label = match action.as_str() {
+            "install" => "Install",
+            "update" => "Update",
+            "verify" => "Verify",
+            "repair" => "Repair",
+            _ => "Download",
+        };
+
+        let now_ms = unix_now_ms();
+        let id = format!("leg-{}", now_ms);
+        let title = if params.app_title.trim().is_empty() {
+            app_name.clone()
+        } else {
+            params.app_title.trim().to_string()
+        };
+
+        let task = DownloadTask {
+            id: id.clone(),
+            game_id: Some(app_name.clone()),
+            game_slug: app_name.clone(),
+            game_name: title,
+            game_cover: params.cover,
+            release_title: format!("Legendary · {}", action_label),
+            uri: format!("legendary://{}/{}", action, app_name),
+            kind: "legendary".to_string(),
+            status: "downloading".to_string(),
+            install_dir: initial_dir,
+            executable_hint: None,
+            executables: Vec::new(),
+            progress: 0.0,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_bps: 0,
+            eta_secs: None,
+            connections: None,
+            message: None,
+            started_at: unix_now(),
+            finished_at: None,
+        };
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let pid_slot = Arc::new(Mutex::new(None));
+
+        if let Ok(mut list) = self.tasks.lock() {
+            list.insert(0, task.clone());
+        }
+        if let Ok(mut ctrls) = self.controls.lock() {
+            ctrls.insert(
+                id.clone(),
+                ActiveControl {
+                    cancelled: cancelled.clone(),
+                    pid: pid_slot.clone(),
+                },
+            );
+        }
+        emit_snapshot(&app, &self.tasks);
+
+        let tasks_arc = self.tasks.clone();
+        let controls_arc = self.controls.clone();
+        let task_id = id.clone();
+
+        std::thread::spawn(move || {
+            let result = run_legendary_download(
+                &app,
+                &tasks_arc,
+                &task_id,
+                &program,
+                &action,
+                &app_name,
+                base_path.as_deref(),
+                &cancelled,
+                &pid_slot,
+            );
+
+            if let Ok(mut ctrls) = controls_arc.lock() {
+                ctrls.remove(&task_id);
+            }
+
+            if cancelled.load(Ordering::SeqCst) {
+                update_task(&app, &tasks_arc, &task_id, true, |t| {
+                    t.status = "cancelled".to_string();
+                    t.speed_bps = 0;
+                    t.eta_secs = None;
+                    t.finished_at = Some(unix_now());
+                    t.message = Some("Cancelled".to_string());
+                });
+                return;
+            }
+
+            match result {
+                Ok(()) => {
+                    let paths = HubPaths::detect();
+                    let resolved_dir = legendary::info_in(&paths, &app_name)
+                        .ok()
+                        .and_then(|v| v["install"]["install_path"].as_str().map(str::to_string))
+                        .filter(|s| !s.is_empty());
+                    update_task(&app, &tasks_arc, &task_id, true, |t| {
+                        t.status = "completed".to_string();
+                        t.progress = 1.0;
+                        t.speed_bps = 0;
+                        t.eta_secs = Some(0);
+                        if let Some(dir) = resolved_dir {
+                            t.install_dir = dir;
+                        }
+                        t.finished_at = Some(unix_now());
+                        t.message = None;
+                    });
+                }
+                Err(err) => {
+                    update_task(&app, &tasks_arc, &task_id, true, |t| {
+                        t.status = "failed".to_string();
+                        t.speed_bps = 0;
+                        t.eta_secs = None;
+                        t.finished_at = Some(unix_now());
+                        t.message = Some(err);
+                    });
+                }
+            }
+        });
+
+        Ok(task)
+    }
+}
+
+fn run_legendary_download(
+    app: &AppHandle,
+    tasks: &Arc<Mutex<Vec<DownloadTask>>>,
+    task_id: &str,
+    program: &str,
+    action: &str,
+    app_name: &str,
+    base_path: Option<&str>,
+    cancelled: &Arc<AtomicBool>,
+    pid_slot: &Arc<Mutex<Option<u32>>>,
+) -> Result<(), String> {
+    let mut args: Vec<String> = vec!["-y".to_string()];
+    match action {
+        "install" => {
+            args.push("install".to_string());
+            if let Some(dir) = base_path {
+                args.push("--base-path".to_string());
+                args.push(dir.to_string());
+            }
+            args.push("--skip-sdl".to_string());
+            args.push(app_name.to_string());
+        }
+        "update" => {
+            args.push("update".to_string());
+            args.push("--skip-sdl".to_string());
+            args.push(app_name.to_string());
+        }
+        "repair" => {
+            args.push("repair".to_string());
+            args.push("--skip-sdl".to_string());
+            args.push(app_name.to_string());
+        }
+        "verify" => {
+            args.push("verify".to_string());
+            args.push(app_name.to_string());
+        }
+        _ => return Err(format!("Unsupported legendary action: {}", action)),
+    }
+
+    let _ = app.emit(
+        "mooncellarhub-log",
+        format!("$ {} {}", program, args.join(" ")),
+    );
+
+    let mut cmd = Command::new(program);
+    cmd.args(&args)
+        .env("PYTHONUNBUFFERED", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    shell::clean_host_command(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start legendary: {}", e))?;
+
+    if let Ok(mut slot) = pid_slot.lock() {
+        *slot = Some(child.id());
+    }
+
+    let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+    let last_error = Arc::new(Mutex::new(String::new()));
+
+    let make_handler = |app_c: AppHandle,
+                        tasks_c: Arc<Mutex<Vec<DownloadTask>>>,
+                        task_id_c: String,
+                        cancelled_c: Arc<AtomicBool>,
+                        last_emit_c: Arc<Mutex<Instant>>,
+                        last_error_c: Arc<Mutex<String>>| {
+        move |line: &str| {
+            if cancelled_c.load(Ordering::SeqCst) {
+                return;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let _ = app_c.emit("mooncellarhub-log", trimmed.to_string());
+            if trimmed.contains("ERROR:") || trimmed.contains("CRITICAL:") {
+                if let Ok(mut err) = last_error_c.lock() {
+                    *err = trimmed.to_string();
+                }
+            }
+            if let Some(upd) = legendary::parse_dl_line(trimmed) {
+                let should_emit = if let Ok(mut guard) = last_emit_c.lock() {
+                    if guard.elapsed() >= Duration::from_millis(250) {
+                        *guard = Instant::now();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                update_task(&app_c, &tasks_c, &task_id_c, should_emit, |t| {
+                    if let Some(p) = upd.progress {
+                        t.progress = p;
+                    }
+                    if let Some(total) = upd.total_bytes {
+                        // Prefer the first/largest non-zero total size reported
+                        if t.total_bytes == 0 {
+                            t.total_bytes = total;
+                        }
+                    }
+                    if let Some(dl) = upd.downloaded_bytes {
+                        t.downloaded_bytes = dl;
+                    } else if let Some(p) = upd.progress {
+                        if t.total_bytes > 0 && t.downloaded_bytes == 0 {
+                            t.downloaded_bytes = ((t.total_bytes as f64) * (p as f64)) as u64;
+                        }
+                    }
+                    if let Some(bps) = upd.speed_bps {
+                        t.speed_bps = bps;
+                    }
+                    if let Some(eta) = upd.eta_secs {
+                        t.eta_secs = Some(eta);
+                    }
+                    if let Some(msg) = upd.message {
+                        t.message = Some(msg);
+                    }
+                });
+            }
+        }
+    };
+
+    let stdout_handle = child.stdout.take().map(|pipe| {
+        let handler = make_handler(
+            app.clone(),
+            tasks.clone(),
+            task_id.to_string(),
+            cancelled.clone(),
+            last_emit.clone(),
+            last_error.clone(),
+        );
+        std::thread::spawn(move || {
+            read_stream_segments(pipe, |line| handler(line));
+        })
+    });
+
+    let stderr_handle = child.stderr.take().map(|pipe| {
+        let handler = make_handler(
+            app.clone(),
+            tasks.clone(),
+            task_id.to_string(),
+            cancelled.clone(),
+            last_emit.clone(),
+            last_error.clone(),
+        );
+        std::thread::spawn(move || {
+            read_stream_segments(pipe, |line| handler(line));
+        })
+    });
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for legendary: {}", e))?;
+
+    if let Some(h) = stdout_handle {
+        let _ = h.join();
+    }
+    if let Some(h) = stderr_handle {
+        let _ = h.join();
+    }
+    if let Ok(mut slot) = pid_slot.lock() {
+        *slot = None;
+    }
+
+    if cancelled.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if !status.success() {
+        let err = last_error
+            .lock()
+            .ok()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        if !err.is_empty() {
+            return Err(err);
+        }
+        return Err(format!("legendary {} exited with status {}", action, status));
+    }
+    Ok(())
 }
 
 fn run_aria2c_download(
@@ -473,21 +844,41 @@ fn run_http_download(
     uri: &str,
     dest_dir: &PathBuf,
     headers: &BTreeMap<String, String>,
+    archive_password: Option<&str>,
     cancelled: &Arc<AtomicBool>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
 ) -> Result<(), String> {
-    let filename = sources::infer_filename_from_url(uri);
+    let paths = HubPaths::detect();
+    let merged_headers = site_auth::merge_headers_for_url(&paths, uri, headers);
+    let resolved = ddl::resolve_ddl_url(uri, &merged_headers).map_err(|e| e.to_string())?;
+    let effective_uri = resolved.url;
+    let effective_headers = resolved.headers;
+    let filename = resolved
+        .filename_hint
+        .filter(|s| !s.trim().is_empty() && !s.contains(['/', '\\']))
+        .unwrap_or_else(|| sources::infer_filename_from_url(&effective_uri));
     let archive_path = dest_dir.join(&filename);
     let _ = app.emit(
         "mooncellarhub-log",
-        format!("Downloading {} -> {}", uri, archive_path.display()),
+        format!("Downloading {} -> {}", effective_uri, archive_path.display()),
     );
 
+    let config = http::format_curl_config(&effective_headers);
     let mut cmd = Command::new("curl");
-    cmd.args(["-L", "--fail", "--retry", "2", "--connect-timeout", "20"]);
-    http::apply_curl_headers(&mut cmd, headers);
-    cmd.args(["-o", &archive_path.to_string_lossy(), uri])
-    .stdin(Stdio::null())
+    cmd.args([
+        "-L",
+        "--fail",
+        "--retry",
+        "2",
+        "--connect-timeout",
+        "20",
+        "-K",
+        "-",
+        "-o",
+        &archive_path.to_string_lossy(),
+        &effective_uri,
+    ])
+    .stdin(Stdio::piped())
     .stdout(Stdio::null())
     .stderr(Stdio::piped());
     shell::clean_host_command(&mut cmd);
@@ -495,6 +886,9 @@ fn run_http_download(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to start curl: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
 
     if let Ok(mut slot) = pid_slot.lock() {
         *slot = Some(child.id());
@@ -578,7 +972,8 @@ fn run_http_download(
             "mooncellarhub-log",
             format!("Extracting {}", archive_path.display()),
         );
-        sources::extract_archive(&archive_path, dest_dir).map_err(|e| e.to_string())?;
+        sources::extract_archive_with_password(&archive_path, dest_dir, archive_password)
+            .map_err(|e| e.to_string())?;
     }
 
     Ok(())

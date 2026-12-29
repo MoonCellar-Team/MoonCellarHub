@@ -47,6 +47,29 @@ pub struct LegendaryInstallResult {
     pub path_hint: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LegendaryUpdateInfo {
+    pub app_name: String,
+    pub app_title: String,
+    pub installed_version: String,
+    pub available_version: String,
+    pub update_available: bool,
+    pub install_size: u64,
+    pub install_path: String,
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LegendaryDlUpdate {
+    pub progress: Option<f32>,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bps: Option<u64>,
+    pub eta_secs: Option<u64>,
+    pub message: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum GamesPayload {
@@ -640,6 +663,71 @@ pub fn info_in(paths: &HubPaths, app_name: &str) -> Result<serde_json::Value> {
     serde_json::from_str(&out.stdout).context("unexpected output from legendary info")
 }
 
+/// Checks for updates across all installed Epic Games titles via
+/// `legendary list-installed --tsv --check-updates`.
+pub fn check_updates_in(paths: &HubPaths) -> Result<Vec<LegendaryUpdateInfo>> {
+    if !available_in(paths) {
+        bail!("legendary is not installed");
+    }
+    if !signed_in(paths) {
+        bail!("legendary is not signed in");
+    }
+    let bin = command_path(paths);
+    let out = shell::run(&format!("{bin} list-installed --tsv --check-updates"));
+    if !out.ok() {
+        bail!("legendary check-updates failed: {}", out.error_line());
+    }
+    Ok(parse_updates_tsv(&out.stdout))
+}
+
+/// Parses TSV output from `legendary list-installed --tsv --check-updates`:
+/// `App name\tApp title\tInstalled version\tAvailable version\tUpdate available\tInstall size\tInstall path\tPlatform`
+pub fn parse_updates_tsv(raw: &str) -> Vec<LegendaryUpdateInfo> {
+    let mut items = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('\t').collect();
+        if cols.len() < 5 {
+            continue;
+        }
+        let app_name = cols[0].trim();
+        if app_name.is_empty() || app_name.eq_ignore_ascii_case("App name") {
+            continue;
+        }
+        let app_title = cols[1].trim();
+        let installed_version = cols[2].trim().to_string();
+        let available_version = cols[3].trim().to_string();
+        let update_available = cols[4].trim().eq_ignore_ascii_case("true")
+            || (!available_version.is_empty()
+                && !installed_version.is_empty()
+                && available_version != installed_version);
+        let install_size = cols
+            .get(5)
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let install_path = cols.get(6).map(|s| s.trim().to_string()).unwrap_or_default();
+        let platform = cols.get(7).map(|s| s.trim().to_string()).unwrap_or_default();
+        items.push(LegendaryUpdateInfo {
+            app_name: app_name.to_string(),
+            app_title: if app_title.is_empty() {
+                app_name.to_string()
+            } else {
+                app_title.to_string()
+            },
+            installed_version,
+            available_version,
+            update_available,
+            install_size,
+            install_path,
+            platform,
+        });
+    }
+    items
+}
+
 /// `legendary info` reports cloud saves as a folder template with placeholders.
 pub fn save_path(
     info: &serde_json::Value,
@@ -863,6 +951,150 @@ pub fn parse_progress_line(line: &str) -> Option<(f32, String)> {
     Some((fraction, label))
 }
 
+fn parse_size_to_bytes(raw: &str) -> Option<u64> {
+    let mut parts = raw.trim().split_whitespace();
+    let num_str = parts.next()?.trim_end_matches(',');
+    let unit = parts
+        .next()?
+        .trim_end_matches(|c: char| !c.is_ascii_alphabetic() && c != '/');
+    let val: f64 = num_str.parse().ok()?;
+    if !val.is_finite() || val < 0.0 {
+        return None;
+    }
+    let mult: f64 = match unit.to_ascii_lowercase().trim_end_matches("/s") {
+        "b" => 1.0,
+        "kb" => 1_000.0,
+        "kib" => 1024.0,
+        "mb" => 1_000_000.0,
+        "mib" => 1024.0 * 1024.0,
+        "gb" => 1_000_000_000.0,
+        "gib" => 1024.0 * 1024.0 * 1024.0,
+        "tb" => 1_000_000_000_000.0,
+        "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((val * mult).round() as u64)
+}
+
+fn parse_hms_to_secs(raw: &str) -> Option<u64> {
+    let token = raw
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ')')
+        .next()?;
+    let parts: Vec<&str> = token.split(':').collect();
+    match parts.as_slice() {
+        [h, m, s] => {
+            let h: u64 = h.parse().ok()?;
+            let m: u64 = m.parse().ok()?;
+            let s: u64 = s.parse().ok()?;
+            Some(h * 3600 + m * 60 + s)
+        }
+        [m, s] => {
+            let m: u64 = m.parse().ok()?;
+            let s: u64 = s.parse().ok()?;
+            Some(m * 60 + s)
+        }
+        _ => None,
+    }
+}
+
+/// Parses live download/verify/update output lines from `legendary` into
+/// structured updates suitable for `DownloadManager`.
+pub fn parse_dl_line(line: &str) -> Option<LegendaryDlUpdate> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // `[DLManager] INFO: = Progress: 42.35% (123/456), Running for 00:00:12, ETA: 00:01:23`
+    if let Some(idx) = trimmed.find("Progress:") {
+        let rest = trimmed[idx + "Progress:".len()..].trim();
+        if let Some(pct_end) = rest.find('%') {
+            if let Ok(pct) = rest[..pct_end].trim().parse::<f32>() {
+                let eta_secs = rest
+                    .find("ETA:")
+                    .and_then(|i| parse_hms_to_secs(&rest[i + "ETA:".len()..]));
+                return Some(LegendaryDlUpdate {
+                    progress: Some((pct / 100.0).clamp(0.0, 1.0)),
+                    eta_secs,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    // `Verification progress: 123/456 (27.0%) [12.3 MiB/s]`
+    if let Some(idx) = trimmed.find("Verification progress:") {
+        let rest = &trimmed[idx + "Verification progress:".len()..];
+        let progress = rest.find('(').and_then(|open| {
+            let sub = &rest[open + 1..];
+            let pct_end = sub.find('%')?;
+            let pct: f32 = sub[..pct_end].trim().parse().ok()?;
+            Some((pct / 100.0).clamp(0.0, 1.0))
+        });
+        let speed_bps = rest.find('[').and_then(|open| {
+            let sub = &rest[open + 1..];
+            let close = sub.find(']')?;
+            parse_size_to_bytes(&sub[..close])
+        });
+        if progress.is_some() || speed_bps.is_some() {
+            return Some(LegendaryDlUpdate {
+                progress,
+                speed_bps,
+                ..Default::default()
+            });
+        }
+    }
+
+    // `[DLManager] INFO:  - Downloaded: 512.34 MiB, Written: 500.12 MiB`
+    if let Some(idx) = trimmed.find("Downloaded:") {
+        let rest = &trimmed[idx + "Downloaded:".len()..];
+        if let Some(bytes) = parse_size_to_bytes(rest) {
+            return Some(LegendaryDlUpdate {
+                downloaded_bytes: Some(bytes),
+                ..Default::default()
+            });
+        }
+    }
+
+    // `[DLManager] INFO:  + Download    - 12.34 MiB/s (raw) / 15.67 MiB/s (decompressed)`
+    if trimmed.contains("+ Download") && trimmed.contains("/s") {
+        if let Some(dash) = trimmed.find(" - ") {
+            let rest = &trimmed[dash + 3..];
+            if let Some(bps) = parse_size_to_bytes(rest) {
+                return Some(LegendaryDlUpdate {
+                    speed_bps: Some(bps),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    // `[cli] INFO: Download size: 1234.56 MiB (Compressed)`
+    if let Some(idx) = trimmed.find("Download size:") {
+        let rest = &trimmed[idx + "Download size:".len()..];
+        if let Some(bytes) = parse_size_to_bytes(rest) {
+            return Some(LegendaryDlUpdate {
+                total_bytes: Some(bytes),
+                ..Default::default()
+            });
+        }
+    }
+
+    // `[cli] INFO: Install size: 5.67 GiB`
+    if let Some(idx) = trimmed.find("Install size:") {
+        let rest = &trimmed[idx + "Install size:".len()..];
+        if let Some(bytes) = parse_size_to_bytes(rest) {
+            return Some(LegendaryDlUpdate {
+                total_bytes: Some(bytes),
+                ..Default::default()
+            });
+        }
+    }
+
+    None
+}
+
 pub fn run(action: &Action) -> Result<shell::Output> {
     let command = action
         .command()
@@ -1062,5 +1294,50 @@ mod tests {
         assert!((frac - 0.4235).abs() < 0.001);
         assert_eq!(label, "42.3% · ETA: 00:01:23");
         assert!(parse_progress_line("[Core] INFO: Starting download").is_none());
+    }
+
+    #[test]
+    fn parse_updates_tsv_detects_available_updates() {
+        let tsv = concat!(
+            "App name\tApp title\tInstalled version\tAvailable version\tUpdate available\tInstall size\tInstall path\tPlatform\n",
+            "app1\tCris Tales\t1.0.7\t1.0.7\tFalse\t8955532252\t/home/deck/Games/CrisTales\tWindows\n",
+            "app2\tHades\t1.38\t1.39\tTrue\t123456\t/home/deck/Games/Hades\tWindows\n"
+        );
+        let parsed = parse_updates_tsv(tsv);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].app_name, "app1");
+        assert!(!parsed[0].update_available);
+        assert_eq!(parsed[0].installed_version, "1.0.7");
+        assert_eq!(parsed[1].app_name, "app2");
+        assert!(parsed[1].update_available);
+        assert_eq!(parsed[1].available_version, "1.39");
+        assert_eq!(parsed[1].install_size, 123456);
+    }
+
+    #[test]
+    fn parse_dl_line_extracts_progress_speed_bytes_and_eta() {
+        let p = parse_dl_line(
+            "[DLManager] INFO: = Progress: 42.35% (123/456), Running for 00:00:12, ETA: 00:01:23",
+        )
+        .unwrap();
+        assert!((p.progress.unwrap() - 0.4235).abs() < 0.001);
+        assert_eq!(p.eta_secs, Some(83));
+
+        let d = parse_dl_line("[DLManager] INFO:  - Downloaded: 512.00 MiB, Written: 500.00 MiB")
+            .unwrap();
+        assert_eq!(d.downloaded_bytes, Some(512 * 1024 * 1024));
+
+        let s = parse_dl_line(
+            "[DLManager] INFO:  + Download    - 10.00 MiB/s (raw) / 12.50 MiB/s (decompressed)",
+        )
+        .unwrap();
+        assert_eq!(s.speed_bps, Some(10 * 1024 * 1024));
+
+        let t = parse_dl_line("[cli] INFO: Download size: 2.00 GiB (Compressed)").unwrap();
+        assert_eq!(t.total_bytes, Some(2 * 1024 * 1024 * 1024));
+
+        let v = parse_dl_line("Verification progress: 123/456 (27.0%) [12.0 MiB/s]").unwrap();
+        assert!((v.progress.unwrap() - 0.27).abs() < 0.001);
+        assert_eq!(v.speed_bps, Some(12 * 1024 * 1024));
     }
 }

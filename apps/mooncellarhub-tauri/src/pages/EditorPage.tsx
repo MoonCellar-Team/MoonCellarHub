@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { SubTabs } from "../components/SubTabs";
 import {
   emulatorExecPlaceholderArgs,
   emulatorRomPlaceholder,
@@ -92,6 +93,7 @@ export function EditorPage({
   runners,
   protonTools,
   cores,
+  categories,
   defaultLauncherExecutables,
   busy,
   onChange,
@@ -101,6 +103,7 @@ export function EditorPage({
   onArtworkUpdated,
   onNotify,
   mooncellarWebUrl,
+  onOpenRetroCores,
   onReload,
 }: {
   draft: Launcher;
@@ -114,6 +117,7 @@ export function EditorPage({
   runners: PrefixLists;
   protonTools: CompatTool[];
   cores: RetroCore[];
+  categories: string[];
   defaultLauncherExecutables: Record<string, string>;
   busy: boolean;
   onChange: (next: Launcher) => void;
@@ -128,11 +132,16 @@ export function EditorPage({
   ) => void;
   onNotify: (title: string, text: string) => void;
   mooncellarWebUrl?: string;
+  onOpenRetroCores?: () => void;
   onReload?: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState("");
   const [filter, setFilter] = useState("");
+  const [activeTab, setActiveTab] = useState<"launch" | "artwork" | "mooncellar" | "options">(
+    "launch",
+  );
+  const [creatingCategory, setCreatingCategory] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [localIconPath, setLocalIconPath] = useState("");
   const [localPosterPath, setLocalPosterPath] = useState("");
@@ -428,6 +437,32 @@ export function EditorPage({
     );
   };
 
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(["Game"]);
+    for (const c of categories) {
+      const trimmed = c.trim();
+      if (trimmed) set.add(trimmed);
+    }
+    const current = (draft.info.category ?? "").trim();
+    if (current) set.add(current);
+    return Array.from(set)
+      .sort((a, b) => a.localeCompare(b))
+      .map((cat) => ({ value: cat, label: cat }));
+  }, [categories, draft.info.category]);
+
+  const editorTabs = [
+    { key: "launch", label: t("editor.tabLaunch") },
+    { key: "artwork", label: t("editor.tabArtwork") },
+    { key: "mooncellar", label: t("editor.tabMoonCellar") },
+    {
+      key: "options",
+      label:
+        draft.settings.length > 0
+          ? `${t("editor.tabOptions")} (${draft.settings.length})`
+          : t("editor.tabOptions"),
+    },
+  ] as const;
+
   return (
     <>
       <Box>
@@ -445,6 +480,21 @@ export function EditorPage({
           </div>
         </div>
 
+        <SubTabs
+          items={editorTabs.map((item) => item.label)}
+          current={editorTabs.findIndex((item) => item.key === activeTab)}
+          onChange={(idx) => {
+            const next = editorTabs[idx];
+            if (next) setActiveTab(next.key);
+          }}
+          ariaLabel={
+            previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")
+          }
+        />
+      </Box>
+
+      {activeTab === "launch" && (
+        <Box>
         <div className="mch-grid-2">
           <div className="mch-field-col">
             <span className="mch-field-label">{t("editor.nameLabel")}</span>
@@ -456,14 +506,47 @@ export function EditorPage({
           </div>
           <div className="mch-field-col">
             <span className="mch-field-label">{t("editor.categoryLabel")}</span>
-            <Input
-              value={draft.info.category ?? ""}
-              placeholder="Game"
-              onChange={(category) => onChange({ ...draft, info: { ...draft.info, category } })}
-            />
+            {creatingCategory ? (
+              <div className="mc-row">
+                <Input
+                  value={draft.info.category ?? ""}
+                  placeholder={t("editor.categoryNewPlaceholder")}
+                  onChange={(category) =>
+                    onChange({ ...draft, info: { ...draft.info, category } })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setCreatingCategory(false);
+                  }}
+                />
+                <Button kind="ghost" onClick={() => setCreatingCategory(false)}>
+                  {t("editor.categoryExisting")}
+                </Button>
+              </div>
+            ) : (
+              <div className="mc-row">
+                <Select
+                  value={(draft.info.category ?? "").trim()}
+                  options={categoryOptions}
+                  placeholder="Game"
+                  searchPlaceholder={t("common.search")}
+                  resetLabel={t("common.reset")}
+                  emptyLabel={t("common.nothingFound")}
+                  onChange={(category) =>
+                    onChange({ ...draft, info: { ...draft.info, category } })
+                  }
+                />
+                <Button kind="ghost" onClick={() => setCreatingCategory(true)}>
+                  {t("editor.categoryNew")}
+                </Button>
+              </div>
+            )}
           </div>
         </div>
+        </Box>
+      )}
 
+      {activeTab === "artwork" && (
+        <Box>
         <div className="mc-row mc-row--between">
           <SectionTitle>{t("artwork.sectionTitle")}</SectionTitle>
           <div className="mc-row">
@@ -609,7 +692,11 @@ export function EditorPage({
             </div>
           </div>
         </div>
+        </Box>
+      )}
 
+      {activeTab === "mooncellar" && (
+        <Box>
         <SectionTitle>{t("mc.linkSection")}</SectionTitle>
         <div className="mch-list-row">
           <div className="mch-list-row__main">
@@ -695,7 +782,11 @@ export function EditorPage({
             })
           }
         />
+        </Box>
+      )}
 
+      {activeTab === "launch" && (
+        <Box>
         <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
         <Segmented
           items={TYPES}
@@ -834,15 +925,24 @@ export function EditorPage({
                     onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
                   />
                   {runnerList.length > 0 && (
-                    <div className="mc-row">
-                      {runnerList.slice(0, 4).map((r) => (
-                        <Button
-                          key={r.path}
-                          onClick={() => onChange({ ...draft, info: { ...draft.info, runner: r.path } })}
-                        >
-                          {r.name}
-                        </Button>
-                      ))}
+                    <div className="mch-chip-list">
+                      {runnerList.slice(0, 4).map((r) => {
+                        const isActive = (draft.info.runner ?? "").trim() === r.path.trim();
+                        return (
+                          <button
+                            type="button"
+                            key={r.path}
+                            className={`mch-chip${isActive ? " mch-chip--active" : ""}`}
+                            title={r.path}
+                            onClick={() => onChange({ ...draft, info: { ...draft.info, runner: r.path } })}
+                          >
+                            {isActive && (
+                              <span className="mch-chip__check" aria-hidden="true">✓</span>
+                            )}
+                            <span className="mch-chip__label">{r.name}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </>
@@ -1008,24 +1108,41 @@ export function EditorPage({
             </div>
             {draft.info.type === "retroarch" && (
               <div className="mch-field-col">
-                <span className="mch-field-label">{t("editor.retroCoreLabel")}</span>
+                <div className="mc-row mc-row--between">
+                  <span className="mch-field-label">
+                    {t("editor.retroCoreLabel")}
+                    {cores.length > 0 ? ` (${cores.length})` : ""}
+                  </span>
+                  {onOpenRetroCores && (
+                    <Button kind="ghost" onClick={onOpenRetroCores}>
+                      {t("editor.retroCoreDownloadBtn")}
+                    </Button>
+                  )}
+                </div>
+                {cores.length > 0 && (
+                  <Select
+                    value={
+                      cores.some((c) => c.path === (draft.info.core ?? "").trim())
+                        ? (draft.info.core ?? "").trim()
+                        : ""
+                    }
+                    options={cores.map((c) => ({
+                      value: c.path,
+                      label: c.name,
+                      sub: c.path,
+                    }))}
+                    placeholder={t("common.selectPlaceholder")}
+                    searchPlaceholder={t("common.search")}
+                    resetLabel={t("common.reset")}
+                    emptyLabel={t("common.nothingFound")}
+                    onChange={(core) => onChange({ ...draft, info: { ...draft.info, core } })}
+                  />
+                )}
                 <Input
                   value={draft.info.core ?? ""}
                   placeholder="/usr/lib/libretro/..._libretro.so"
                   onChange={(core) => onChange({ ...draft, info: { ...draft.info, core } })}
                 />
-                {cores.length > 0 && (
-                  <div className="mc-row">
-                    {cores.slice(0, 4).map((c) => (
-                      <Button
-                        key={c.path}
-                        onClick={() => onChange({ ...draft, info: { ...draft.info, core: c.path } })}
-                      >
-                        {c.name}
-                      </Button>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </>
@@ -1033,7 +1150,11 @@ export function EditorPage({
 
         <SectionTitle>{t("editor.commandPreview")}</SectionTitle>
         <CodeBox value={preview} onCopy={onCopy} />
+        </Box>
+      )}
 
+      {activeTab === "options" && (
+        <Box>
         <div className="mc-row mc-row--between">
           <SectionTitle>{t("editor.settingsCatalog", { count: draft.settings.length })}</SectionTitle>
           <Input value={filter} onChange={setFilter} placeholder={t("editor.settingsFilterPlaceholder")} />
@@ -1118,7 +1239,11 @@ export function EditorPage({
             </div>
           );
         })}
+
+        <SectionTitle>{t("editor.commandPreview")}</SectionTitle>
+        <CodeBox value={preview} onCopy={onCopy} />
       </Box>
+      )}
 
       <MoonCellarLinkModal
         open={mcLinkOpen}

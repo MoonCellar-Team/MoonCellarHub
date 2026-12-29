@@ -24,6 +24,17 @@ use tauri::{AppHandle, Manager};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GameFileEntry {
+    pub path: String,
+    pub relative_path: String,
+    pub name: String,
+    pub ext: String,
+    pub size_bytes: u64,
+    pub launchable: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MoonCellarArtworkSyncDto {
     pub from_mooncellar: Vec<String>,
     pub from_sgdb: Vec<String>,
@@ -508,6 +519,7 @@ pub async fn mooncellar_start_download(
             torrent_handler: cfg.torrent_handler,
             executable_hint,
             headers: headers.unwrap_or_default(),
+            archive_password: None,
         },
     )
 }
@@ -732,4 +744,178 @@ fn open_url_in_browser(url: &str) {
         .stderr(Stdio::null());
     shell::clean_host_command(&mut cmd);
     let _ = cmd.spawn();
+}
+
+const LAUNCHABLE_EXTS: &[&str] = &[
+    "exe", "sh", "appimage", "iso", "rvz", "pkg", "nsp", "xci", "chd", "cue", "bin", "cso",
+    "wbfs", "gcm", "gcz", "3ds", "cia", "nds", "gba", "gbc", "gb", "nes", "sfc", "smc", "n64",
+    "z64", "v64", "pce", "md", "gen", "sms", "gg", "pbp", "bat", "msi",
+];
+
+const NON_LAUNCHABLE_EXTS: &[&str] = &[
+    "dll", "so", "dylib", "txt", "md", "json", "xml", "ini", "cfg", "yaml", "yml", "log", "png",
+    "jpg", "jpeg", "webp", "bmp", "gif", "ico", "svg", "mp3", "ogg", "wav", "flac", "mp4", "mkv",
+    "webm", "zip", "rar", "7z", "tar", "gz", "xz", "pdf", "html", "css", "js", "dat", "pak",
+];
+
+fn is_launchable_file(path: &std::path::Path, ext: &str) -> bool {
+    if LAUNCHABLE_EXTS.contains(&ext) {
+        return true;
+    }
+    if !ext.is_empty() && NON_LAUNCHABLE_EXTS.contains(&ext) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.is_file() && (meta.permissions().mode() & 0o111) != 0 && ext.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn dir_has_any_entry(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|mut rd| rd.next())
+        .is_some()
+}
+
+#[tauri::command]
+pub async fn mooncellar_list_downloaded_dirs() -> Result<BTreeMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(custom) = cfg
+            .default_download_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            roots.push(PathBuf::from(custom));
+        }
+        let default_root = paths.downloads_dir();
+        if !roots.iter().any(|r| r == &default_root) {
+            roots.push(default_root);
+        }
+        let mut map = BTreeMap::new();
+        for root in roots {
+            let Ok(rd) = std::fs::read_dir(&root) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                if dir_has_any_entry(&path) {
+                    map.entry(name.to_string())
+                        .or_insert_with(|| path.to_string_lossy().into_owned());
+                }
+            }
+        }
+        Ok(map)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn collect_game_files_recursive(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    depth: usize,
+    out: &mut Vec<GameFileEntry>,
+) {
+    const MAX_DEPTH: usize = 6;
+    const MAX_FILES: usize = 600;
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    for entry in rd.flatten() {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name == ".git" || name == "__MACOSX" {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            subdirs.push(path);
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        let launchable = is_launchable_file(&path, &ext);
+        out.push(GameFileEntry {
+            path: path.to_string_lossy().into_owned(),
+            relative_path: rel,
+            name: name.to_string(),
+            ext,
+            size_bytes: meta.len(),
+            launchable,
+        });
+    }
+    for sub in subdirs {
+        if out.len() >= MAX_FILES {
+            break;
+        }
+        collect_game_files_recursive(root, &sub, depth + 1, out);
+    }
+}
+
+#[tauri::command]
+pub async fn mooncellar_list_game_files(dir: String) -> Result<Vec<GameFileEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(dir.trim());
+        if !root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut files = Vec::new();
+        collect_game_files_recursive(&root, &root, 0, &mut files);
+        files.sort_by(|a, b| {
+            b.launchable
+                .cmp(&a.launchable)
+                .then_with(|| {
+                    let da = a.relative_path.matches('/').count();
+                    let db = b.relative_path.matches('/').count();
+                    da.cmp(&db)
+                })
+                .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+                .then_with(|| a.relative_path.to_lowercase().cmp(&b.relative_path.to_lowercase()))
+        });
+        Ok(files)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

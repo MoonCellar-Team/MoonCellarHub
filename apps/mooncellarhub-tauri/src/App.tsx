@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import "./mooncellarhub.css";
 import { formatSpeed, isActiveDownload } from "./lib/downloads";
 import {
   LOCALE_OPTIONS,
@@ -21,6 +20,7 @@ import {
   type IconName,
   type ToastItem,
 } from "./mooncellar-ui";
+import "./mooncellarhub.css";
 import { EditorPage } from "./pages/EditorPage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { LaunchersPage } from "./pages/LaunchersPage";
@@ -28,7 +28,7 @@ import { LegendaryPage } from "./pages/LegendaryPage";
 import { LogsPage } from "./pages/LogsPage";
 import { MoonCellarPage } from "./pages/MoonCellarPage";
 import { PackagesPage } from "./pages/PackagesPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 // import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
@@ -39,6 +39,7 @@ import type {
   LauncherArtwork,
   LegendGame,
   LegendaryInstallResult,
+  LegendaryUpdateInfo,
   MoonCellarConfig,
   MoonCellarGame,
   PlaytimeUpdatedEvent,
@@ -119,6 +120,7 @@ const EMPTY_STATE: AppState = {
   },
   faugusSources: [],
   lutrisSources: [],
+  wlibSources: [],
   legacyHlu: null,
   steamAccounts: [],
 };
@@ -141,11 +143,12 @@ export function App() {
   const [headerView, setHeaderView] = useState<
     "settings" | "logs" | "downloads" | "editor" | null
   >(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
+  const [packagesInitialSection, setPackagesInitialSection] = useState(0);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
   const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [logs, setLogs] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
@@ -344,9 +347,6 @@ export function App() {
     import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
         if (disposed) return;
-        const u1 = await listen<string>("mooncellarhub-log", (ev) => {
-          setLogs((prev) => [...prev.slice(-300), ev.payload]);
-        });
         const u2 = await listen<{ fraction: number; label: string }>("mooncellarhub-progress", (ev) => {
           setProgress(ev.payload);
         });
@@ -366,13 +366,12 @@ export function App() {
           setDownloads(ev.payload);
         });
         if (disposed) {
-          u1();
           u2();
           u3();
           u4();
           u5();
         } else {
-          unsubs.push(u1, u2, u3, u4, u5);
+          unsubs.push(u2, u3, u4, u5);
         }
       })
       .catch(() => {});
@@ -415,7 +414,6 @@ export function App() {
       await reload();
       return true;
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
       return false;
     } finally {
@@ -451,7 +449,6 @@ export function App() {
       );
       pushToast(t("task.launch"), msg, "play");
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
     }
   };
@@ -471,7 +468,6 @@ export function App() {
       );
       pushToast(t("task.stop"), msg, "stop");
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
     }
   };
@@ -500,7 +496,6 @@ export function App() {
         pushToast(t("task.forceKill"), t("launchers.forceKillNone"), "check");
       }
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
     }
   };
@@ -539,7 +534,6 @@ export function App() {
       await reload();
       return res;
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
       return null;
     } finally {
@@ -582,7 +576,6 @@ export function App() {
       await reload();
       return res;
     } catch (err) {
-      setLogs((prev) => [...prev.slice(-300), `ERROR: ${String(err)}`]);
       pushToast(t("common.error"), String(err), "bolt");
       return null;
     } finally {
@@ -681,26 +674,20 @@ export function App() {
               </span>
             )}
           </span>
-          <span
-            className={`mch-logs-btn${headerView === "logs" ? " mch-logs-btn--active" : ""}`}
+          <Button
+            kind={headerView === "logs" ? "accent" : "ghost"}
+            onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
+            title={t("tab.logs")}
           >
-            <Button
-              kind={headerView === "logs" ? "accent" : "ghost"}
-              onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
-              title={logs.length > 0 ? t("tab.logsCount", { count: logs.length }) : t("tab.logs")}
-            >
-              <Icon name="bolt" size={16} />
-              {t("tab.logs")}
-            </Button>
-            {logs.length > 0 && (
-              <span className="mch-logs-btn__badge" aria-hidden="true">
-                {logs.length > 99 ? "99+" : logs.length}
-              </span>
-            )}
-          </span>
+            <Icon name="bolt" size={16} />
+            {t("tab.logs")}
+          </Button>
           <Button
             kind={headerView === "settings" ? "accent" : "ghost"}
-            onClick={() => setHeaderView((view) => (view === "settings" ? null : "settings"))}
+            onClick={() => {
+              setSettingsInitialTab("general");
+              setHeaderView((view) => (view === "settings" ? null : "settings"));
+            }}
           >
             <Icon name="sliders" size={16} />
             {t("shell.settings")}
@@ -714,6 +701,7 @@ export function App() {
           current={headerView ? -1 : tab}
           onChange={(next) => {
             setHeaderView(null);
+            if (next === 4) setPackagesInitialSection(0);
             setTab(next);
           }}
           showShoulders
@@ -732,6 +720,7 @@ export function App() {
           defaultLauncherExecutables={state.defaultLauncherExecutables}
           runners={state.runners}
           protonTools={state.umu.protonTools}
+          initialTab={settingsInitialTab}
           onChangeLocale={changeLanguage}
           onSetCloseToTray={setCloseToTray}
           onMooncellarConfigChanged={setMooncellarConfig}
@@ -753,10 +742,8 @@ export function App() {
 
       {headerView === "logs" && (
         <LogsPage
-          logs={logs}
           progress={progress}
           onCopy={copyText}
-          onClear={() => setLogs([])}
           onBack={() => setHeaderView(null)}
         />
       )}
@@ -775,6 +762,36 @@ export function App() {
               previousName: null,
             });
           }}
+          onCreateLegendaryLauncher={(task) => {
+            const defaultUmu = state.defaultLauncherExecutables.umu?.trim();
+            const defaultProton = state.defaultLauncherExecutables.proton?.trim();
+            const defaultWine = state.defaultLauncherExecutables.wine?.trim();
+            const runnerType =
+              defaultUmu || state.system.tools.umuRun
+                ? "umu"
+                : defaultProton
+                  ? "proton"
+                  : "wine";
+            const runner =
+              runnerType === "umu"
+                ? defaultUmu || undefined
+                : runnerType === "proton"
+                  ? defaultProton || undefined
+                  : defaultWine || undefined;
+            setDraft({
+              name: task.gameName,
+              info: {
+                type: "legendary",
+                id: task.gameId ?? task.gameSlug,
+                runnerType,
+                runner,
+                category: "Games",
+              },
+              settings: [],
+            });
+            setEditingName(null);
+            setHeaderView("editor");
+          }}
           onReload={reload}
           onNotify={(title, text) => pushToast(title, text)}
           onBack={() => setHeaderView(null)}
@@ -792,7 +809,9 @@ export function App() {
           steamAccounts={state.steamAccounts}
           faugusSources={state.faugusSources}
           lutrisSources={state.lutrisSources}
+          wlibSources={state.wlibSources}
           legacyHlu={state.legacyHlu}
+          mooncellarWebUrl={mooncellarConfig.webBaseUrl}
           busy={busy}
           onCreate={() => {
             setDraft(newLauncherDraft(state.defaultLauncherExecutables));
@@ -818,6 +837,9 @@ export function App() {
           }}
           onImportLutris={async (options) => {
             await runTask(t("task.importLutris"), "lutris_import_games", { options });
+          }}
+          onImportWlib={async (options) => {
+            await runTask(t("task.importWlib"), "wlib_import_games", { options });
           }}
           onImportLegacy={async (options) => {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });
@@ -849,6 +871,13 @@ export function App() {
           runners={state.runners}
           protonTools={state.umu.protonTools}
           cores={state.system.retroCores}
+          categories={Array.from(
+            new Set(
+              state.launchers
+                .map((l) => (l.info.category ?? "").trim())
+                .filter(Boolean),
+            ),
+          ).sort((a, b) => a.localeCompare(b))}
           defaultLauncherExecutables={state.defaultLauncherExecutables}
           busy={busy}
           onChange={setDraft}
@@ -865,6 +894,11 @@ export function App() {
           onArtworkUpdated={handleArtworkUpdated}
           onNotify={(title, text) => pushToast(title, text)}
           mooncellarWebUrl={mooncellarConfig.webBaseUrl}
+          onOpenRetroCores={() => {
+            setHeaderView(null);
+            setPackagesInitialSection(4);
+            setTab(4);
+          }}
           onReload={async () => {
             await reload();
             setArtworkRev((r) => r + 1);
@@ -880,6 +914,7 @@ export function App() {
           legendary={state.legendaryStatus}
           winetricks={state.winetricksStatus}
           busy={busy}
+          initialSection={packagesInitialSection}
           onUpdateSettings={() => runTask(t("task.catalog"), "update_settings_catalog")}
           onInstallGit={(name) => runTask(t("task.gitPackage"), "install_git_package", { name })}
           onInstallLatest={(name) => runTask(t("task.release"), "install_latest_package", { name })}
@@ -913,6 +948,7 @@ export function App() {
           }
           onLegendaryInstall={installLegendary}
           onWinetricksInstall={installWinetricks}
+          onReload={reload}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />
@@ -961,12 +997,70 @@ export function App() {
           accountId={state.legendaryAccountId}
           defaultDir={state.legendaryDefaultDir}
           busy={busy}
+          downloads={downloads}
           onFetchGames={(installed) =>
             invokeOrFallback<LegendGame[]>("legendary_list", { installed }, () => [])
           }
           onFetchInfo={(appName) =>
             invokeOrFallback<unknown>("legendary_info", { appName }, () => ({}))
           }
+          onCheckUpdates={() =>
+            invokeOrFallback<LegendaryUpdateInfo[]>("legendary_check_updates", undefined, () => [])
+          }
+          onStartDownload={async (action, game, basePath) => {
+            try {
+              const task = await invokeOrFallback<DownloadTask | null>(
+                "legendary_start_download",
+                {
+                  action,
+                  appName: game.appName,
+                  appTitle: game.appTitle,
+                  cover: game.bannerUrl ?? game.posterUrl ?? null,
+                  basePath: basePath ?? null,
+                },
+                () => null,
+              );
+              if (task) {
+                pushToast("Legendary", t("legendary.downloadQueued", { title: game.appTitle }), "check");
+              }
+              return task;
+            } catch (err) {
+              pushToast(t("common.error"), String(err), "bolt");
+              return null;
+            }
+          }}
+          onCancelDownload={cancelDownload}
+          onOpenDownloads={() => setHeaderView("downloads")}
+          onCreateLauncher={(game) => {
+            const defaultUmu = state.defaultLauncherExecutables.umu?.trim();
+            const defaultProton = state.defaultLauncherExecutables.proton?.trim();
+            const defaultWine = state.defaultLauncherExecutables.wine?.trim();
+            const runnerType =
+              defaultUmu || state.system.tools.umuRun
+                ? "umu"
+                : defaultProton
+                  ? "proton"
+                  : "wine";
+            const runner =
+              runnerType === "umu"
+                ? defaultUmu || undefined
+                : runnerType === "proton"
+                  ? defaultProton || undefined
+                  : defaultWine || undefined;
+            setDraft({
+              name: game.appTitle,
+              info: {
+                type: "legendary",
+                id: game.appName,
+                runnerType,
+                runner,
+                category: "Games",
+              },
+              settings: [],
+            });
+            setEditingName(null);
+            setHeaderView("editor");
+          }}
           onAction={(kind, appName, path) =>
             runTask("Legendary", "legendary_action", {
               kind,
@@ -992,6 +1086,7 @@ export function App() {
           }}
           onSignInWithCode={(code) => runTask("Legendary", "legendary_auth_code", { code })}
           onCopy={copyText}
+          onNotify={(title, text) => pushToast(title, text)}
         />
       )}
 
@@ -1010,8 +1105,12 @@ export function App() {
           config={mooncellarConfig}
           downloads={downloads}
           defaultLauncherExecutables={state.defaultLauncherExecutables}
+          retroCores={state.system.retroCores}
           busy={busy}
-          onOpenSettings={() => setHeaderView("settings")}
+          onOpenSettings={() => {
+            setSettingsInitialTab("mooncellar");
+            setHeaderView("settings");
+          }}
           onOpenDownloads={() => setHeaderView("downloads")}
           onCancelDownload={cancelDownload}
           onRescanDownload={rescanDownload}
