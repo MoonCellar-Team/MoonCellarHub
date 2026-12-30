@@ -59,7 +59,6 @@ const TYPES = [
   "proton",
   "umu",
   "legendary",
-  "steam",
   "retroarch",
   "pcsx2",
   "dolphin",
@@ -846,7 +845,7 @@ export function EditorPage({
                       <Select
                         value={(draft.info.category ?? "").trim()}
                         options={categoryOptions}
-                        placeholder={draft.info.type === "steam" ? "Steam" : "Game"}
+                        placeholder="Game"
                         searchPlaceholder={t("common.search")}
                         resetLabel={t("common.reset")}
                         emptyLabel={t("common.nothingFound")}
@@ -877,15 +876,6 @@ export function EditorPage({
             if (!nextType) return;
             const prevType = draft.info.type;
             const nextInfo = { ...draft.info, type: nextType };
-            const curCat = (draft.info.category ?? "").trim();
-            if (
-              nextType === "steam" &&
-              (!curCat || curCat === "Game" || curCat === "Games")
-            ) {
-              nextInfo.category = "Steam";
-            } else if (prevType === "steam" && nextType !== "steam" && curCat === "Steam") {
-              nextInfo.category = "Game";
-            }
             if (isEmulatorType(nextType)) {
               const curExec = (draft.info.executable ?? "").trim();
               const prevDefault = defaultEmulatorExecutable(
@@ -1178,17 +1168,6 @@ export function EditorPage({
                 }
               />
             </div>
-          </div>
-        )}
-
-        {draft.info.type === "steam" && (
-          <div className="mch-field-col">
-            <span className="mch-field-label">Steam AppID</span>
-            <Input
-              value={draft.info.id ?? ""}
-              placeholder="367520"
-              onChange={(id) => onChange({ ...draft, info: { ...draft.info, id } })}
-            />
           </div>
         )}
 

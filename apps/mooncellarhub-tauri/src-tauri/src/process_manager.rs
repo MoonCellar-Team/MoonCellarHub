@@ -7,9 +7,9 @@
 //! fork into a new session (e.g. `wineserver`, `umu-run`, or sub-launchers).
 
 use mooncellarhub_core::paths::HubPaths;
-use mooncellarhub_core::{mooncellar, shell, steam, store};
+use mooncellarhub_core::{mooncellar, shell, store};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,9 +27,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const PLAYTIME_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 const PRESENCE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(45);
 const STOP_GRACE_PERIOD: Duration = Duration::from_secs(3);
-const STEAM_LAUNCH_STARTUP_GRACE: Duration = Duration::from_secs(45);
-const STEAM_POLL_INTERVAL: Duration = Duration::from_secs(1);
-const STEAM_WATCHER_INTERVAL: Duration = Duration::from_secs(2);
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -72,7 +69,6 @@ struct RunningEntry {
     name: String,
     pid: u32,
     pgid: i32,
-    steam_app_id: Option<u64>,
     started_at: Instant,
     started_at_unix: u64,
     base_playtime_seconds: u64,
@@ -214,7 +210,6 @@ impl ProcessManager {
             name: launcher_name.to_string(),
             pid,
             pgid,
-            steam_app_id: None,
             started_at,
             started_at_unix,
             base_playtime_seconds,
@@ -240,152 +235,26 @@ impl ProcessManager {
         Ok(dto)
     }
 
-    /// Launches a stored `type: "steam"` launcher via `steam://rungameid/<app_id>` and
-    /// monitors the game process via `/proc` (`SteamAppId=<app_id>`).
-    pub fn spawn_steam_launcher(
-        &self,
-        app: &AppHandle,
-        paths: HubPaths,
-        launcher_name: &str,
-        app_id: u64,
-        pre_launch: Option<&str>,
-        post_launch: Option<&str>,
-    ) -> Result<RunningLauncherDto, String> {
-        if self.is_running(launcher_name) {
-            return Err(format!("Launcher {launcher_name} is already running"));
-        }
-
-        if let Some(pre_cmd) = pre_launch.map(str::trim).filter(|s| !s.is_empty()) {
-            let mut c = Command::new("bash");
-            c.arg("-c").arg(pre_cmd).stdin(Stdio::null());
-            shell::clean_host_command(&mut c);
-            let _ = c.status();
-        }
-
-        let uri = format!("steam://rungameid/{app_id}");
-        steam::open_steam_uri(&paths, &uri).map_err(|e| e.to_string())?;
-
-        let dto = self.attach_steam_entry(
-            app,
-            paths,
-            launcher_name,
-            app_id,
-            0,
-            true,
-            post_launch.map(str::to_string),
-        )?;
-        Ok(dto)
-    }
-
-    /// Starts a lightweight background watcher that attaches to any stored `type: "steam"`
-    /// launcher started externally (e.g. directly from the Steam client).
-    pub fn start_steam_watcher(&self, app: AppHandle, paths: HubPaths) {
-        let inner = Arc::clone(&self.inner);
-        std::thread::spawn(move || loop {
-            std::thread::sleep(STEAM_WATCHER_INTERVAL);
-            let launchers = match store::load_launchers(&paths) {
-                Ok(list) => list,
-                Err(_) => continue,
-            };
-            let steam_launchers: Vec<(String, u64)> = launchers
-                .into_iter()
-                .filter(|l| l.info.kind == "steam")
-                .filter_map(|l| {
-                    let app_id = l.info.id.as_deref()?.trim().parse::<u64>().ok()?;
-                    Some((l.name, app_id))
-                })
-                .collect();
-            if steam_launchers.is_empty() {
-                continue;
-            }
-            let running_apps = scan_running_steam_app_ids();
-            if running_apps.is_empty() {
-                continue;
-            }
-            for (name, app_id) in steam_launchers {
-                let Some(&pid) = running_apps.get(&app_id) else {
-                    continue;
-                };
-                let already = inner
-                    .lock()
-                    .map(|g| {
-                        g.contains_key(&name)
-                            || g.values().any(|e| e.steam_app_id == Some(app_id))
-                    })
-                    .unwrap_or(true);
-                if already {
-                    continue;
-                }
-                let _ = attach_steam_entry_inner(
-                    &inner,
-                    &app,
-                    paths.clone(),
-                    &name,
-                    app_id,
-                    pid,
-                    false,
-                    None,
-                );
-            }
-        });
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn attach_steam_entry(
-        &self,
-        app: &AppHandle,
-        paths: HubPaths,
-        launcher_name: &str,
-        app_id: u64,
-        initial_pid: u32,
-        wait_for_startup: bool,
-        post_launch: Option<String>,
-    ) -> Result<RunningLauncherDto, String> {
-        attach_steam_entry_inner(
-            &self.inner,
-            app,
-            paths,
-            launcher_name,
-            app_id,
-            initial_pid,
-            wait_for_startup,
-            post_launch,
-        )
-    }
-
     pub fn stop_launcher(&self, app: &AppHandle, name: &str) -> Result<bool, String> {
-        let (pgid, run_id, steam_app_id, already_stopping) = {
+        let (pgid, run_id, already_stopping) = {
             let mut guard = self.inner.lock().map_err(|e| e.to_string())?;
             let Some(entry) = guard.get_mut(name) else {
                 return Ok(false);
             };
             let prev = entry.stopping;
             entry.stopping = true;
-            (
-                entry.pgid,
-                entry.run_id.clone(),
-                entry.steam_app_id,
-                prev,
-            )
+            (entry.pgid, entry.run_id.clone(), prev)
         };
 
         emit_running_snapshot(app, &self.inner);
 
         if already_stopping {
             // Second click while stopping -> immediate SIGKILL.
-            if let Some(app_id) = steam_app_id {
-                signal_steam_app(app_id, SIGKILL);
-            } else {
-                signal_run(pgid, &run_id, SIGKILL);
-            }
+            signal_run(pgid, &run_id, SIGKILL);
             return Ok(true);
         }
 
-        if let Some(app_id) = steam_app_id {
-            signal_steam_app(app_id, SIGTERM);
-        } else {
-            signal_run(pgid, &run_id, SIGTERM);
-        }
+        signal_run(pgid, &run_id, SIGTERM);
 
         // Escalate to SIGKILL after grace period if processes ignore SIGTERM (common in Wine/Proton).
         let inner = Arc::clone(&self.inner);
@@ -407,11 +276,7 @@ impl ProcessManager {
                 .map(|g| g.values().any(|e| e.run_id == target_run_id))
                 .unwrap_or(false);
             if still_tracked {
-                if let Some(app_id) = steam_app_id {
-                    signal_steam_app(app_id, SIGKILL);
-                } else {
-                    signal_run(pgid, &target_run_id, SIGKILL);
-                }
+                signal_run(pgid, &target_run_id, SIGKILL);
             }
         });
 
@@ -419,12 +284,12 @@ impl ProcessManager {
     }
 
     pub fn force_kill_all(&self, app: &AppHandle) -> Result<ForceKillSummary, String> {
-        let tracked: Vec<(i32, String, Option<u64>)> = {
+        let tracked: Vec<(i32, String)> = {
             let mut guard = self.inner.lock().map_err(|e| e.to_string())?;
             let mut list = Vec::with_capacity(guard.len());
             for entry in guard.values_mut() {
                 entry.stopping = true;
-                list.push((entry.pgid, entry.run_id.clone(), entry.steam_app_id));
+                list.push((entry.pgid, entry.run_id.clone()));
             }
             list
         };
@@ -434,17 +299,11 @@ impl ProcessManager {
         }
 
         let mut signaled_pids: HashSet<i32> = HashSet::new();
-        for (pgid, run_id, steam_app_id) in &tracked {
-            if let Some(app_id) = steam_app_id {
-                for pid in find_pids_for_steam_app(*app_id) {
-                    signaled_pids.insert(pid);
-                }
-            } else {
-                for pid in find_pids_for_run(*pgid, run_id) {
-                    signaled_pids.insert(pid);
-                }
-                signal_process_group(*pgid, SIGKILL);
+        for (pgid, run_id) in &tracked {
+            for pid in find_pids_for_run(*pgid, run_id) {
+                signaled_pids.insert(pid);
             }
+            signal_process_group(*pgid, SIGKILL);
         }
 
         // Also catch any orphaned processes tagged by MoonCellarHub (e.g. from a previous app session).
@@ -534,167 +393,6 @@ fn monitor_process(
         let _ = app.emit(
             "mooncellarhub-log",
             format!("[{}] exited after {}s", entry.name, elapsed),
-        );
-    } else {
-        let _ = app.emit("mooncellarhub-log", format!("[{initial_name}] exited"));
-    }
-
-    emit_running_snapshot(&app, &inner);
-    sync_presence_for_running(&inner, &paths);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn attach_steam_entry_inner(
-    inner: &Arc<Mutex<BTreeMap<String, RunningEntry>>>,
-    app: &AppHandle,
-    paths: HubPaths,
-    launcher_name: &str,
-    app_id: u64,
-    initial_pid: u32,
-    wait_for_startup: bool,
-    post_launch: Option<String>,
-) -> Result<RunningLauncherDto, String> {
-    let started_at = Instant::now();
-    let started_at_unix = unix_now_secs();
-    let seq = RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let run_id = format!("steam-{app_id}-{started_at_unix}-{seq}");
-
-    let local_steam_secs = steam::read_local_playtime(&paths)
-        .get(&app_id)
-        .map(|p| p.playtime_minutes.saturating_mul(60))
-        .unwrap_or(0);
-    let stored_secs = store::load_app_config(&paths)
-        .unwrap_or_default()
-        .playtime_for(launcher_name);
-    let base_playtime_seconds = stored_secs.max(local_steam_secs);
-
-    let entry = RunningEntry {
-        run_id: run_id.clone(),
-        name: launcher_name.to_string(),
-        pid: initial_pid,
-        pgid: 0,
-        steam_app_id: Some(app_id),
-        started_at,
-        started_at_unix,
-        base_playtime_seconds,
-        flushed_seconds: 0,
-        stopping: false,
-    };
-    let dto = entry.to_dto();
-
-    {
-        let mut guard = inner.lock().map_err(|e| e.to_string())?;
-        guard.insert(launcher_name.to_string(), entry);
-    }
-    emit_running_snapshot(app, inner);
-    {
-        let inner_bg = Arc::clone(inner);
-        let paths_bg = paths.clone();
-        std::thread::spawn(move || {
-            sync_presence_for_running(&inner_bg, &paths_bg);
-        });
-    }
-
-    let inner_mon = Arc::clone(inner);
-    let app_handle = app.clone();
-    let initial_name = launcher_name.to_string();
-    std::thread::spawn(move || {
-        monitor_steam_process(
-            inner_mon,
-            app_handle,
-            paths,
-            initial_name,
-            run_id,
-            app_id,
-            wait_for_startup,
-            post_launch,
-        );
-    });
-
-    Ok(dto)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn monitor_steam_process(
-    inner: Arc<Mutex<BTreeMap<String, RunningEntry>>>,
-    app: AppHandle,
-    paths: HubPaths,
-    initial_name: String,
-    run_id: String,
-    app_id: u64,
-    wait_for_startup: bool,
-    post_launch: Option<String>,
-) {
-    let startup_deadline = Instant::now() + STEAM_LAUNCH_STARTUP_GRACE;
-    let mut ever_seen = !wait_for_startup;
-    let mut last_flush = Instant::now();
-    let mut last_presence = Instant::now();
-
-    loop {
-        let pids = find_pids_for_steam_app(app_id);
-        if !pids.is_empty() {
-            if !ever_seen {
-                ever_seen = true;
-                if let Ok(mut guard) = inner.lock() {
-                    if let Some(entry) = guard.values_mut().find(|e| e.run_id == run_id) {
-                        entry.pid = pids[0] as u32;
-                    }
-                }
-                emit_running_snapshot(&app, &inner);
-            }
-        } else if ever_seen || Instant::now() >= startup_deadline {
-            break;
-        }
-
-        if last_flush.elapsed() >= PLAYTIME_FLUSH_INTERVAL {
-            last_flush = Instant::now();
-            flush_entry_playtime(&inner, &app, &paths, &run_id);
-        }
-
-        if last_presence.elapsed() >= PRESENCE_HEARTBEAT_INTERVAL {
-            last_presence = Instant::now();
-            let inner_bg = Arc::clone(&inner);
-            let paths_bg = paths.clone();
-            std::thread::spawn(move || {
-                sync_presence_for_running(&inner_bg, &paths_bg);
-            });
-        }
-
-        std::thread::sleep(STEAM_POLL_INTERVAL);
-    }
-
-    if let Some(post_cmd) = post_launch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let mut c = Command::new("bash");
-        c.arg("-c").arg(post_cmd).stdin(Stdio::null());
-        shell::clean_host_command(&mut c);
-        let _ = c.status();
-    }
-
-    let removed = {
-        let mut guard = inner.lock().ok();
-        guard.as_mut().and_then(|map| {
-            let key = map
-                .iter()
-                .find(|(_, e)| e.run_id == run_id)
-                .map(|(k, _)| k.clone());
-            key.and_then(|k| map.remove(&k))
-        })
-    };
-
-    if let Some(entry) = removed {
-        let elapsed = entry.started_at.elapsed().as_secs();
-        let delta = elapsed.saturating_sub(entry.flushed_seconds);
-        let total = persist_playtime_delta(&paths, &entry.name, delta);
-        let _ = app.emit(
-            EVENT_PLAYTIME_UPDATED,
-            PlaytimeUpdatedPayload {
-                name: entry.name.clone(),
-                total_seconds: total,
-            },
-        );
-        let _ = app.emit(
-            "mooncellarhub-log",
-            format!("[{}] exited after {}s (Steam AppID {app_id})", entry.name, elapsed),
         );
     } else {
         let _ = app.emit("mooncellarhub-log", format!("[{initial_name}] exited"));
@@ -856,129 +554,6 @@ fn signal_run(pgid: i32, run_id: &str, sig: i32) {
     for pid in pids {
         signal_pid(pid, sig);
     }
-}
-
-fn signal_steam_app(app_id: u64, sig: i32) {
-    for pid in find_pids_for_steam_app(app_id) {
-        signal_pid(pid, sig);
-    }
-}
-
-fn extract_steam_app_id_from_environ(raw: &[u8]) -> Option<u64> {
-    for entry in raw.split(|&b| b == 0) {
-        if let Some(rest) = entry
-            .strip_prefix(b"SteamAppId=")
-            .or_else(|| entry.strip_prefix(b"SteamGameId="))
-        {
-            if let Ok(s) = std::str::from_utf8(rest) {
-                if let Ok(id) = s.trim().parse::<u64>() {
-                    if id > 0 {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn extract_steam_app_id_from_cmdline(raw: &[u8]) -> Option<u64> {
-    for arg in raw.split(|&b| b == 0) {
-        if let Some(rest) = arg.strip_prefix(b"AppId=") {
-            if let Ok(s) = std::str::from_utf8(rest) {
-                if let Ok(id) = s.trim().parse::<u64>() {
-                    if id > 0 {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Finds all live (non-zombie) PIDs belonging to a Steam game with `app_id`.
-fn find_pids_for_steam_app(app_id: u64) -> Vec<i32> {
-    let self_pid = std::process::id() as i32;
-    let mut result = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return result;
-    };
-    for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        let Ok(pid) = name.parse::<i32>() else {
-            continue;
-        };
-        if pid <= 1 || pid == self_pid {
-            continue;
-        }
-        let proc_dir = entry.path();
-        let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) else {
-            continue;
-        };
-        let Some((state, _)) = parse_proc_stat_state_and_pgrp(&stat) else {
-            continue;
-        };
-        if state == 'Z' || state == 'X' {
-            continue;
-        }
-        if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
-            if extract_steam_app_id_from_cmdline(&cmdline) == Some(app_id) {
-                result.push(pid);
-                continue;
-            }
-        }
-        if let Ok(environ) = fs::read(proc_dir.join("environ")) {
-            if extract_steam_app_id_from_environ(&environ) == Some(app_id) {
-                result.push(pid);
-            }
-        }
-    }
-    result
-}
-
-/// Scans `/proc` for all currently running Steam games (`app_id -> representative pid`).
-fn scan_running_steam_app_ids() -> HashMap<u64, u32> {
-    let self_pid = std::process::id() as i32;
-    let mut result = HashMap::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return result;
-    };
-    for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        let Ok(pid) = name.parse::<i32>() else {
-            continue;
-        };
-        if pid <= 1 || pid == self_pid {
-            continue;
-        }
-        let proc_dir = entry.path();
-        let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) else {
-            continue;
-        };
-        let Some((state, _)) = parse_proc_stat_state_and_pgrp(&stat) else {
-            continue;
-        };
-        if state == 'Z' || state == 'X' {
-            continue;
-        }
-        if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
-            if let Some(app_id) = extract_steam_app_id_from_cmdline(&cmdline) {
-                result.entry(app_id).or_insert(pid as u32);
-                continue;
-            }
-        }
-        if let Ok(environ) = fs::read(proc_dir.join("environ")) {
-            if let Some(app_id) = extract_steam_app_id_from_environ(&environ) {
-                result.entry(app_id).or_insert(pid as u32);
-            }
-        }
-    }
-    result
 }
 
 /// Parses `(state_char, pgrp)` from Linux `/proc/<pid>/stat` content.

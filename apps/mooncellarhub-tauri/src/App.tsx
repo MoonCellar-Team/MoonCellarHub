@@ -37,7 +37,6 @@ import { LogsPage } from "./pages/LogsPage";
 import { MoonCellarPage } from "./pages/MoonCellarPage";
 import { PackagesPage } from "./pages/PackagesPage";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
-import { SteamPage } from "./pages/SteamPage";
 import { WinePage } from "./pages/WinePage";
 import type {
   AppState,
@@ -257,7 +256,6 @@ export function App() {
     t("tab.launchers"),
     t("tab.mooncellar"),
     t("tab.legendary"),
-    t("tab.steam"),
     t("tab.wineUmu"),
     t("tab.packages"),
   ];
@@ -718,7 +716,7 @@ export function App() {
           current={headerView ? -1 : tab}
           onChange={(next) => {
             setHeaderView(null);
-            if (next === 5) setPackagesInitialSection(0);
+            if (next === 4) setPackagesInitialSection(0);
             setTab(next);
           }}
           showShoulders
@@ -930,7 +928,7 @@ export function App() {
           onOpenRetroCores={() => {
             setHeaderView(null);
             setPackagesInitialSection(4);
-            setTab(5);
+            setTab(4);
           }}
           onReload={async () => {
             await reload();
@@ -939,7 +937,7 @@ export function App() {
         />
       )}
 
-      {!headerView && tab === 5 && (
+      {!headerView && tab === 4 && (
         <PackagesPage
           packages={state.packages}
           umu={state.umu}
@@ -1001,7 +999,7 @@ export function App() {
         />
       )}
 
-      {!headerView && tab === 4 && (
+      {!headerView && tab === 3 && (
         <WinePage
           prefixes={state.prefixes}
           runners={state.runners}
@@ -1040,7 +1038,7 @@ export function App() {
           onDeleteRunner={(kind, index, removeDir) =>
             runTask(t("task.runner"), "runner_delete", { kind, index, removeDir })
           }
-          onOpenPackages={() => setTab(5)}
+          onOpenPackages={() => setTab(4)}
         />
       )}
 
@@ -1096,7 +1094,7 @@ export function App() {
               path: path ?? null,
             })
           }
-          onOpenPackages={() => setTab(5)}
+          onOpenPackages={() => setTab(4)}
           onOpenAuthUrl={async () => {
             try {
               const url = await invokeOrFallback<string>(
@@ -1114,22 +1112,6 @@ export function App() {
           }}
           onSignInWithCode={(code) => runTask("Legendary", "legendary_auth_code", { code })}
           onCopy={copyText}
-          onNotify={(title, text) => pushToast(title, text)}
-        />
-      )}
-
-      {!headerView && tab === 3 && (
-        <SteamPage
-          system={state.system}
-          launchers={state.launchers}
-          downloads={downloads}
-          mooncellarWebUrl={mooncellarConfig.webBaseUrl}
-          onOpenDownloads={() => setHeaderView("downloads")}
-          onOpenLaunchers={() => {
-            setHeaderView(null);
-            setTab(0);
-          }}
-          onRefreshState={() => void reload()}
           onNotify={(title, text) => pushToast(title, text)}
         />
       )}

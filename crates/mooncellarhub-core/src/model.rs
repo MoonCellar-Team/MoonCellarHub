@@ -15,12 +15,11 @@ where
 }
 
 /// Launcher types understood by the engine.
-pub const LAUNCHER_TYPES: [&str; 11] = [
+pub const LAUNCHER_TYPES: [&str; 10] = [
     "wine",
     "proton",
     "umu",
     "legendary",
-    "steam",
     "retroarch",
     "pcsx2",
     "dolphin",

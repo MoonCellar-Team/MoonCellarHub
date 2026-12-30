@@ -61,9 +61,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     let mut complete: Vec<String> = Vec::new();
     let steam_path = paths.steam_install_path();
 
-    let is_steam_options_builder =
-        info.kind == "steam" && info.id.as_deref().map(str::trim).unwrap_or("").is_empty();
-    if !is_steam_options_builder {
+    if info.kind != "steam" {
         if let Some(pre_cmd) = info.pre_launch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             complete.push(format!("{};", pre_cmd.trim_end_matches(';')));
         }
@@ -289,22 +287,9 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             });
         }
         "steam" => {
-            let app_id = opt(&info.id).trim().to_string();
-            if app_id.is_empty() {
-                complete.extend(pre.clone());
-                complete.push("%command%".to_string());
-                complete.extend(post.clone());
-            } else {
-                let uri = format!("steam://rungameid/{app_id}");
-                if paths.is_flatpak_steam() {
-                    complete.push(format!(
-                        "flatpak run com.valvesoftware.Steam \"{uri}\""
-                    ));
-                } else {
-                    complete.push(format!("steam \"{uri}\""));
-                }
-                complete.push(debug);
-            }
+            complete.extend(pre.clone());
+            complete.push("%command%".to_string());
+            complete.extend(post.clone());
         }
         "retroarch" => {
             complete.extend(pre.clone());
@@ -365,7 +350,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
     }
 
-    if !is_steam_options_builder {
+    if info.kind != "steam" {
         if let Some(post_cmd) = info.post_launch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             complete.push(format!("; {}", post_cmd.trim_start_matches(';').trim()));
         }

@@ -175,20 +175,9 @@ export function DownloadsPage({
 
                     <div className="mc-row mch-download-card__actions">
                       {active ? (
-                        task.kind === "steam" ? (
-                          <Button
-                            kind="ghost"
-                            onClick={() =>
-                              void invokeOrFallback("steam_open_downloads", undefined, () => {})
-                            }
-                          >
-                            {t("steam.openSteamDownloads")}
-                          </Button>
-                        ) : (
-                          <Button kind="danger" onClick={() => void onCancel(task.id)}>
-                            {t("downloads.cancel")}
-                          </Button>
-                        )
+                        <Button kind="danger" onClick={() => void onCancel(task.id)}>
+                          {t("downloads.cancel")}
+                        </Button>
                       ) : (
                         <>
                           {(task.status === "completed" || task.status === "handedOff") && (
@@ -206,7 +195,7 @@ export function DownloadsPage({
                                   {t("downloads.openFolder")}
                                 </Button>
                               )}
-                              {isGame && task.kind !== "legendary" && task.kind !== "steam" && (
+                              {isGame && task.kind !== "legendary" && (
                                 <Button kind="ghost" onClick={() => void handleRescan(task)}>
                                   {t("mc.rescanFolder")}
                                 </Button>

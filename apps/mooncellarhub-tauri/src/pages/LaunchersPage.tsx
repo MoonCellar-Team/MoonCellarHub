@@ -108,7 +108,6 @@ function inferMooncellarPlatformHint(launcher: Launcher): string | null {
     case "proton":
     case "umu":
     case "legendary":
-    case "steam":
       return "pc";
     case "linux":
       return "linux";
