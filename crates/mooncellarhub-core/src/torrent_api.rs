@@ -1,7 +1,7 @@
-//! Clean-room RPDL (`dl.rpdl.net`) torrent search and authenticated `.torrent` fetcher.
+//! Generic JSON torrent search and authenticated `.torrent` fetcher.
 //!
-//! Search is public; downloading `.torrent` files requires a Bearer token stored in
-//! `site-auth.json` under `dl.rpdl.net` (either as `Authorization: Bearer <token>` or raw token).
+//! Uses user-configured base URLs (from `DownloadSource` with `kind: "torrentApi"`)
+//! and optional Bearer tokens stored in `site-auth.json` under the source's domain.
 
 use crate::http;
 use crate::paths::HubPaths;
@@ -16,16 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const RPDL_DOMAIN: &str = "dl.rpdl.net";
-const RPDL_BASE_URL: &str = "https://dl.rpdl.net";
 const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(1100);
 const SEARCH_CACHE_TTL_SECS: u64 = 24 * 3600;
 const MAX_TORRENT_BYTES: usize = 14 * 1024 * 1024;
 
-static LAST_RPDL_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static LAST_API_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 fn pace_request() {
-    let lock = LAST_RPDL_REQUEST.get_or_init(|| Mutex::new(None));
+    let lock = LAST_API_REQUEST.get_or_init(|| Mutex::new(None));
     let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(prev) = *guard {
         let elapsed = prev.elapsed();
@@ -41,6 +39,36 @@ fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn normalize_base_url(base_url: &str) -> Result<(String, String)> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        bail!("Torrent API source URL is empty");
+    }
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{}", trimmed)
+    };
+    let domain = site_auth::normalize_domain(&url);
+    if domain.is_empty() {
+        bail!("Invalid torrent API source URL: {}", base_url);
+    }
+    Ok((url, domain))
+}
+
+fn cache_slug(domain: &str) -> String {
+    domain
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn url_encode_query(input: &str) -> String {
@@ -59,7 +87,7 @@ fn url_encode_query(input: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct RpdlTorrent {
+pub struct TorrentApiItem {
     pub id: u64,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,14 +103,19 @@ pub struct RpdlTorrent {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct CachedRpdlSearch {
+struct CachedTorrentSearch {
     at: u64,
-    results: Vec<RpdlTorrent>,
+    results: Vec<TorrentApiItem>,
 }
 
-fn rpdl_headers(paths: &HubPaths, require_auth: bool) -> Result<BTreeMap<String, String>> {
+fn api_headers(
+    paths: &HubPaths,
+    base_url: &str,
+    domain: &str,
+    require_auth: bool,
+) -> Result<BTreeMap<String, String>> {
     let auth = site_auth::load_store(paths);
-    let mut headers = site_auth::headers_for_url(&auth, RPDL_BASE_URL);
+    let mut headers = site_auth::headers_for_url(&auth, base_url);
     headers
         .entry("Accept".to_string())
         .or_insert_with(|| "application/json".to_string());
@@ -95,17 +128,32 @@ fn rpdl_headers(paths: &HubPaths, require_auth: bool) -> Result<BTreeMap<String,
     }
 
     if require_auth && !headers.contains_key("Authorization") {
-        bail!("RPDL Bearer token is not configured. Add your token for dl.rpdl.net in Settings -> Site Auth.");
+        bail!(
+            "Bearer token is not configured for {}. Add it in Settings -> Site Auth.",
+            domain
+        );
     }
     Ok(headers)
 }
 
-pub fn test_auth(paths: &HubPaths) -> SiteAuthTestResult {
-    let headers = match rpdl_headers(paths, false) {
+pub fn test_auth(paths: &HubPaths, base_url: &str) -> SiteAuthTestResult {
+    let (base, domain) = match normalize_base_url(base_url) {
+        Ok(v) => v,
+        Err(e) => {
+            return SiteAuthTestResult {
+                domain: site_auth::normalize_domain(base_url),
+                ok: false,
+                status: "invalid_url".to_string(),
+                message: e.to_string(),
+            };
+        }
+    };
+
+    let headers = match api_headers(paths, &base, &domain, false) {
         Ok(h) => h,
         Err(e) => {
             return SiteAuthTestResult {
-                domain: RPDL_DOMAIN.to_string(),
+                domain,
                 ok: false,
                 status: "error".to_string(),
                 message: e.to_string(),
@@ -116,13 +164,13 @@ pub fn test_auth(paths: &HubPaths) -> SiteAuthTestResult {
     pace_request();
     let url = format!(
         "{}/api/torrents?page_size=1&page=0&sort=uploaded_DESC&categories=&search=game",
-        RPDL_BASE_URL
+        base
     );
     let resp = match http::request_with_map("GET", &url, None, &headers, 25, true) {
         Ok(r) => r,
         Err(e) => {
             return SiteAuthTestResult {
-                domain: RPDL_DOMAIN.to_string(),
+                domain,
                 ok: false,
                 status: "network_error".to_string(),
                 message: e.to_string(),
@@ -133,31 +181,42 @@ pub fn test_auth(paths: &HubPaths) -> SiteAuthTestResult {
     if resp.status == 200 {
         let has_token = headers.contains_key("Authorization");
         return SiteAuthTestResult {
-            domain: RPDL_DOMAIN.to_string(),
+            domain: domain.clone(),
             ok: true,
             status: if has_token { "ok" } else { "search_only" }.to_string(),
             message: if has_token {
-                "RPDL reachable (Bearer token configured)".to_string()
+                format!("{} reachable (Bearer token configured)", domain)
             } else {
-                "RPDL search reachable (add Bearer token to download .torrent files)".to_string()
+                format!(
+                    "{} search reachable (add Bearer token to download .torrent files)",
+                    domain
+                )
             },
         };
     }
 
     SiteAuthTestResult {
-        domain: RPDL_DOMAIN.to_string(),
+        domain: domain.clone(),
         ok: false,
         status: format!("http_{}", resp.status),
-        message: format!("RPDL returned HTTP {}", resp.status),
+        message: format!("{} returned HTTP {}", domain, resp.status),
     }
 }
 
-fn cache_path(paths: &HubPaths) -> PathBuf {
-    paths.providers_cache_dir().join("rpdl-search.json")
+fn cache_path(paths: &HubPaths, domain: &str) -> PathBuf {
+    paths
+        .providers_cache_dir()
+        .join(format!("torrent-api-{}.json", cache_slug(domain)))
 }
 
-/// Searches public RPDL torrents by title (24-hour disk cache).
-pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTorrent>> {
+/// Searches a torrent API endpoint by title (24-hour disk cache).
+pub fn search(
+    paths: &HubPaths,
+    base_url: &str,
+    query: &str,
+    refresh: bool,
+) -> Result<Vec<TorrentApiItem>> {
+    let (base, domain) = normalize_base_url(base_url)?;
     let trimmed = query.trim();
     if trimmed.len() < 2 {
         return Ok(Vec::new());
@@ -165,8 +224,9 @@ pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTo
 
     let key = trimmed.to_ascii_lowercase();
     let now = unix_now();
-    let path = cache_path(paths);
-    let mut cache: HashMap<String, CachedRpdlSearch> = store::read_json(&path).unwrap_or_default();
+    let path = cache_path(paths, &domain);
+    let mut cache: HashMap<String, CachedTorrentSearch> =
+        store::read_json(&path).unwrap_or_default();
 
     if !refresh {
         if let Some(entry) = cache.get(&key) {
@@ -176,24 +236,24 @@ pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTo
         }
     }
 
-    let headers = rpdl_headers(paths, false)?;
+    let headers = api_headers(paths, &base, &domain, false)?;
     pace_request();
     let url = format!(
         "{}/api/torrents?page_size=30&page=0&sort=uploaded_DESC&categories=&search={}",
-        RPDL_BASE_URL,
+        base,
         url_encode_query(trimmed)
     );
     let resp = http::request_with_map("GET", &url, None, &headers, 25, true)
-        .context("Failed to query RPDL search")?;
+        .with_context(|| format!("Failed to query {} search", domain))?;
     if resp.status == 429 {
-        bail!("RPDL rate limit reached. Try again shortly.");
+        bail!("{} rate limit reached. Try again shortly.", domain);
     }
     if resp.status >= 400 {
-        bail!("RPDL search returned HTTP {}", resp.status);
+        bail!("{} search returned HTTP {}", domain, resp.status);
     }
 
-    let payload: Value =
-        serde_json::from_str(&resp.body).context("Invalid JSON returned by RPDL")?;
+    let payload: Value = serde_json::from_str(&resp.body)
+        .with_context(|| format!("Invalid JSON returned by {}", domain))?;
     let rows = payload
         .pointer("/data/results")
         .or_else(|| payload.get("results"))
@@ -220,7 +280,7 @@ pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTo
         if title.is_empty() {
             continue;
         }
-        results.push(RpdlTorrent {
+        results.push(TorrentApiItem {
             id,
             title,
             size_bytes: row
@@ -245,7 +305,7 @@ pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTo
     cache.retain(|_, v| now.saturating_sub(v.at) < SEARCH_CACHE_TTL_SECS);
     cache.insert(
         key,
-        CachedRpdlSearch {
+        CachedTorrentSearch {
             at: now,
             results: results.clone(),
         },
@@ -254,33 +314,43 @@ pub fn search(paths: &HubPaths, query: &str, refresh: bool) -> Result<Vec<RpdlTo
     Ok(results)
 }
 
-/// Downloads a `.torrent` file from RPDL using the saved Bearer token and writes it to `dest_dir`.
-pub fn fetch_torrent_file(paths: &HubPaths, torrent_id: u64, dest_dir: &Path) -> Result<PathBuf> {
-    let headers = rpdl_headers(paths, true)?;
+/// Downloads a `.torrent` file using the saved Bearer token and writes it to `dest_dir`.
+pub fn fetch_torrent_file(
+    paths: &HubPaths,
+    base_url: &str,
+    torrent_id: u64,
+    dest_dir: &Path,
+) -> Result<PathBuf> {
+    let (base, domain) = normalize_base_url(base_url)?;
+    let headers = api_headers(paths, &base, &domain, true)?;
     pace_request();
 
-    let url = format!("{}/api/torrent/download/{}", RPDL_BASE_URL, torrent_id);
+    let url = format!("{}/api/torrent/download/{}", base, torrent_id);
     let (status, bytes) = http::request_bytes_with_map(&url, &headers, 30, true)
-        .context("Failed to download .torrent from RPDL")?;
+        .with_context(|| format!("Failed to download .torrent from {}", domain))?;
 
     if status == 401 || status == 403 {
-        bail!("RPDL rejected your Bearer token (HTTP {}). Update it in Settings -> Site Auth.", status);
+        bail!(
+            "{} rejected your Bearer token (HTTP {}). Update it in Settings -> Site Auth.",
+            domain,
+            status
+        );
     }
     if status == 404 {
-        bail!("RPDL torrent #{} not found.", torrent_id);
+        bail!("Torrent #{} not found on {}.", torrent_id, domain);
     }
     if status == 429 {
-        bail!("RPDL rate limit reached. Try again shortly.");
+        bail!("{} rate limit reached. Try again shortly.", domain);
     }
     if status >= 400 || bytes.is_empty() || bytes.len() > MAX_TORRENT_BYTES {
-        bail!("RPDL returned an invalid .torrent response (HTTP {})", status);
+        bail!("{} returned an invalid .torrent response (HTTP {})", domain, status);
     }
     if bytes.first() != Some(&b'd') || bytes.last() != Some(&b'e') {
-        bail!("RPDL response is not a valid bencoded .torrent file");
+        bail!("{} response is not a valid bencoded .torrent file", domain);
     }
 
     fs::create_dir_all(dest_dir)?;
-    let out_path = dest_dir.join(format!("rpdl-{}.torrent", torrent_id));
+    let out_path = dest_dir.join(format!("torrent-{}.torrent", torrent_id));
     fs::write(&out_path, &bytes)?;
     Ok(out_path)
 }

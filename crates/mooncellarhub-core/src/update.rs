@@ -6,26 +6,26 @@ use crate::{Reporter, SilentReporter};
 use anyhow::{bail, Context, Result};
 use std::fs;
 
-/// The upstream repository that owns `settings.json` and `packages.json`.
-pub const SETTINGS_REPOSITORY: &str = "https://github.com/sergeyhist/hlu-js.git";
-
-fn repository() -> String {
+fn repository() -> Option<String> {
     std::env::var("MOONCELLARHUB_SETTINGS_REPO")
         .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| SETTINGS_REPOSITORY.to_string())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 pub fn update_settings(paths: &HubPaths, reporter: &dyn Reporter) -> Result<()> {
+    let Some(repo) = repository() else {
+        bail!("Settings catalog repository is not configured (set MOONCELLARHUB_SETTINGS_REPO)");
+    };
     let checkout = paths.root().join(".mooncellarhub-settings-update");
     if checkout.exists() {
         fs::remove_dir_all(&checkout).ok();
     }
-    reporter.log(&format!("cloning {}", repository()));
+    reporter.log(&format!("cloning {}", repo));
     let out = shell::run_streaming(
         &format!(
             "git clone --depth 1 \"{}\" \"{}\"",
-            repository(),
+            repo,
             checkout.display()
         ),
         &mut |line| reporter.log(line),
@@ -62,8 +62,8 @@ mod tests {
     #[test]
     fn repository_can_be_overridden() {
         std::env::set_var("MOONCELLARHUB_SETTINGS_REPO", "https://example.com/repo.git");
-        assert_eq!(repository(), "https://example.com/repo.git");
+        assert_eq!(repository().as_deref(), Some("https://example.com/repo.git"));
         std::env::remove_var("MOONCELLARHUB_SETTINGS_REPO");
-        assert_eq!(repository(), SETTINGS_REPOSITORY);
+        assert_eq!(repository(), None);
     }
 }

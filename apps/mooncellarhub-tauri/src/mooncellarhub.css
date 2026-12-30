@@ -1627,7 +1627,7 @@
   max-height: 280px;
 }
 
-.mch-f95-thread {
+.mch-forum-thread {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1635,24 +1635,24 @@
   border-bottom: 1px solid var(--color-border-primary);
 }
 
-.mch-f95-thread:last-child {
+.mch-forum-thread:last-child {
   border-bottom: none;
 }
 
-.mch-f95-thread__row {
+.mch-forum-thread__row {
   border: none;
   padding: 0;
   background: transparent;
 }
 
-.mch-f95-builds {
+.mch-forum-builds {
   padding-left: 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.mch-f95-build-row {
+.mch-forum-build-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1660,7 +1660,7 @@
   gap: 6px;
 }
 
-.mch-f95-mirrors {
+.mch-forum-mirrors {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

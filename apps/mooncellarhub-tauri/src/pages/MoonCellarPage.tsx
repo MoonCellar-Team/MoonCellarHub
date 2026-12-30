@@ -528,6 +528,7 @@ export function MoonCellarPage({
 
       <GameDetailModal
         game={selected}
+        sources={config.sources}
         defaultDownloadDir={config.defaultDownloadDir}
         downloads={downloads}
         statusKey={selected ? primaryStatusKey(playthroughsByGame.get(selected.id)) : null}

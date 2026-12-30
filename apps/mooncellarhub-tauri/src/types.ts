@@ -564,7 +564,7 @@ export function parseMarkup(text: string): Array<{ text: string; tone?: "cyan" |
   return out;
 }
 
-export type SourceKind = "url" | "file";
+export type SourceKind = "url" | "file" | "xenforo" | "torrentApi";
 export type TorrentHandler = "system" | "aria2c";
 
 export interface MoonCellarAccount {
@@ -821,7 +821,13 @@ export interface BrowserCookieImportResult {
   store: SiteAuthStore;
 }
 
-export interface F95SearchItem {
+export interface SiteAuthImportResult {
+  store: SiteAuthStore;
+  imported: number;
+  skipped: number;
+}
+
+export interface ForumSearchItem {
   threadId: number;
   title: string;
   creator?: string | null;
@@ -835,7 +841,7 @@ export interface F95SearchItem {
   score: number;
 }
 
-export interface F95Mirror {
+export interface ForumMirror {
   host: string;
   label: string;
   url: string;
@@ -844,23 +850,23 @@ export interface F95Mirror {
   part?: string | null;
 }
 
-export interface F95Build {
+export interface ForumBuild {
   label: string;
   platform: string;
   kind: string;
-  mirrors: F95Mirror[];
+  mirrors: ForumMirror[];
 }
 
-export interface F95ThreadBuilds {
+export interface ForumThreadBuilds {
   threadId: number;
   title: string;
   version?: string | null;
   signedIn: boolean;
   archivePassword?: string | null;
-  builds: F95Build[];
+  builds: ForumBuild[];
 }
 
-export interface F95ResolvedLink {
+export interface ForumResolvedLink {
   url: string;
   host: string;
   inAppSupported: boolean;
@@ -868,7 +874,7 @@ export interface F95ResolvedLink {
   message?: string | null;
 }
 
-export interface RpdlTorrent {
+export interface TorrentApiItem {
   id: number;
   title: string;
   sizeBytes?: number | null;

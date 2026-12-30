@@ -1,6 +1,6 @@
 //! Per-domain authentication and cookie storage (`site-auth.json`, mode 0600 on Unix).
 //!
-//! Used by authenticated live providers (such as F95Zone and RPDL) as well as
+//! Used by user-configured authenticated live providers as well as
 //! user-configured external JSON download sources that sit behind login or Cloudflare.
 
 use crate::paths::HubPaths;
@@ -294,6 +294,57 @@ pub fn remove_entry(paths: &HubPaths, domain: &str) -> Result<SiteAuthStore> {
     data.sites.remove(&key);
     save_store(paths, &data)?;
     Ok(data)
+}
+
+/// Bulk-imports a list of site auth entries, normalizing domains/cookies and persisting atomically.
+/// Returns `(updated_store, imported_count, skipped_count)`.
+pub fn import_entries(
+    paths: &HubPaths,
+    entries: Vec<SiteAuthEntry>,
+    overwrite: bool,
+) -> Result<(SiteAuthStore, usize, usize)> {
+    let mut data = load_store(paths);
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+
+    for mut entry in entries {
+        let domain = normalize_domain(&entry.domain);
+        if domain.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        if !overwrite && data.sites.contains_key(&domain) {
+            skipped += 1;
+            continue;
+        }
+        entry.domain = domain.clone();
+        entry.cookie = parse_cookie_input(&entry.cookie, Some(&domain));
+        entry.user_agent = entry
+            .user_agent
+            .replace(['\r', '\n'], " ")
+            .trim()
+            .to_string();
+        entry.authorization = entry
+            .authorization
+            .replace(['\r', '\n'], " ")
+            .trim()
+            .to_string();
+        entry.headers.retain(|k, v| {
+            let kt = k.trim();
+            let vt = v.trim();
+            !kt.is_empty()
+                && !vt.is_empty()
+                && !kt.contains(['\r', '\n'])
+                && !vt.contains(['\r', '\n'])
+        });
+        data.sites.insert(domain, entry);
+        imported += 1;
+    }
+
+    if imported > 0 {
+        save_store(paths, &data)?;
+    }
+    Ok((data, imported, skipped))
 }
 
 /// Finds the best matching enabled [`SiteAuthEntry`] for `url` (exact domain or parent domain).
@@ -715,7 +766,7 @@ fn score_cookie_set(domain: &str, cookies: &BTreeMap<String, String>) -> usize {
             score += 25;
         }
     }
-    if domain == "f95zone.to" && cookies.contains_key("xf_user") {
+    if !domain.is_empty() && cookies.contains_key("xf_user") {
         score += 200;
     }
     score
@@ -812,35 +863,35 @@ mod tests {
 
     #[test]
     fn normalizes_domains_and_urls() {
-        assert_eq!(normalize_domain("https://www.F95Zone.to/threads/123/"), "f95zone.to");
-        assert_eq!(normalize_domain(".dl.rpdl.net:443"), "dl.rpdl.net");
+        assert_eq!(normalize_domain("https://www.Example.org/threads/123/"), "example.org");
+        assert_eq!(normalize_domain(".api.example.net:443"), "api.example.net");
         assert_eq!(
-            host_from_url("https://www.f95zone.to/sam/latest_alpha/latest_data.php"),
-            Some("f95zone.to".to_string())
+            host_from_url("https://www.example.org/sam/latest_alpha/latest_data.php"),
+            Some("example.org".to_string())
         );
     }
 
     #[test]
     fn parses_raw_json_and_netscape_cookies() {
         assert_eq!(
-            parse_cookie_input("Cookie: xf_user=123; xf_session=abc; cf_clearance=xyz", Some("f95zone.to")),
+            parse_cookie_input("Cookie: xf_user=123; xf_session=abc; cf_clearance=xyz", Some("example.org")),
             "cf_clearance=xyz; xf_session=abc; xf_user=123"
         );
 
         let json_input = r#"[
-            {"name": "xf_user", "value": "42", "domain": ".f95zone.to"},
+            {"name": "xf_user", "value": "42", "domain": ".example.org"},
             {"name": "other", "value": "99", "domain": "example.com"}
         ]"#;
-        assert_eq!(parse_cookie_input(json_input, Some("f95zone.to")), "xf_user=42");
+        assert_eq!(parse_cookie_input(json_input, Some("example.org")), "xf_user=42");
 
         let netscape = "\
 # Netscape HTTP Cookie File
-#HttpOnly_.f95zone.to\tTRUE\t/\tTRUE\t1900000000\txf_session\tsess123
-.f95zone.to\tTRUE\t/\tTRUE\t1900000000\txf_user\tuser99
+#HttpOnly_.example.org\tTRUE\t/\tTRUE\t1900000000\txf_session\tsess123
+.example.org\tTRUE\t/\tTRUE\t1900000000\txf_user\tuser99
 .other.org\tTRUE\t/\tTRUE\t1900000000\tfoo\tbar
 ";
         assert_eq!(
-            parse_cookie_input(netscape, Some("f95zone.to")),
+            parse_cookie_input(netscape, Some("example.org")),
             "xf_session=sess123; xf_user=user99"
         );
     }
@@ -849,16 +900,16 @@ mod tests {
     fn matches_exact_and_subdomain_entries() {
         let mut store = SiteAuthStore::default();
         store.sites.insert(
-            "f95zone.to".to_string(),
+            "example.org".to_string(),
             SiteAuthEntry {
-                domain: "f95zone.to".to_string(),
+                domain: "example.org".to_string(),
                 enabled: true,
                 cookie: "xf_user=1".to_string(),
                 user_agent: "CustomUA/1.0".to_string(),
                 ..Default::default()
             },
         );
-        let h = headers_for_url(&store, "https://attachments.f95zone.to/file.png");
+        let h = headers_for_url(&store, "https://attachments.example.org/file.png");
         assert_eq!(h.get("Cookie").map(String::as_str), Some("xf_user=1"));
         assert_eq!(h.get("User-Agent").map(String::as_str), Some("CustomUA/1.0"));
     }
@@ -882,9 +933,9 @@ mod tests {
 import sqlite3, sys
 conn = sqlite3.connect(sys.argv[1])
 conn.execute("CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, expiry INTEGER)")
-conn.execute("INSERT INTO moz_cookies VALUES ('xf_user', '12345', '.f95zone.to', 4102444800)")
-conn.execute("INSERT INTO moz_cookies VALUES ('xf_session', 'sess_ok', 'f95zone.to', 0)")
-conn.execute("INSERT INTO moz_cookies VALUES ('expired_one', 'old', '.f95zone.to', 1000)")
+conn.execute("INSERT INTO moz_cookies VALUES ('xf_user', '12345', '.example.org', 4102444800)")
+conn.execute("INSERT INTO moz_cookies VALUES ('xf_session', 'sess_ok', 'example.org', 0)")
+conn.execute("INSERT INTO moz_cookies VALUES ('expired_one', 'old', '.example.org', 1000)")
 conn.execute("INSERT INTO moz_cookies VALUES ('other_site', 'nope', '.example.com', 4102444800)")
 conn.commit()
 conn.close()
@@ -895,7 +946,7 @@ conn.close()
             .unwrap();
         assert!(status.success());
 
-        let cookies = extract_cookies_from_db_file("firefox", &db, "f95zone.to").unwrap();
+        let cookies = extract_cookies_from_db_file("firefox", &db, "example.org").unwrap();
         assert_eq!(cookies.get("xf_user").map(String::as_str), Some("12345"));
         assert_eq!(cookies.get("xf_session").map(String::as_str), Some("sess_ok"));
         assert!(!cookies.contains_key("expired_one"));

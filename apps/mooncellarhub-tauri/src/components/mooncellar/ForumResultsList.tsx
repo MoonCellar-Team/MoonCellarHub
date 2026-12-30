@@ -2,10 +2,17 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { invokeOrFallback } from "../../lib/tauri";
 import { Button, LoadingState, StatusBadge } from "../../mooncellar-ui";
-import type { DownloadTask, F95SearchItem, F95ThreadBuilds, MoonCellarGame } from "../../types";
+import type {
+  DownloadSource,
+  DownloadTask,
+  ForumSearchItem,
+  ForumThreadBuilds,
+  MoonCellarGame,
+} from "../../types";
 import { openExternalUrl } from "./helpers";
 
-export function F95ResultsList({
+export function ForumResultsList({
+  source,
   game,
   active,
   customInstallDir,
@@ -16,6 +23,7 @@ export function F95ResultsList({
   onDownloadStarted,
   onNotify,
 }: {
+  source: DownloadSource;
   game: MoonCellarGame;
   active: boolean;
   customInstallDir: string;
@@ -28,36 +36,31 @@ export function F95ResultsList({
 }) {
   const { t } = useI18n();
   const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState<F95SearchItem[]>([]);
+  const [results, setResults] = useState<ForumSearchItem[]>([]);
   const [searched, setSearched] = useState(false);
   const [buildsLoading, setBuildsLoading] = useState<number | null>(null);
-  const [buildsByThread, setBuildsByThread] = useState<Record<number, F95ThreadBuilds>>({});
+  const [buildsByThread, setBuildsByThread] = useState<Record<number, ForumThreadBuilds>>({});
 
-  useEffect(() => {
-    setResults([]);
-    setSearched(false);
-    setBuildsByThread({});
-    setBuildsLoading(null);
-  }, [game.id]);
+  const sourceLabel = source.name || source.location;
 
   const search = useCallback(
     async (refresh = false) => {
       setLoading(true);
       try {
-        const items = await invokeOrFallback<F95SearchItem[]>(
-          "f95_search",
-          { query: game.name, refresh },
+        const items = await invokeOrFallback<ForumSearchItem[]>(
+          "xenforo_search",
+          { baseUrl: source.location, query: game.name, refresh },
           () => [],
         );
         setResults(items);
         setSearched(true);
       } catch (err) {
-        onNotify(t("f95.tab"), String(err));
+        onNotify(sourceLabel, String(err));
       } finally {
         setLoading(false);
       }
     },
-    [game.name, onNotify, t],
+    [source.location, sourceLabel, game.name, onNotify],
   );
 
   useEffect(() => {
@@ -69,16 +72,16 @@ export function F95ResultsList({
   const loadThreadBuilds = async (threadId: number) => {
     setBuildsLoading(threadId);
     try {
-      const builds = await invokeOrFallback<F95ThreadBuilds | null>(
-        "f95_thread_builds",
-        { threadUrlOrId: String(threadId) },
+      const builds = await invokeOrFallback<ForumThreadBuilds | null>(
+        "xenforo_thread_builds",
+        { baseUrl: source.location, threadUrlOrId: String(threadId) },
         () => null,
       );
       if (builds) {
         setBuildsByThread((prev) => ({ ...prev, [threadId]: builds }));
       }
     } catch (err) {
-      onNotify(t("f95.tab"), String(err));
+      onNotify(sourceLabel, String(err));
     } finally {
       setBuildsLoading(null);
     }
@@ -92,8 +95,9 @@ export function F95ResultsList({
     onStartingDownloadChange(true);
     try {
       const task = await invokeOrFallback<DownloadTask | null>(
-        "f95_start_download",
+        "xenforo_start_download",
         {
+          baseUrl: source.location,
           gameId: game.id,
           gameSlug: game.slug,
           gameName: game.name,
@@ -107,10 +111,10 @@ export function F95ResultsList({
       );
       if (task) {
         onDownloadStarted(task.id);
-        onNotify(t("f95.tab"), t("downloads.started", { name: game.name }));
+        onNotify(sourceLabel, t("downloads.started", { name: game.name }));
       }
     } catch (err) {
-      onNotify(t("f95.tab"), String(err));
+      onNotify(sourceLabel, String(err));
     } finally {
       onStartingDownloadChange(false);
     }
@@ -122,20 +126,20 @@ export function F95ResultsList({
     <>
       <div className="mc-row">
         <Button kind="ghost" disabled={loading || busy} onClick={() => void search(true)}>
-          {loading ? t("shell.busy") : t("f95.search")}
+          {loading ? t("shell.busy") : t("liveForum.search")}
         </Button>
       </div>
       {loading ? (
         <LoadingState label={t("shell.busy")} />
       ) : results.length === 0 ? (
-        <p className="mc-caption">{t("f95.noResults")}</p>
+        <p className="mc-caption">{t("liveForum.noResults")}</p>
       ) : (
         <div className="mch-list mch-mc-scroll-list mch-mc-scroll-list--lg">
           {results.map((item) => {
             const threadBuilds = buildsByThread[item.threadId];
             return (
-              <div key={item.threadId} className="mch-f95-thread">
-                <div className="mch-list-row mch-f95-thread__row">
+              <div key={item.threadId} className="mch-forum-thread">
+                <div className="mch-list-row mch-forum-thread__row">
                   <div className="mch-list-row__main">
                     <span className="mch-list-row__title">
                       {item.title}
@@ -148,34 +152,36 @@ export function F95ResultsList({
                   </div>
                   <div className="mc-row">
                     <Button kind="ghost" onClick={() => void openExternalUrl(item.url)}>
-                      {t("f95.openBrowser")}
+                      {t("liveForum.openBrowser")}
                     </Button>
                     <Button
                       kind="accent"
                       disabled={buildsLoading === item.threadId || busy}
                       onClick={() => void loadThreadBuilds(item.threadId)}
                     >
-                      {buildsLoading === item.threadId ? t("shell.busy") : t("f95.loadMirrors")}
+                      {buildsLoading === item.threadId
+                        ? t("shell.busy")
+                        : t("liveForum.loadMirrors")}
                     </Button>
                   </div>
                 </div>
 
                 {threadBuilds && (
-                  <div className="mch-f95-builds">
+                  <div className="mch-forum-builds">
                     {!threadBuilds.signedIn && (
-                      <StatusBadge tone="negative">{t("f95.notSignedIn")}</StatusBadge>
+                      <StatusBadge tone="negative">{t("liveForum.notSignedIn")}</StatusBadge>
                     )}
                     {threadBuilds.archivePassword && (
                       <StatusBadge tone="attention">
-                        {t("f95.password", { password: threadBuilds.archivePassword })}
+                        {t("liveForum.password", { password: threadBuilds.archivePassword })}
                       </StatusBadge>
                     )}
                     {threadBuilds.builds.map((b, bIdx) => (
-                      <div key={bIdx} className="mch-f95-build-row">
+                      <div key={bIdx} className="mch-forum-build-row">
                         <span className="mc-caption">
                           <strong>{b.label}</strong> ({b.platform} / {b.kind})
                         </span>
-                        <div className="mch-f95-mirrors">
+                        <div className="mch-forum-mirrors">
                           {b.mirrors.map((m, mIdx) =>
                             m.inAppSupported ? (
                               <Button
@@ -190,7 +196,7 @@ export function F95ResultsList({
                                   )
                                 }
                               >
-                                {t("f95.download")} ({m.label})
+                                {t("liveForum.download")} ({m.label})
                               </Button>
                             ) : (
                               <Button

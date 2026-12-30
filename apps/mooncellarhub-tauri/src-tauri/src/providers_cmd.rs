@@ -1,15 +1,17 @@
-//! Tauri commands for per-site authentication / cookies, F95Zone live search & downloads,
-//! RPDL torrent search & downloads, and optional built-in WebView sign-in.
+//! Tauri commands for per-site authentication / cookies and user-configured
+//! live download providers (XenForo forums and JSON torrent APIs).
 
 use crate::download_manager::{DownloadManager, DownloadTask, StartDownloadParams};
 use crate::paths_or_err;
-use mooncellarhub_core::f95::{self, F95ResolvedLink, F95SearchItem, F95ThreadBuilds};
 use mooncellarhub_core::http;
 use mooncellarhub_core::mooncellar;
-use mooncellarhub_core::rpdl::{self, RpdlTorrent};
 use mooncellarhub_core::site_auth::{
     self, BrowserCookieImportResult, SiteAuthEntry, SiteAuthStore, SiteAuthTestResult,
 };
+use mooncellarhub_core::sources::SourceKind;
+use mooncellarhub_core::torrent_api::{self, TorrentApiItem};
+use mooncellarhub_core::xenforo::{self, ForumResolvedLink, ForumSearchItem, ForumThreadBuilds};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +22,14 @@ fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteAuthImportResult {
+    pub store: SiteAuthStore,
+    pub imported: usize,
+    pub skipped: usize,
 }
 
 #[tauri::command]
@@ -43,6 +53,26 @@ pub async fn site_auth_upsert(entry: SiteAuthEntry) -> Result<SiteAuthStore, Str
 }
 
 #[tauri::command]
+pub async fn site_auth_import_entries(
+    entries: Vec<SiteAuthEntry>,
+    overwrite: Option<bool>,
+) -> Result<SiteAuthImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let (store, imported, skipped) =
+            site_auth::import_entries(&paths, entries, overwrite.unwrap_or(true))
+                .map_err(|e| e.to_string())?;
+        Ok(SiteAuthImportResult {
+            store,
+            imported,
+            skipped,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn site_auth_remove(domain: String) -> Result<SiteAuthStore, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
@@ -57,33 +87,40 @@ pub async fn site_auth_test(domain: String) -> Result<SiteAuthTestResult, String
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let norm = site_auth::normalize_domain(&domain);
-        let result = if norm == f95::F95_DOMAIN {
-            f95::test_auth(&paths)
-        } else if norm == rpdl::RPDL_DOMAIN {
-            rpdl::test_auth(&paths)
-        } else {
-            let store = site_auth::load_store(&paths);
-            let test_url = format!("https://{}/", norm);
-            let headers = site_auth::headers_for_url(&store, &test_url);
-            match http::request_with_map("GET", &test_url, None, &headers, 20, true) {
-                Ok(resp) if resp.status < 400 => SiteAuthTestResult {
-                    domain: norm.clone(),
-                    ok: true,
-                    status: "ok".to_string(),
-                    message: format!("HTTP {} from {}", resp.status, norm),
-                },
-                Ok(resp) => SiteAuthTestResult {
-                    domain: norm.clone(),
-                    ok: false,
-                    status: format!("http_{}", resp.status),
-                    message: format!("{} returned HTTP {}", norm, resp.status),
-                },
-                Err(e) => SiteAuthTestResult {
-                    domain: norm.clone(),
-                    ok: false,
-                    status: "network_error".to_string(),
-                    message: e.to_string(),
-                },
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+
+        let matched_source = cfg
+            .sources
+            .iter()
+            .find(|s| site_auth::normalize_domain(&s.location) == norm);
+
+        let result = match matched_source.map(|s| (s.kind, s.location.as_str())) {
+            Some((SourceKind::Xenforo, base_url)) => xenforo::test_auth(&paths, base_url),
+            Some((SourceKind::TorrentApi, base_url)) => torrent_api::test_auth(&paths, base_url),
+            _ => {
+                let store = site_auth::load_store(&paths);
+                let test_url = format!("https://{}/", norm);
+                let headers = site_auth::headers_for_url(&store, &test_url);
+                match http::request_with_map("GET", &test_url, None, &headers, 20, true) {
+                    Ok(resp) if resp.status < 400 => SiteAuthTestResult {
+                        domain: norm.clone(),
+                        ok: true,
+                        status: "ok".to_string(),
+                        message: format!("HTTP {} from {}", resp.status, norm),
+                    },
+                    Ok(resp) => SiteAuthTestResult {
+                        domain: norm.clone(),
+                        ok: false,
+                        status: format!("http_{}", resp.status),
+                        message: format!("{} returned HTTP {}", norm, resp.status),
+                    },
+                    Err(e) => SiteAuthTestResult {
+                        domain: norm.clone(),
+                        ok: false,
+                        status: "network_error".to_string(),
+                        message: e.to_string(),
+                    },
+                }
             }
         };
 
@@ -116,30 +153,42 @@ pub async fn site_auth_import_from_browser(
 }
 
 #[tauri::command]
-pub async fn f95_search(query: String, refresh: Option<bool>) -> Result<Vec<F95SearchItem>, String> {
+pub async fn xenforo_search(
+    base_url: String,
+    query: String,
+    refresh: Option<bool>,
+) -> Result<Vec<ForumSearchItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        f95::search(&paths, &query, refresh.unwrap_or(false)).map_err(|e| e.to_string())
+        xenforo::search(&paths, &base_url, &query, refresh.unwrap_or(false))
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn f95_thread_builds(thread_url_or_id: String) -> Result<F95ThreadBuilds, String> {
+pub async fn xenforo_thread_builds(
+    base_url: String,
+    thread_url_or_id: String,
+) -> Result<ForumThreadBuilds, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        f95::fetch_thread_builds(&paths, &thread_url_or_id).map_err(|e| e.to_string())
+        xenforo::fetch_thread_builds(&paths, &base_url, &thread_url_or_id)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn f95_resolve_masked(masked_url: String) -> Result<F95ResolvedLink, String> {
+pub async fn xenforo_resolve_masked(
+    base_url: String,
+    masked_url: String,
+) -> Result<ForumResolvedLink, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        f95::resolve_masked_link(&paths, &masked_url).map_err(|e| e.to_string())
+        xenforo::resolve_masked_link(&paths, &base_url, &masked_url).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -147,8 +196,9 @@ pub async fn f95_resolve_masked(masked_url: String) -> Result<F95ResolvedLink, S
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn f95_start_download(
+pub async fn xenforo_start_download(
     app: AppHandle,
+    base_url: String,
     game_id: Option<String>,
     game_slug: String,
     game_name: String,
@@ -159,10 +209,12 @@ pub async fn f95_start_download(
     dest_dir: Option<String>,
 ) -> Result<DownloadTask, String> {
     let resolved = tauri::async_runtime::spawn_blocking({
+        let base_url = base_url.clone();
         let mirror_url = mirror_url.clone();
         move || {
             let paths = paths_or_err()?;
-            f95::resolve_masked_link(&paths, &mirror_url).map_err(|e| e.to_string())
+            xenforo::resolve_masked_link(&paths, &base_url, &mirror_url)
+                .map_err(|e| e.to_string())
         }
     })
     .await
@@ -199,7 +251,7 @@ pub async fn f95_start_download(
             })
             .collect();
         base_dir.join(if safe_slug.is_empty() {
-            "f95-game".to_string()
+            "forum-game".to_string()
         } else {
             safe_slug
         })
@@ -225,10 +277,15 @@ pub async fn f95_start_download(
 }
 
 #[tauri::command]
-pub async fn rpdl_search(query: String, refresh: Option<bool>) -> Result<Vec<RpdlTorrent>, String> {
+pub async fn torrent_api_search(
+    base_url: String,
+    query: String,
+    refresh: Option<bool>,
+) -> Result<Vec<TorrentApiItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        rpdl::search(&paths, &query, refresh.unwrap_or(false)).map_err(|e| e.to_string())
+        torrent_api::search(&paths, &base_url, &query, refresh.unwrap_or(false))
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -236,8 +293,9 @@ pub async fn rpdl_search(query: String, refresh: Option<bool>) -> Result<Vec<Rpd
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn rpdl_start_download(
+pub async fn torrent_api_start_download(
     app: AppHandle,
+    base_url: String,
     game_id: Option<String>,
     game_slug: String,
     game_name: String,
@@ -268,7 +326,7 @@ pub async fn rpdl_start_download(
             })
             .collect();
         base_dir.join(if safe_slug.is_empty() {
-            format!("rpdl-{}", torrent_id)
+            format!("torrent-{}", torrent_id)
         } else {
             safe_slug
         })
@@ -277,7 +335,10 @@ pub async fn rpdl_start_download(
     let torrent_path = tauri::async_runtime::spawn_blocking({
         let paths = paths.clone();
         let target_dir = target_dir.clone();
-        move || rpdl::fetch_torrent_file(&paths, torrent_id, &target_dir).map_err(|e| e.to_string())
+        move || {
+            torrent_api::fetch_torrent_file(&paths, &base_url, torrent_id, &target_dir)
+                .map_err(|e| e.to_string())
+        }
     })
     .await
     .map_err(|e| e.to_string())??;

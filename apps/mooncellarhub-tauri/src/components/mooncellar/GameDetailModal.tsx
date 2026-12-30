@@ -14,13 +14,14 @@ import {
   StatusBadge,
   SubTabs,
 } from "../../mooncellar-ui";
-import type { DownloadTask, MatchedRelease, MoonCellarGame } from "../../types";
-import { F95ResultsList } from "./F95ResultsList";
+import type { DownloadSource, DownloadTask, MatchedRelease, MoonCellarGame } from "../../types";
+import { ForumResultsList } from "./ForumResultsList";
 import { mooncellarStatusLabel } from "./helpers";
-import { RpdlResultsList } from "./RpdlResultsList";
+import { TorrentApiResultsList } from "./TorrentApiResultsList";
 
 export function GameDetailModal({
   game,
+  sources,
   defaultDownloadDir,
   downloads,
   statusKey,
@@ -36,6 +37,7 @@ export function GameDetailModal({
   onNotify,
 }: {
   game: MoonCellarGame | null;
+  sources: DownloadSource[];
   defaultDownloadDir?: string | null;
   downloads: DownloadTask[];
   statusKey: string | null;
@@ -53,10 +55,18 @@ export function GameDetailModal({
   const { t } = useI18n();
   const [releases, setReleases] = useState<MatchedRelease[]>([]);
   const [matchingLoading, setMatchingLoading] = useState(false);
-  const [releaseTab, setReleaseTab] = useState(0); // 0 = JSON sources, 1 = F95Zone, 2 = RPDL
+  const [releaseTab, setReleaseTab] = useState(0); // 0 = JSON sources, 1..N = enabled live sources
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+
+  const liveSources = useMemo(
+    () =>
+      sources.filter(
+        (s) => s.enabled && (s.kind === "xenforo" || s.kind === "torrentApi"),
+      ),
+    [sources],
+  );
 
   useEffect(() => {
     setReleaseTab(0);
@@ -258,11 +268,16 @@ export function GameDetailModal({
 
           <div className="mc-row mc-row--between">
             <SectionTitle>{t("mc.releasesTitle")}</SectionTitle>
-            <SubTabs
-              items={[t("mc.sourcesTitle"), t("f95.tab"), t("rpdl.tab")]}
-              current={releaseTab}
-              onChange={setReleaseTab}
-            />
+            {liveSources.length > 0 && (
+              <SubTabs
+                items={[
+                  t("mc.sourcesTitle"),
+                  ...liveSources.map((s) => s.name || s.location),
+                ]}
+                current={releaseTab}
+                onChange={setReleaseTab}
+              />
+            )}
           </div>
 
           {releaseTab === 0 && (
@@ -314,31 +329,37 @@ export function GameDetailModal({
             )
           )}
 
-          <F95ResultsList
-            key={game.id}
-            game={game}
-            active={releaseTab === 1}
-            customInstallDir={customInstallDir}
-            activeForGame={activeForGame}
-            startingDownload={startingDownload}
-            busy={busy}
-            onStartingDownloadChange={setStartingDownload}
-            onDownloadStarted={setActiveTaskId}
-            onNotify={onNotify}
-          />
-
-          <RpdlResultsList
-            key={game.id}
-            game={game}
-            active={releaseTab === 2}
-            customInstallDir={customInstallDir}
-            activeForGame={activeForGame}
-            startingDownload={startingDownload}
-            busy={busy}
-            onStartingDownloadChange={setStartingDownload}
-            onDownloadStarted={setActiveTaskId}
-            onNotify={onNotify}
-          />
+          {liveSources.map((src, idx) =>
+            src.kind === "xenforo" ? (
+              <ForumResultsList
+                key={`${game.id}:${src.id}`}
+                source={src}
+                game={game}
+                active={releaseTab === idx + 1}
+                customInstallDir={customInstallDir}
+                activeForGame={activeForGame}
+                startingDownload={startingDownload}
+                busy={busy}
+                onStartingDownloadChange={setStartingDownload}
+                onDownloadStarted={setActiveTaskId}
+                onNotify={onNotify}
+              />
+            ) : (
+              <TorrentApiResultsList
+                key={`${game.id}:${src.id}`}
+                source={src}
+                game={game}
+                active={releaseTab === idx + 1}
+                customInstallDir={customInstallDir}
+                activeForGame={activeForGame}
+                startingDownload={startingDownload}
+                busy={busy}
+                onStartingDownloadChange={setStartingDownload}
+                onDownloadStarted={setActiveTaskId}
+                onNotify={onNotify}
+              />
+            ),
+          )}
 
           {currentTask && (
             <Box>

@@ -1,4 +1,4 @@
-//! User-configured external download sources (Hydra-compatible JSON + custom MoonCellar fields)
+//! User-configured external download sources (external JSON feeds + custom MoonCellar fields)
 //! and download/extraction helpers.
 //!
 //! No download sources are shipped with MoonCellarHub; users add their own JSON URLs or files
@@ -26,6 +26,10 @@ pub enum SourceKind {
     #[default]
     Url,
     File,
+    /// Live XenForo-style forum search + first-post download mirror parser (`location` = base URL).
+    Xenforo,
+    /// Live JSON torrent search & `.torrent` API (`location` = base URL).
+    TorrentApi,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,7 +60,7 @@ fn default_true() -> bool {
     true
 }
 
-/// Normalized release item parsed from a Hydra-compatible or custom MoonCellar JSON source.
+/// Normalized release item parsed from an external or custom MoonCellar JSON source.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRelease {
@@ -157,6 +161,16 @@ pub fn sync_source(paths: &HubPaths, source: &mut DownloadSource) -> Result<usiz
         }
         SourceKind::File => fs::read_to_string(&source.location)
             .with_context(|| format!("Failed to read source file '{}'", source.location))?,
+        SourceKind::Xenforo | SourceKind::TorrentApi => {
+            let trimmed = source.location.trim().trim_end_matches('/').to_string();
+            if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+                bail!("Live source location must start with http:// or https://");
+            }
+            source.location = trimmed;
+            source.last_synced_unix = Some(unix_now());
+            source.item_count = 0;
+            return Ok(0);
+        }
     };
 
     let parsed = parse_source_feed_json(&raw_text)
@@ -203,7 +217,7 @@ fn parse_headers_map(value: Option<&Value>) -> BTreeMap<String, String> {
     out
 }
 
-/// Parses both Hydra-compatible JSON (`{ name, downloads: [...] }`) and custom MoonCellar
+/// Parses standard external JSON feeds (`{ name, downloads: [...] }`) and custom MoonCellar
 /// JSON (`{ name, releases: [...] }` or top-level array).
 pub fn parse_source_feed_json(raw: &str) -> Result<ParsedSourceFeed> {
     let value: Value = serde_json::from_str(raw).context("Source is not valid JSON")?;
@@ -922,7 +936,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_hydra_and_custom_mooncellar_json() {
+    fn parses_external_and_custom_mooncellar_json() {
         let raw = r#"{
             "name": "My Custom Source",
             "headers": {
@@ -940,7 +954,7 @@ mod tests {
                     "executableHint": "hollow_knight.exe"
                 },
                 {
-                    "title": "Classic Hydra Entry",
+                    "title": "Classic External Feed Entry",
                     "uris": ["https://example.invalid/game.zip"],
                     "fileSize": "1.2 GB"
                 }

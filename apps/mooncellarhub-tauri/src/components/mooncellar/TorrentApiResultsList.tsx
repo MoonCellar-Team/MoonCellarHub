@@ -3,9 +3,15 @@ import { formatBytes } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { invokeOrFallback } from "../../lib/tauri";
 import { Button, LoadingState } from "../../mooncellar-ui";
-import type { DownloadTask, MoonCellarGame, RpdlTorrent } from "../../types";
+import type {
+  DownloadSource,
+  DownloadTask,
+  MoonCellarGame,
+  TorrentApiItem,
+} from "../../types";
 
-export function RpdlResultsList({
+export function TorrentApiResultsList({
+  source,
   game,
   active,
   customInstallDir,
@@ -16,6 +22,7 @@ export function RpdlResultsList({
   onDownloadStarted,
   onNotify,
 }: {
+  source: DownloadSource;
   game: MoonCellarGame;
   active: boolean;
   customInstallDir: string;
@@ -28,32 +35,29 @@ export function RpdlResultsList({
 }) {
   const { t } = useI18n();
   const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState<RpdlTorrent[]>([]);
+  const [results, setResults] = useState<TorrentApiItem[]>([]);
   const [searched, setSearched] = useState(false);
 
-  useEffect(() => {
-    setResults([]);
-    setSearched(false);
-  }, [game.id]);
+  const sourceLabel = source.name || source.location;
 
   const search = useCallback(
     async (refresh = false) => {
       setLoading(true);
       try {
-        const items = await invokeOrFallback<RpdlTorrent[]>(
-          "rpdl_search",
-          { query: game.name, refresh },
+        const items = await invokeOrFallback<TorrentApiItem[]>(
+          "torrent_api_search",
+          { baseUrl: source.location, query: game.name, refresh },
           () => [],
         );
         setResults(items);
         setSearched(true);
       } catch (err) {
-        onNotify(t("rpdl.tab"), String(err));
+        onNotify(sourceLabel, String(err));
       } finally {
         setLoading(false);
       }
     },
-    [game.name, onNotify, t],
+    [source.location, sourceLabel, game.name, onNotify],
   );
 
   useEffect(() => {
@@ -62,12 +66,13 @@ export function RpdlResultsList({
     }
   }, [active, searched, loading, search]);
 
-  const startDownload = async (torrent: RpdlTorrent) => {
+  const startDownload = async (torrent: TorrentApiItem) => {
     onStartingDownloadChange(true);
     try {
       const task = await invokeOrFallback<DownloadTask | null>(
-        "rpdl_start_download",
+        "torrent_api_start_download",
         {
+          baseUrl: source.location,
           gameId: game.id,
           gameSlug: game.slug,
           gameName: game.name,
@@ -81,14 +86,14 @@ export function RpdlResultsList({
       if (task) {
         onDownloadStarted(task.id);
         onNotify(
-          t("rpdl.tab"),
+          sourceLabel,
           task.status === "handedOff"
             ? t("mc.downloadHandedOff")
             : t("downloads.started", { name: game.name }),
         );
       }
     } catch (err) {
-      onNotify(t("rpdl.tab"), String(err));
+      onNotify(sourceLabel, String(err));
     } finally {
       onStartingDownloadChange(false);
     }
@@ -100,13 +105,13 @@ export function RpdlResultsList({
     <>
       <div className="mc-row">
         <Button kind="ghost" disabled={loading || busy} onClick={() => void search(true)}>
-          {loading ? t("shell.busy") : t("rpdl.search")}
+          {loading ? t("shell.busy") : t("liveTorrent.search")}
         </Button>
       </div>
       {loading ? (
         <LoadingState label={t("shell.busy")} />
       ) : results.length === 0 ? (
-        <p className="mc-caption">{t("rpdl.noResults")}</p>
+        <p className="mc-caption">{t("liveTorrent.noResults")}</p>
       ) : (
         <div className="mch-list mch-mc-scroll-list mch-mc-scroll-list--md">
           {results.map((tor) => (
@@ -124,7 +129,7 @@ export function RpdlResultsList({
                 disabled={startingDownload || activeForGame || busy}
                 onClick={() => void startDownload(tor)}
               >
-                {t("rpdl.downloadTorrent")}
+                {t("liveTorrent.downloadTorrent")}
               </Button>
             </div>
           ))}

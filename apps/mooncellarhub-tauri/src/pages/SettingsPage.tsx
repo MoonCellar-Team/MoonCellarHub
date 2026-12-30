@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -25,12 +25,25 @@ import type {
   MoonCellarConfig,
   PrefixLists,
   SiteAuthEntry,
+  SiteAuthImportResult,
   SiteAuthStore,
   SiteAuthTestResult,
   SourceKind,
   TorrentHandler,
   TrayStatus,
 } from "../types";
+
+const SOURCE_KINDS: SourceKind[] = ["url", "file", "xenforo", "torrentApi"];
+
+function extractHostDomain(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return "";
+  try {
+    return new URL(trimmed).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
 export type SettingsTab = "general" | "executables" | "mooncellar" | "sources" | "siteAuth";
 
@@ -90,16 +103,32 @@ export function SettingsPage({
 
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
-  const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file
+  const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file, 2 = xenforo, 3 = torrentApi
   const [importSourcesOpen, setImportSourcesOpen] = useState(false);
   const [importSourcesText, setImportSourcesText] = useState("");
+  const sourcesFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [siteAuth, setSiteAuth] = useState<SiteAuthStore>({ sites: {} });
   const [authBusy, setAuthBusy] = useState(false);
-  const [authDomain, setAuthDomain] = useState("f95zone.to");
+  const [authDomain, setAuthDomain] = useState("");
   const [authCookie, setAuthCookie] = useState("");
   const [authUserAgent, setAuthUserAgent] = useState("");
   const [authToken, setAuthToken] = useState("");
+  const [importAuthOpen, setImportAuthOpen] = useState(false);
+  const [importAuthText, setImportAuthText] = useState("");
+  const authFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sourceDomains = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ domain: string; label: string }> = [];
+    for (const src of mooncellarConfig.sources) {
+      const domain = extractHostDomain(src.location);
+      if (!domain || seen.has(domain)) continue;
+      seen.add(domain);
+      list.push({ domain, label: src.name || domain });
+    }
+    return list;
+  }, [mooncellarConfig.sources]);
 
   useEffect(() => {
     void invokeOrFallback<SiteAuthStore>("site_auth_get", {}, () => ({ sites: {} })).then(
@@ -177,12 +206,7 @@ export function SettingsPage({
   const openSiteInBrowser = async (domain: string) => {
     const dom = domain.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0] ?? "";
     if (!dom) return;
-    const url =
-      dom === "f95zone.to"
-        ? "https://f95zone.to/login"
-        : dom === "dl.rpdl.net"
-          ? "https://dl.rpdl.net/"
-          : `https://${dom}/`;
+    const url = `https://${dom}/`;
     try {
       await invokeOrFallback("open_external_url", { url }, () => window.open(url, "_blank"));
       onNotify(t("siteAuth.title"), t("siteAuth.browserOpened", { domain: dom }));
@@ -230,6 +254,108 @@ export function SettingsPage({
     setAuthCookie(existing?.cookie ?? "");
     setAuthUserAgent(existing?.userAgent ?? "");
     setAuthToken(existing?.authorization ?? "");
+  };
+
+  const exportSiteAuthJson = () => {
+    const entries = Object.values(siteAuth.sites).map((entry) => ({
+      domain: entry.domain,
+      enabled: entry.enabled,
+      cookie: entry.cookie,
+      userAgent: entry.userAgent,
+      authorization: entry.authorization,
+      ...(entry.headers && Object.keys(entry.headers).length > 0
+        ? { headers: entry.headers }
+        : {}),
+    }));
+    const payload = { version: 1, sites: entries };
+    onCopy(JSON.stringify(payload, null, 2));
+    onNotify(t("siteAuth.title"), t("siteAuth.exported", { count: entries.length }));
+  };
+
+  const pasteAuthFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) setImportAuthText(text);
+    } catch {
+      onNotify(t("common.error"), t("mc.clipboardReadError"));
+    }
+  };
+
+  const importSiteAuthFromJson = async () => {
+    const raw = importAuthText.trim();
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      onNotify(t("common.error"), t("siteAuth.importInvalid"));
+      return;
+    }
+    let rawEntries: unknown[] | null = null;
+    if (Array.isArray(parsed)) {
+      rawEntries = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      const sitesField = (parsed as { sites?: unknown }).sites;
+      if (Array.isArray(sitesField)) {
+        rawEntries = sitesField;
+      } else if (sitesField && typeof sitesField === "object") {
+        rawEntries = Object.entries(sitesField as Record<string, unknown>).map(([k, v]) =>
+          v && typeof v === "object" ? { domain: k, ...(v as Record<string, unknown>) } : v,
+        );
+      }
+    }
+    if (!rawEntries) {
+      onNotify(t("common.error"), t("siteAuth.importInvalid"));
+      return;
+    }
+    const entries: SiteAuthEntry[] = [];
+    for (const item of rawEntries) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const domain = typeof obj.domain === "string" ? obj.domain.trim() : "";
+      if (!domain) continue;
+      const headers: Record<string, string> = {};
+      if (obj.headers && typeof obj.headers === "object" && !Array.isArray(obj.headers)) {
+        for (const [hk, hv] of Object.entries(obj.headers as Record<string, unknown>)) {
+          if (typeof hv === "string" && hk.trim() && hv.trim()) {
+            headers[hk.trim()] = hv.trim();
+          }
+        }
+      }
+      entries.push({
+        domain,
+        enabled: typeof obj.enabled === "boolean" ? obj.enabled : true,
+        cookie: typeof obj.cookie === "string" ? obj.cookie : "",
+        userAgent: typeof obj.userAgent === "string" ? obj.userAgent : "",
+        authorization: typeof obj.authorization === "string" ? obj.authorization : "",
+        headers,
+      });
+    }
+    if (entries.length === 0) {
+      onNotify(t("common.error"), t("siteAuth.importEmpty"));
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await invokeOrFallback<SiteAuthImportResult | null>(
+        "site_auth_import_entries",
+        { entries, overwrite: true },
+        () => null,
+      );
+      if (res) {
+        setSiteAuth(res.store);
+        setImportAuthOpen(false);
+        setImportAuthText("");
+        onNotify(
+          t("siteAuth.title"),
+          t("siteAuth.importResult", { imported: res.imported, skipped: res.skipped }),
+        );
+      }
+    } catch (err) {
+      onNotify(t("siteAuth.title"), String(err));
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const [execDraft, setExecDraft] = useState<Record<string, string>>(
@@ -357,7 +483,7 @@ export function SettingsPage({
   const addSource = async () => {
     const location = newSourceLocation.trim();
     if (!location) return;
-    const kind: SourceKind = newSourceKindIdx === 0 ? "url" : "file";
+    const kind: SourceKind = SOURCE_KINDS[newSourceKindIdx] ?? "url";
     setMcBusy(true);
     try {
       const next = await invokeOrFallback<MoonCellarConfig>(
@@ -463,7 +589,10 @@ export function SettingsPage({
       if (!location) continue;
       const name = typeof obj.name === "string" ? obj.name.trim() : "";
       const kind: SourceKind =
-        obj.kind === "file" || obj.kind === "url"
+        obj.kind === "file" ||
+        obj.kind === "url" ||
+        obj.kind === "xenforo" ||
+        obj.kind === "torrentApi"
           ? obj.kind
           : /^https?:\/\//i.test(location)
             ? "url"
@@ -972,7 +1101,12 @@ export function SettingsPage({
         </div>
 
         <Segmented
-          items={[t("mc.sourceKindUrl"), t("mc.sourceKindFile")]}
+          items={[
+            t("mc.sourceKindUrl"),
+            t("mc.sourceKindFile"),
+            t("mc.sourceKindXenforo"),
+            t("mc.sourceKindTorrentApi"),
+          ]}
           current={newSourceKindIdx}
           onChange={setNewSourceKindIdx}
         />
@@ -1010,7 +1144,11 @@ export function SettingsPage({
                   <span className="mch-list-row__title">
                     {src.name}{" "}
                     <span className="mc-caption">
-                      ({t("mc.sourceItems", { count: src.itemCount })})
+                      (
+                      {src.kind === "xenforo" || src.kind === "torrentApi"
+                        ? t("mc.sourceLive")
+                        : t("mc.sourceItems", { count: src.itemCount })}
+                      )
                     </span>
                   </span>
                   <span className="mch-list-row__sub">
@@ -1054,19 +1192,37 @@ export function SettingsPage({
           </div>
           <div className="mc-row">
             <Button
-              kind={authDomain.trim().toLowerCase() === "f95zone.to" ? "accent" : "ghost"}
-              onClick={() => loadSiteIntoForm("f95zone.to")}
+              kind="ghost"
+              disabled={authBusy || Object.keys(siteAuth.sites).length === 0}
+              onClick={exportSiteAuthJson}
             >
-              F95Zone
+              {t("siteAuth.exportJson")}
             </Button>
             <Button
-              kind={authDomain.trim().toLowerCase() === "dl.rpdl.net" ? "accent" : "ghost"}
-              onClick={() => loadSiteIntoForm("dl.rpdl.net")}
+              kind="ghost"
+              disabled={authBusy}
+              onClick={() => setImportAuthOpen(true)}
             >
-              RPDL
+              {t("siteAuth.importJson")}
             </Button>
           </div>
         </div>
+
+        {sourceDomains.length > 0 && (
+          <ChipList>
+            {sourceDomains.map((item) => (
+              <Chip
+                key={item.domain}
+                active={authDomain.trim().toLowerCase() === item.domain}
+                check
+                title={item.domain}
+                onClick={() => loadSiteIntoForm(item.domain)}
+              >
+                {item.label}
+              </Chip>
+            ))}
+          </ChipList>
+        )}
 
         <div className="mch-grid-2">
           <div className="mch-field-col">
@@ -1199,10 +1355,19 @@ export function SettingsPage({
           if (!mcBusy) setImportSourcesOpen(false);
         }}
         footer={
-          <div className="mc-row mc-row--between" style={{ width: "100%" }}>
-            <Button kind="ghost" disabled={mcBusy} onClick={() => void pasteSourcesFromClipboard()}>
-              {t("mc.pasteClipboard")}
-            </Button>
+          <div className="mch-modal-footer-row">
+            <div className="mc-row">
+              <Button kind="ghost" disabled={mcBusy} onClick={() => void pasteSourcesFromClipboard()}>
+                {t("mc.pasteClipboard")}
+              </Button>
+              <Button
+                kind="ghost"
+                disabled={mcBusy}
+                onClick={() => sourcesFileInputRef.current?.click()}
+              >
+                {t("mc.loadJsonFile")}
+              </Button>
+            </div>
             <div className="mc-row">
               <Button
                 kind="ghost"
@@ -1224,12 +1389,87 @@ export function SettingsPage({
       >
         <div className="mch-field-col">
           <p className="mc-caption">{t("mc.importSourcesHint")}</p>
+          <input
+            ref={sourcesFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              void file.text().then(setImportSourcesText);
+              e.target.value = "";
+            }}
+          />
           <Textarea
             rows={9}
             spellCheck={false}
             value={importSourcesText}
             onChange={setImportSourcesText}
             placeholder={t("mc.importSourcesPlaceholder")}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={importAuthOpen}
+        title={t("siteAuth.importTitle")}
+        onClose={() => {
+          if (!authBusy) setImportAuthOpen(false);
+        }}
+        footer={
+          <div className="mch-modal-footer-row">
+            <div className="mc-row">
+              <Button kind="ghost" disabled={authBusy} onClick={() => void pasteAuthFromClipboard()}>
+                {t("mc.pasteClipboard")}
+              </Button>
+              <Button
+                kind="ghost"
+                disabled={authBusy}
+                onClick={() => authFileInputRef.current?.click()}
+              >
+                {t("mc.loadJsonFile")}
+              </Button>
+            </div>
+            <div className="mc-row">
+              <Button
+                kind="ghost"
+                disabled={authBusy}
+                onClick={() => setImportAuthOpen(false)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                kind="accent"
+                disabled={authBusy || !importAuthText.trim()}
+                onClick={() => void importSiteAuthFromJson()}
+              >
+                {t("mc.importSourcesAction")}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="mch-field-col">
+          <p className="mc-caption">{t("siteAuth.importHint")}</p>
+          <input
+            ref={authFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              void file.text().then(setImportAuthText);
+              e.target.value = "";
+            }}
+          />
+          <Textarea
+            rows={9}
+            spellCheck={false}
+            value={importAuthText}
+            onChange={setImportAuthText}
+            placeholder={t("siteAuth.importPlaceholder")}
           />
         </div>
       </Modal>
