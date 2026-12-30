@@ -11,7 +11,7 @@ use mooncellarhub_core::http;
 use mooncellarhub_core::legendary;
 use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
-use mooncellarhub_core::{shell, Reporter};
+use mooncellarhub_core::{shell, HubPaths, Reporter};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
