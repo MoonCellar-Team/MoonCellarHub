@@ -83,6 +83,8 @@ export function GameDetailModal({
   const [matchingLoading, setMatchingLoading] = useState(false);
   const [selectedPane, setSelectedPane] = useState<SelectedPane>({ kind: "all" });
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const summaryPopoverRef = useRef<HTMLDivElement | null>(null);
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -93,6 +95,29 @@ export function GameDetailModal({
   const gameRef = useRef(game);
   gameRef.current = game;
   const gameId = game?.id ?? null;
+
+  useEffect(() => {
+    if (!summaryOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (summaryPopoverRef.current?.contains(target)) return;
+      if (summaryBtnRef.current?.contains(target)) return;
+      setSummaryOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setSummaryOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [summaryOpen]);
 
   const liveSources = useMemo(
     () =>
@@ -345,8 +370,10 @@ export function GameDetailModal({
                 )}
                 {game.summary && (
                   <button
+                    ref={summaryBtnRef}
                     type="button"
                     className="mch-mc-summary-toggle"
+                    aria-expanded={summaryOpen}
                     onClick={() => setSummaryOpen((v) => !v)}
                   >
                     {t("mc.detailsToggle")} {summaryOpen ? "▴" : "▾"}
@@ -365,18 +392,24 @@ export function GameDetailModal({
                 title={t("mc.installDirLabel")}
               />
             </div>
+            {summaryOpen && game.summary && (
+              <div
+                ref={summaryPopoverRef}
+                className="mch-popover mch-mc-summary-popover"
+                role="dialog"
+                aria-label={t("mc.detailsToggle")}
+              >
+                <p className="mch-mc-detail__summary">{game.summary}</p>
+              </div>
+            )}
           </div>
 
-          {summaryOpen && game.summary && (
-            <p className="mc-caption mch-mc-detail__summary">{game.summary}</p>
-          )}
-
           {downloadedDir && !isDownloadActive && (
-            <div className="mc-row mc-row--between" style={{ gap: "8px", flexWrap: "wrap" }}>
+            <div className="mc-row mc-row--between" style={{ gap: "var(--gap-x2)", flexWrap: "wrap" }}>
               <span className="mc-caption mch-download-card__dir" title={downloadedDir}>
                 {t("mc.downloadedFolder")}: {downloadedDir}
               </span>
-              <div className="mc-row" style={{ gap: "8px" }}>
+              <div className="mc-row" style={{ gap: "var(--gap-x2)" }}>
                 <Button kind="ghost" onClick={() => handleOpenFolder(downloadedDir)}>
                   {t("downloads.openFolder")}
                 </Button>
@@ -457,9 +490,19 @@ export function GameDetailModal({
                         <div className="mch-list-row__main">
                           <span className="mch-list-row__title">{item.release.title}</span>
                           <span className="mch-list-row__sub">
-                            {item.sourceName}
-                            {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
-                            {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
+                            {item.release.platform && (
+                              <span
+                                className="mch-mc-platform-tag"
+                                title={item.release.platform}
+                              >
+                                {formatPlatformShort(item.release.platform)}
+                              </span>
+                            )}
+                            <span>
+                              {item.sourceName}
+                              {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
+                              {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
+                            </span>
                           </span>
                         </div>
                         <div className="mc-row mch-mc-release-actions">
@@ -488,8 +531,8 @@ export function GameDetailModal({
                                   {activeForGame
                                     ? t("mc.downloading")
                                     : isMagnet
-                                      ? "Torrent"
-                                      : "HTTP"}
+                                      ? t("mc.downloadTorrent")
+                                      : t("mc.downloadAndInstall")}
                                 </span>
                               </button>
                             );

@@ -482,7 +482,7 @@ export function PackagesPage({
                   {luxtorpeda.path || `${t("wine.installDirLabel")} ${luxtorpeda.compatibilityDir}`}
                 </span>
                 {luxReleases && (
-                  <div className="mc-row" style={{ marginTop: "var(--gap-x2)" }}>
+                  <div className="mc-row" style={{ marginTop: "var(--padding-x2)" }}>
                     {luxReleases.slice(0, 5).map((asset) => (
                       <Button
                         key={asset.url}
@@ -637,7 +637,7 @@ export function PackagesPage({
                       {pkg.author}/{pkg.git_name}
                     </span>
                     {releases[name] && (
-                      <div className="mc-row" style={{ marginTop: "var(--gap-x2)" }}>
+                      <div className="mc-row" style={{ marginTop: "var(--padding-x2)" }}>
                         {releases[name].slice(0, 5).map((asset) => (
                           <Button
                             key={asset.url}
@@ -688,11 +688,11 @@ export function PackagesPage({
 
       {sectionIdx === 4 && (
         <>
-          <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 8 }}>
+          <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
             <div>
               <SectionTitle>{t("packages.retroCoresTitle")}</SectionTitle>
               {retroCatalog && (
-                <div className="mc-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                <div className="mc-row" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
                   <p className="mc-caption">
                     {t("packages.retroCoresDir", { dir: retroCatalog.coresDir })} ·{" "}
                     {retroCatalog.arch}
@@ -712,7 +712,7 @@ export function PackagesPage({
                 </div>
               )}
             </div>
-            <div className="mc-row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="mc-row" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
               {activeRetroDownloads.length > 0 && (
                 <Button kind="ghost" onClick={onOpenDownloads}>
                   {t("downloads.openPage")} ({activeRetroDownloads.length})
@@ -745,7 +745,7 @@ export function PackagesPage({
             </div>
           </div>
 
-          <div className="mc-row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="mc-row" style={{ flexWrap: "wrap", gap: "var(--gap-x3)" }}>
             <Input
               value={retroQuery}
               onChange={setRetroQuery}
@@ -781,7 +781,7 @@ export function PackagesPage({
                 return (
                   <div key={core.id} className="mch-list-row">
                     <div className="mch-list-row__main">
-                      <div className="mc-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                      <div className="mc-row" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
                         <span className="mch-list-row__title">{core.displayName}</span>
                         {core.installed && (
                           <StatusBadge tone="positive">{t("common.installed")}</StatusBadge>

@@ -97,7 +97,7 @@ export function MoonCellarLinkModal({
         </div>
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap-x3)" }}>
         <Segmented
           items={[t("mc.searchTab"), t("mc.directTab")]}
           current={mode}

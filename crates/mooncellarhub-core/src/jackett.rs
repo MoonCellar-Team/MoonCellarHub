@@ -54,6 +54,46 @@ struct JackettResultItem {
     seeders: Option<u64>,
     #[serde(rename = "PublishDate", default)]
     publish_date: Option<String>,
+    #[serde(rename = "CategoryDesc", default)]
+    category_desc: Option<String>,
+    #[serde(rename = "Category", default)]
+    categories: Vec<u32>,
+}
+
+fn platform_from_jackett(category_desc: Option<&str>, categories: &[u32]) -> Option<String> {
+    if let Some(desc) = category_desc.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = desc.to_ascii_lowercase();
+        if lower.starts_with("pc/games") || lower == "pc" {
+            return Some("PC".to_string());
+        }
+        if let Some(rest) = desc.strip_prefix("Console/").or_else(|| desc.strip_prefix("console/")) {
+            let sub = rest.trim();
+            if !sub.is_empty() && !sub.eq_ignore_ascii_case("other") {
+                return Some(sub.to_string());
+            }
+        }
+    }
+    for &cat in categories {
+        let mapped = match cat {
+            4050 => Some("PC"),
+            1010 => Some("NDS"),
+            1020 => Some("PSP"),
+            1030 => Some("Wii"),
+            1040 => Some("Xbox"),
+            1050 => Some("Xbox 360"),
+            1080 => Some("PS3"),
+            1110 => Some("3DS"),
+            1120 => Some("PS Vita"),
+            1130 => Some("Wii U"),
+            1140 => Some("Xbox One"),
+            1180 => Some("PS4"),
+            _ => None,
+        };
+        if let Some(name) = mapped {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 fn url_encode_query(input: &str) -> String {
@@ -250,6 +290,8 @@ fn parse_jackett_results(raw_json: &str, game: &MoonCellarGame) -> Result<Vec<Ma
             .filter(|s| !s.is_empty())
             .map(|s| s.get(..10).unwrap_or(s).to_string());
 
+        let platform = platform_from_jackett(item.category_desc.as_deref(), &item.categories);
+
         ranked.push((
             score,
             seeders,
@@ -266,7 +308,7 @@ fn parse_jackett_results(raw_json: &str, game: &MoonCellarGame) -> Result<Vec<Ma
                     mooncellar_slug: None,
                     steam_app_id: None,
                     version: None,
-                    platform: None,
+                    platform,
                     executable_hint: None,
                     headers: BTreeMap::new(),
                 },

@@ -399,7 +399,7 @@ pub fn parse_source_feed_json(raw: &str) -> Result<ParsedSourceFeed> {
             mooncellar_id: str_field(&["mooncellarId", "mooncellar_id"]),
             steam_app_id,
             version: str_field(&["version"]),
-            platform: str_field(&["platform"]),
+            platform: str_field(&["platform", "system", "console"]),
             executable_hint: str_field(&["executableHint", "executable_hint", "executable"]),
             headers: parse_headers_map(item.get("headers")),
         });

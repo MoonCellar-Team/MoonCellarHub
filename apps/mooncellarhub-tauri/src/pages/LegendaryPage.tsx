@@ -459,9 +459,9 @@ export function LegendaryPage({
               <div
                 key={g.appName}
                 className="mch-list-row"
-                style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
+                style={{ flexDirection: "column", alignItems: "stretch", gap: "var(--gap-x3)" }}
               >
-                <div className="mc-row mc-row--between" style={{ gap: 12, flexWrap: "wrap" }}>
+                <div className="mc-row mc-row--between" style={{ gap: "var(--gap-x3)", flexWrap: "wrap" }}>
                   <div className="mch-game-lead">
                     <div className="mch-game-thumb">
                       {g.bannerUrl || g.posterUrl ? (
@@ -476,7 +476,7 @@ export function LegendaryPage({
                       )}
                     </div>
                     <div className="mch-list-row__main">
-                      <div className="mc-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <div className="mc-row" style={{ gap: "var(--gap-x2)", flexWrap: "wrap" }}>
                         <span className="mch-list-row__title">{g.appTitle}</span>
                         {hasUpdate && (
                           <StatusBadge tone="attention">
@@ -559,7 +559,7 @@ export function LegendaryPage({
                   </div>
                 </div>
                 {activeTask && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap-x2)" }}>
                     <ProgressBar fraction={activeTask.progress} />
                     <div className="mc-row mc-row--between">
                       <span className="mc-caption">
