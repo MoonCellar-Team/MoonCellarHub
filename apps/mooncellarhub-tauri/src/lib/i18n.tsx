@@ -741,6 +741,16 @@ const en = {
   "steam.pageOf": "Page {page} of {pages} · {total} games",
   "steam.prevPage": "Previous",
   "steam.nextPage": "Next",
+  "steam.sortDefault": "Sort: Default",
+  "steam.sortName": "Sort: Name",
+  "steam.sortLastPlayed": "Sort: Last Played",
+  "steam.sortPlaytime": "Sort: Playtime",
+  "steam.sortSize": "Sort: Disk Size",
+  "steam.sortRating": "Sort: Rating",
+  "steam.sortReleaseYear": "Sort: Release Year",
+  "steam.sortAchievements": "Sort: Achievements",
+  "steam.sortAsc": "Ascending",
+  "steam.sortDesc": "Descending",
 
   // Logs page
   "logs.title": "Execution log ({count})",
@@ -1548,6 +1558,16 @@ const ru: Record<MessageKey, string> = {
   "steam.pageOf": "Страница {page} из {pages} · всего {total}",
   "steam.prevPage": "Назад",
   "steam.nextPage": "Вперёд",
+  "steam.sortDefault": "Сортировка: По умолчанию",
+  "steam.sortName": "Сортировка: По названию",
+  "steam.sortLastPlayed": "Сортировка: Последний запуск",
+  "steam.sortPlaytime": "Сортировка: Время в игре",
+  "steam.sortSize": "Сортировка: Размер на диске",
+  "steam.sortRating": "Сортировка: Рейтинг",
+  "steam.sortReleaseYear": "Сортировка: Год выхода",
+  "steam.sortAchievements": "Сортировка: Достижения",
+  "steam.sortAsc": "По возрастанию",
+  "steam.sortDesc": "По убыванию",
 
   // Logs page
   "logs.title": "Журнал выполнения ({count})",

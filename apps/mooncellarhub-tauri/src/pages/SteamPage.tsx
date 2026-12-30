@@ -17,8 +17,10 @@ import {
   LoadingState,
   Modal,
   ProgressBar,
+  Select,
   StatusBadge,
   SubTabs,
+  type SelectOption,
 } from "../mooncellar-ui";
 import {
   type DownloadTask,
@@ -29,6 +31,131 @@ import {
 } from "../types";
 
 type SteamSubTab = 0 | 1;
+
+type SteamSortKey =
+  | "default"
+  | "name"
+  | "lastPlayed"
+  | "playtime"
+  | "size"
+  | "rating"
+  | "releaseYear"
+  | "achievements";
+
+type SortDirection = "asc" | "desc";
+
+const VALID_SORT_KEYS: ReadonlySet<SteamSortKey> = new Set([
+  "default",
+  "name",
+  "lastPlayed",
+  "playtime",
+  "size",
+  "rating",
+  "releaseYear",
+  "achievements",
+]);
+
+const DEFAULT_SORT_DIR: Record<SteamSortKey, SortDirection> = {
+  default: "desc",
+  name: "asc",
+  lastPlayed: "desc",
+  playtime: "desc",
+  size: "desc",
+  rating: "desc",
+  releaseYear: "desc",
+  achievements: "desc",
+};
+
+const SORT_KEY_STORAGE = "mch.steam.sortBy";
+const SORT_DIR_STORAGE = "mch.steam.sortDir";
+
+function readStoredSortKey(): SteamSortKey {
+  try {
+    const raw = window.localStorage.getItem(SORT_KEY_STORAGE);
+    if (raw && VALID_SORT_KEYS.has(raw as SteamSortKey)) {
+      return raw as SteamSortKey;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "default";
+}
+
+function readStoredSortDir(fallbackKey: SteamSortKey): SortDirection {
+  try {
+    const raw = window.localStorage.getItem(SORT_DIR_STORAGE);
+    if (raw === "asc" || raw === "desc") {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SORT_DIR[fallbackKey];
+}
+
+function compareNullableNumber(
+  aVal: number | null | undefined,
+  bVal: number | null | undefined,
+  dir: SortDirection,
+  treatZeroAsMissing = false,
+): number {
+  const aMissing = aVal == null || !Number.isFinite(aVal) || (treatZeroAsMissing && aVal <= 0);
+  const bMissing = bVal == null || !Number.isFinite(bVal) || (treatZeroAsMissing && bVal <= 0);
+  if (aMissing && bMissing) return 0;
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  return dir === "asc" ? aVal - bVal : bVal - aVal;
+}
+
+function compareSteamGames(
+  a: SteamLibraryGame,
+  b: SteamLibraryGame,
+  sortBy: SteamSortKey,
+  sortDir: SortDirection,
+): number {
+  const byName = () => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+
+  switch (sortBy) {
+    case "name":
+      return sortDir === "asc" ? byName() : -byName();
+    case "lastPlayed":
+      return (
+        compareNullableNumber(a.lastPlayed, b.lastPlayed, sortDir, true) || byName()
+      );
+    case "playtime":
+      return (
+        compareNullableNumber(a.playtimeMinutes, b.playtimeMinutes, sortDir, true) || byName()
+      );
+    case "size":
+      return (
+        compareNullableNumber(a.sizeOnDisk, b.sizeOnDisk, sortDir, true) || byName()
+      );
+    case "rating":
+      return compareNullableNumber(a.rating, b.rating, sortDir, true) || byName();
+    case "releaseYear":
+      return (
+        compareNullableNumber(a.releaseYear, b.releaseYear, sortDir, true) || byName()
+      );
+    case "achievements": {
+      const aHas = a.totalAchievements != null && a.totalAchievements > 0;
+      const bHas = b.totalAchievements != null && b.totalAchievements > 0;
+      if (!aHas && !bHas) return byName();
+      if (!aHas) return 1;
+      if (!bHas) return -1;
+      const aRatio = (a.unlockedAchievements ?? 0) / a.totalAchievements!;
+      const bRatio = (b.unlockedAchievements ?? 0) / b.totalAchievements!;
+      const cmp = sortDir === "asc" ? aRatio - bRatio : bRatio - aRatio;
+      if (cmp !== 0) return cmp;
+      const aUnlocked = a.unlockedAchievements ?? 0;
+      const bUnlocked = b.unlockedAchievements ?? 0;
+      const unlockedCmp = sortDir === "asc" ? aUnlocked - bUnlocked : bUnlocked - aUnlocked;
+      return unlockedCmp || byName();
+    }
+    case "default":
+    default:
+      return 0;
+  }
+}
 
 const PAGE_SIZE = 48;
 
@@ -235,6 +362,8 @@ export function SteamPage({
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
+  const [sortBy, setSortBy] = useState<SteamSortKey>(readStoredSortKey);
+  const [sortDir, setSortDir] = useState<SortDirection>(() => readStoredSortDir(readStoredSortKey()));
   const [page, setPage] = useState(1);
   const [selectedGame, setSelectedGame] = useState<SteamLibraryGame | null>(null);
   const [creatingAppId, setCreatingAppId] = useState<number | null>(null);
@@ -323,21 +452,64 @@ export function SteamPage({
     [allGames, activeDownloadByApp],
   );
 
+  const sortOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: "default", label: t("steam.sortDefault") },
+      { value: "name", label: t("steam.sortName") },
+      { value: "lastPlayed", label: t("steam.sortLastPlayed") },
+      { value: "playtime", label: t("steam.sortPlaytime") },
+      { value: "size", label: t("steam.sortSize") },
+      { value: "rating", label: t("steam.sortRating") },
+      { value: "releaseYear", label: t("steam.sortReleaseYear") },
+      { value: "achievements", label: t("steam.sortAchievements") },
+    ],
+    [t],
+  );
+
+  const handleSortChange = useCallback((nextValue: string) => {
+    if (!VALID_SORT_KEYS.has(nextValue as SteamSortKey)) return;
+    const nextKey = nextValue as SteamSortKey;
+    const nextDir = DEFAULT_SORT_DIR[nextKey];
+    setSortBy(nextKey);
+    setSortDir(nextDir);
+    try {
+      window.localStorage.setItem(SORT_KEY_STORAGE, nextKey);
+      window.localStorage.setItem(SORT_DIR_STORAGE, nextDir);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleSortDir = useCallback(() => {
+    setSortDir((prev) => {
+      const next: SortDirection = prev === "asc" ? "desc" : "asc";
+      try {
+        window.localStorage.setItem(SORT_DIR_STORAGE, next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const visibleGames = useMemo(() => {
     const base = subTab === 0 ? installedGames : allGames;
     const needle = deferredQuery.trim().toLowerCase();
-    if (!needle) return base;
-    return base.filter(
-      (g) =>
-        g.name.toLowerCase().includes(needle) ||
-        String(g.appId).includes(needle) ||
-        g.genres.some((genre) => genre.toLowerCase().includes(needle)),
-    );
-  }, [allGames, installedGames, deferredQuery, subTab]);
+    const filtered = needle
+      ? base.filter(
+          (g) =>
+            g.name.toLowerCase().includes(needle) ||
+            String(g.appId).includes(needle) ||
+            g.genres.some((genre) => genre.toLowerCase().includes(needle)),
+        )
+      : base;
+    if (sortBy === "default") return filtered;
+    return [...filtered].sort((a, b) => compareSteamGames(a, b, sortBy, sortDir));
+  }, [allGames, installedGames, deferredQuery, subTab, sortBy, sortDir]);
 
   useEffect(() => {
     setPage(1);
-  }, [subTab, deferredQuery]);
+  }, [subTab, deferredQuery, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(visibleGames.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -470,15 +642,31 @@ export function SteamPage({
           </div>
         </div>
 
-            <div
-              className="mc-row mc-row--between"
-              style={{ marginTop: "14px", gap: "10px", flexWrap: "wrap" }}
-            >
-              <Input
-                value={query}
-                onChange={setQuery}
-                placeholder={t("steam.searchGamesPlaceholder")}
-              />
+            <div className="mch-steam-toolbar">
+              <div className="mch-steam-toolbar__search">
+                <Input
+                  value={query}
+                  onChange={setQuery}
+                  placeholder={t("steam.searchGamesPlaceholder")}
+                />
+              </div>
+              <div className="mch-steam-toolbar__sort">
+                <Select
+                  value={sortBy}
+                  options={sortOptions}
+                  isWithSearch={false}
+                  onChange={handleSortChange}
+                />
+                {sortBy !== "default" && (
+                  <Button
+                    kind="ghost"
+                    onClick={toggleSortDir}
+                    title={sortDir === "asc" ? t("steam.sortAsc") : t("steam.sortDesc")}
+                  >
+                    {sortDir === "asc" ? "↑" : "↓"}
+                  </Button>
+                )}
+              </div>
               <div className="mc-row" style={{ gap: "8px" }}>
                 <Button kind="ghost" onClick={() => void loadLibrary(true)} disabled={loading}>
                   {t("steam.refresh")}
