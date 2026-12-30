@@ -414,28 +414,19 @@ export function SteamPage({
                               {t("steam.viewInDownloads")}
                             </Button>
                           ) : game.installed ? (
-                            <div className="mch-steam-card__btn-row">
-                              {hasLauncher ? (
-                                <Button kind="ghost" onClick={onOpenLaunchers}>
-                                  {t("steam.statusInLaunchers")}
-                                </Button>
-                              ) : (
-                                <Button
-                                  kind="accent"
-                                  disabled={creatingAppId === game.appId}
-                                  onClick={() => void handleCreateLauncher(game)}
-                                >
-                                  {t("steam.createLauncherBtn")}
-                                </Button>
-                              )}
-                              <Button
-                                kind="danger"
-                                title={t("steam.deleteBtn")}
-                                onClick={() => void handleUninstall(game)}
-                              >
-                                ✕
+                            hasLauncher ? (
+                              <Button kind="ghost" onClick={onOpenLaunchers}>
+                                {t("steam.statusInLaunchers")}
                               </Button>
-                            </div>
+                            ) : (
+                              <Button
+                                kind="accent"
+                                disabled={creatingAppId === game.appId}
+                                onClick={() => void handleCreateLauncher(game)}
+                              >
+                                {t("steam.createLauncherBtn")}
+                              </Button>
+                            )
                           ) : (
                             <Button kind="ghost" onClick={() => void handleInstall(game)}>
                               ↓ {t("steam.downloadBtn")}
@@ -455,6 +446,57 @@ export function SteamPage({
         open={Boolean(currentModalGame)}
         onClose={() => setSelectedGame(null)}
         title={currentModalGame?.name ?? ""}
+        size="wide"
+        footer={
+          currentModalGame && (
+            <div className="mch-steam-modal__footer">
+              <div className="mch-steam-modal__footer-main">
+                {modalDownload ? (
+                  <Button kind="ghost" onClick={openSteamDownloads}>
+                    {t("steam.openSteamDownloads")}
+                  </Button>
+                ) : currentModalGame.installed ? (
+                  <>
+                    {modalLauncher ? (
+                      <Button kind="accent" onClick={onOpenLaunchers}>
+                        {t("steam.openInLaunchersBtn")}
+                      </Button>
+                    ) : (
+                      <Button
+                        kind="accent"
+                        disabled={creatingAppId === currentModalGame.appId}
+                        onClick={() => void handleCreateLauncher(currentModalGame)}
+                      >
+                        {t("steam.createLauncherBtn")}
+                      </Button>
+                    )}
+                    <Button kind="ghost" onClick={() => void handleValidate(currentModalGame)}>
+                      {t("steam.verifyBtn")}
+                    </Button>
+                    {currentModalGame.installPath && (
+                      <Button
+                        kind="ghost"
+                        onClick={() => openFolder(currentModalGame.installPath!)}
+                      >
+                        {t("steam.openFolderBtn")}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <Button kind="accent" onClick={() => void handleInstall(currentModalGame)}>
+                    ↓ {t("steam.downloadBtn")}
+                  </Button>
+                )}
+              </div>
+
+              {currentModalGame.installed && !modalDownload && (
+                <Button kind="danger" onClick={() => void handleUninstall(currentModalGame)}>
+                  {t("steam.deleteBtn")}
+                </Button>
+              )}
+            </div>
+          )
+        }
       >
         {currentModalGame && (
           <div className="mch-steam-modal">
@@ -599,53 +641,6 @@ export function SteamPage({
                 )}
               </div>
             )}
-
-            <div className="mc-row mc-row--between" style={{ gap: "8px", flexWrap: "wrap" }}>
-              <div className="mc-row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                {modalDownload ? (
-                  <Button kind="ghost" onClick={openSteamDownloads}>
-                    {t("steam.openSteamDownloads")}
-                  </Button>
-                ) : currentModalGame.installed ? (
-                  <>
-                    {modalLauncher ? (
-                      <Button kind="accent" onClick={onOpenLaunchers}>
-                        {t("steam.openInLaunchersBtn")}
-                      </Button>
-                    ) : (
-                      <Button
-                        kind="accent"
-                        disabled={creatingAppId === currentModalGame.appId}
-                        onClick={() => void handleCreateLauncher(currentModalGame)}
-                      >
-                        {t("steam.createLauncherBtn")}
-                      </Button>
-                    )}
-                    <Button kind="ghost" onClick={() => void handleValidate(currentModalGame)}>
-                      {t("steam.verifyBtn")}
-                    </Button>
-                    {currentModalGame.installPath && (
-                      <Button
-                        kind="ghost"
-                        onClick={() => openFolder(currentModalGame.installPath!)}
-                      >
-                        {t("steam.openFolderBtn")}
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <Button kind="accent" onClick={() => void handleInstall(currentModalGame)}>
-                    ↓ {t("steam.downloadBtn")}
-                  </Button>
-                )}
-              </div>
-
-              {currentModalGame.installed && !modalDownload && (
-                <Button kind="danger" onClick={() => void handleUninstall(currentModalGame)}>
-                  {t("steam.deleteBtn")}
-                </Button>
-              )}
-            </div>
           </div>
         )}
       </Modal>

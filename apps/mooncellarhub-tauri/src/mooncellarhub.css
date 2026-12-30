@@ -1562,6 +1562,7 @@
   min-height: 30px;
   padding: 4px 8px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .mch-editor-header-lead {
@@ -2469,20 +2470,33 @@
   border-color: rgba(255, 196, 81, 0.3);
 }
 
-.mch-steam-card__btn-row {
-  display: flex;
-  gap: var(--gap-x1);
-  width: 100%;
-}
-
-.mch-steam-card__btn-row > :first-child {
-  flex: 1;
-}
-
 .mch-steam-modal {
   display: flex;
   flex-direction: column;
   gap: var(--gap-x4);
+}
+
+.mch-steam-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x2);
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.mch-steam-modal__footer-main {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-x2);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.mch-steam-modal__footer .mc-btn {
+  white-space: nowrap;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .mch-steam-modal__hero {
