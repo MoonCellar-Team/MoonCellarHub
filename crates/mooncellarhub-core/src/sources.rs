@@ -54,6 +54,9 @@ pub struct DownloadSource {
     pub last_synced_unix: Option<u64>,
     #[serde(default)]
     pub item_count: usize,
+    /// Optional script path or shell command executed before reading a `File` source on Sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_command: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -143,8 +146,77 @@ pub fn cache_path(paths: &HubPaths, source_id: &str) -> PathBuf {
     paths.sources_cache_dir().join(format!("{}.json", safe_id))
 }
 
+/// Executes a user-configured update script or shell command for a local file source.
+/// If `raw` points directly to an existing `.py` or `.sh` file, invokes `python3` or `bash`.
+pub fn run_source_update_command(raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+        dirs::home_dir()
+            .map(|h| h.join(rest).to_string_lossy().into_owned())
+            .unwrap_or_else(|| trimmed.to_string())
+    } else {
+        trimmed.to_string()
+    };
+    let p = Path::new(&expanded);
+    let cmd = if p.is_file() {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        let quoted = format!("\"{}\"", expanded.replace('"', "\\\""));
+        match ext.as_deref() {
+            Some("py") => format!("python3 {quoted}"),
+            Some("sh") => format!("bash {quoted}"),
+            _ => quoted,
+        }
+    } else {
+        expanded
+    };
+
+    let out = shell::run(&cmd);
+    if !out.ok() {
+        let detail = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            out.stdout.trim().to_string()
+        };
+        let tail: String = detail
+            .lines()
+            .rev()
+            .take(5)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        bail!(
+            "Update script failed (exit {}): {}",
+            out.code.unwrap_or(-1),
+            if tail.is_empty() {
+                "no output".to_string()
+            } else {
+                tail
+            }
+        );
+    }
+    Ok(())
+}
+
 /// Fetches (or reads from disk) a user-configured source JSON, parses it, and caches it locally.
 pub fn sync_source(paths: &HubPaths, source: &mut DownloadSource) -> Result<usize> {
+    sync_source_with_updater(paths, source, true)
+}
+
+/// Like [`sync_source`], with control over whether `source.update_command` is executed first.
+/// When `run_updater` is `false`, `update_command` still runs if the local file does not exist yet.
+pub fn sync_source_with_updater(
+    paths: &HubPaths,
+    source: &mut DownloadSource,
+    run_updater: bool,
+) -> Result<usize> {
     let raw_text = match source.kind {
         SourceKind::Url => {
             let headers = crate::site_auth::merge_headers_for_url(
@@ -159,8 +231,23 @@ pub fn sync_source(paths: &HubPaths, source: &mut DownloadSource) -> Result<usiz
             }
             .with_context(|| format!("Failed to fetch source '{}'", source.name))?
         }
-        SourceKind::File => fs::read_to_string(&source.location)
-            .with_context(|| format!("Failed to read source file '{}'", source.location))?,
+        SourceKind::File => {
+            let file_exists = Path::new(&source.location).is_file();
+            if let Some(cmd) = source
+                .update_command
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if run_updater || !file_exists {
+                    run_source_update_command(cmd).with_context(|| {
+                        format!("Failed to update source '{}' via script", source.name)
+                    })?;
+                }
+            }
+            fs::read_to_string(&source.location)
+                .with_context(|| format!("Failed to read source file '{}'", source.location))?
+        }
         SourceKind::Xenforo | SourceKind::TorrentApi => {
             let trimmed = source.location.trim().trim_end_matches('/').to_string();
             if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {

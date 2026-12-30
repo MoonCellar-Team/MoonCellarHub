@@ -108,7 +108,10 @@ export function SettingsPage({
 
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
+  const [newSourceUpdateCmd, setNewSourceUpdateCmd] = useState("");
   const [newSourceKindIdx, setNewSourceKindIdx] = useState(0); // 0 = url, 1 = file, 2 = xenforo, 3 = torrentApi
+  const [scriptEditTarget, setScriptEditTarget] = useState<{ id: string; name: string } | null>(null);
+  const [scriptEditValue, setScriptEditValue] = useState("");
   const [importSourcesOpen, setImportSourcesOpen] = useState(false);
   const [importSourcesText, setImportSourcesText] = useState("");
   const sourcesFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -525,17 +528,39 @@ export function SettingsPage({
     const location = newSourceLocation.trim();
     if (!location) return;
     const kind: SourceKind = SOURCE_KINDS[newSourceKindIdx] ?? "url";
+    const updateCommand = kind === "file" ? newSourceUpdateCmd.trim() || null : null;
     setMcBusy(true);
     try {
       const next = await invokeOrFallback<MoonCellarConfig>(
         "mooncellar_add_source",
-        { name: newSourceName.trim(), kind, location },
+        { name: newSourceName.trim(), kind, location, updateCommand },
         () => mooncellarConfig,
       );
       onMooncellarConfigChanged(next);
       setNewSourceName("");
       setNewSourceLocation("");
+      setNewSourceUpdateCmd("");
       onNotify("MoonCellar", t("mc.configSaved"));
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setMcBusy(false);
+    }
+  };
+
+  const saveSourceScript = async () => {
+    if (!scriptEditTarget) return;
+    setMcBusy(true);
+    try {
+      const saved = await invokeOrFallback<MoonCellarConfig>(
+        "mooncellar_update_source_command",
+        { id: scriptEditTarget.id, updateCommand: scriptEditValue.trim() || null },
+        () => mooncellarConfig,
+      );
+      onMooncellarConfigChanged(saved);
+      setScriptEditTarget(null);
+      setScriptEditValue("");
+      onNotify(t("mc.sourcesTitle"), t("mc.sourceScriptSaved"));
     } catch (err) {
       onNotify(t("common.error"), String(err));
     } finally {
@@ -585,6 +610,7 @@ export function SettingsPage({
         kind: src.kind,
         location: src.location,
         enabled: src.enabled,
+        ...(src.updateCommand ? { updateCommand: src.updateCommand } : {}),
       })),
     };
     onCopy(JSON.stringify(payload, null, 2));
@@ -622,7 +648,13 @@ export function SettingsPage({
       onNotify(t("common.error"), t("mc.importSourcesInvalid"));
       return;
     }
-    const normalized: Array<{ name: string; kind: SourceKind; location: string; enabled: boolean }> = [];
+    const normalized: Array<{
+      name: string;
+      kind: SourceKind;
+      location: string;
+      enabled: boolean;
+      updateCommand?: string;
+    }> = [];
     for (const item of list) {
       if (!item || typeof item !== "object") continue;
       const obj = item as Record<string, unknown>;
@@ -639,7 +671,11 @@ export function SettingsPage({
             ? "url"
             : "file";
       const enabled = typeof obj.enabled === "boolean" ? obj.enabled : true;
-      normalized.push({ name, kind, location, enabled });
+      const updateCommand =
+        typeof obj.updateCommand === "string" && obj.updateCommand.trim()
+          ? obj.updateCommand.trim()
+          : undefined;
+      normalized.push({ name, kind, location, enabled, updateCommand });
     }
     if (normalized.length === 0) {
       onNotify(t("common.error"), t("mc.importSourcesEmpty"));
@@ -659,7 +695,12 @@ export function SettingsPage({
         const prevIds = new Set(current.sources.map((s) => s.id));
         current = await invokeOrFallback<MoonCellarConfig>(
           "mooncellar_add_source",
-          { name: item.name, kind: item.kind, location: item.location },
+          {
+            name: item.name,
+            kind: item.kind,
+            location: item.location,
+            updateCommand: item.updateCommand ?? null,
+          },
           () => current,
         );
         existingLocations.add(item.location);
@@ -1190,6 +1231,19 @@ export function SettingsPage({
           </Button>
         </div>
 
+        {newSourceKindIdx === 1 && (
+          <div className="mch-field-col">
+            <span className="mch-field-label">{t("mc.sourceUpdateCmdLabel")}</span>
+            <PathPicker
+              mode="file"
+              value={newSourceUpdateCmd}
+              onChange={setNewSourceUpdateCmd}
+              placeholder={t("mc.sourceUpdateCmdPlaceholder")}
+              title={t("mc.sourceUpdateCmdLabel")}
+            />
+          </div>
+        )}
+
         {mooncellarConfig.sources.length === 0 ? (
           <p className="mc-caption">{t("mc.noSources")}</p>
         ) : (
@@ -1209,6 +1263,7 @@ export function SettingsPage({
                   </span>
                   <span className="mch-list-row__sub">
                     [{src.kind}] {src.location}
+                    {src.updateCommand ? ` · ↻ ${src.updateCommand}` : ""}
                   </span>
                 </div>
                 <div className="mc-row">
@@ -1217,6 +1272,18 @@ export function SettingsPage({
                     checked={src.enabled}
                     onChange={(en) => void toggleSource(src.id, en)}
                   />
+                  {src.kind === "file" && (
+                    <Button
+                      kind="ghost"
+                      disabled={mcBusy}
+                      onClick={() => {
+                        setScriptEditTarget({ id: src.id, name: src.name });
+                        setScriptEditValue(src.updateCommand ?? "");
+                      }}
+                    >
+                      {t("mc.sourceEditScript")}
+                    </Button>
+                  )}
                   <Button
                     kind="ghost"
                     disabled={mcBusy}
@@ -1516,6 +1583,39 @@ export function SettingsPage({
             value={importSourcesText}
             onChange={setImportSourcesText}
             placeholder={t("mc.importSourcesPlaceholder")}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(scriptEditTarget)}
+        title={
+          scriptEditTarget
+            ? t("mc.sourceEditScriptTitle", { name: scriptEditTarget.name })
+            : ""
+        }
+        onClose={() => {
+          if (!mcBusy) setScriptEditTarget(null);
+        }}
+        footer={
+          <div className="mc-row">
+            <Button kind="ghost" disabled={mcBusy} onClick={() => setScriptEditTarget(null)}>
+              {t("common.cancel")}
+            </Button>
+            <Button kind="accent" disabled={mcBusy} onClick={() => void saveSourceScript()}>
+              {t("common.save")}
+            </Button>
+          </div>
+        }
+      >
+        <div className="mch-field-col">
+          <p className="mc-caption">{t("mc.sourceEditScriptHint")}</p>
+          <PathPicker
+            mode="file"
+            value={scriptEditValue}
+            onChange={setScriptEditValue}
+            placeholder={t("mc.sourceUpdateCmdPlaceholder")}
+            title={t("mc.sourceUpdateCmdLabel")}
           />
         </div>
       </Modal>

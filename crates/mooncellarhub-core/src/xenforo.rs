@@ -261,12 +261,211 @@ pub fn test_auth(paths: &HubPaths, base_url: &str) -> SiteAuthTestResult {
         }
     }
 
+    // Standard XenForo 2 forums do not expose `/sam/latest_alpha/latest_data.php`;
+    // fall back to checking `data-logged-in` on the forum root page.
+    pace_request();
+    let root_url = format!("{}/", base);
+    let root_resp = match http::request_with_map("GET", &root_url, None, &headers, 25, true) {
+        Ok(r) => r,
+        Err(e) => {
+            return SiteAuthTestResult {
+                domain,
+                ok: false,
+                status: "network_error".to_string(),
+                message: e.to_string(),
+            };
+        }
+    };
+    if looks_like_cloudflare(root_resp.status, &root_resp.body) {
+        return SiteAuthTestResult {
+            domain,
+            ok: false,
+            status: "cloudflare_blocked".to_string(),
+            message: "Blocked by Cloudflare (HTTP 403). Update cf_clearance and match your browser User-Agent.".to_string(),
+        };
+    }
+    if root_resp.body.contains("data-logged-in=\"true\"") {
+        return SiteAuthTestResult {
+            domain: domain.clone(),
+            ok: true,
+            status: "ok".to_string(),
+            message: format!("Authenticated with {} (XenForo)", domain),
+        };
+    }
+    if root_resp.body.contains("data-logged-in=\"false\"") {
+        return SiteAuthTestResult {
+            domain: domain.clone(),
+            ok: false,
+            status: "not_logged_in".to_string(),
+            message: format!("{} did not recognize your session — update cookies in Settings.", domain),
+        };
+    }
+
     SiteAuthTestResult {
         domain: domain.clone(),
         ok: false,
-        status: format!("http_{}", resp.status),
-        message: format!("Unexpected response from {} (HTTP {})", domain, resp.status),
+        status: format!("http_{}", root_resp.status),
+        message: format!("Unexpected response from {} (HTTP {})", domain, root_resp.status),
     }
+}
+
+fn extract_thread_id_from_href(href: &str) -> Option<u64> {
+    let lower = href.to_ascii_lowercase();
+    let idx = lower.find("/threads/")?;
+    let rest = &href[idx + "/threads/".len()..];
+    let seg = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let num_part = seg.rsplit('.').next().unwrap_or(seg);
+    if num_part.is_empty() || !num_part.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    num_part.parse::<u64>().ok()
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_xenforo_search_html(base: &str, html: &str, query: &str) -> Vec<ForumSearchItem> {
+    let norm_query = sources::normalize_title(query);
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut items = Vec::new();
+
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(pos) = lower[cursor..].find("<h3") {
+        let start = cursor + pos;
+        let Some(end_rel) = lower[start..].find("</h3>") else {
+            break;
+        };
+        let block = &html[start..start + end_rel + 5];
+        let block_lower = &lower[start..start + end_rel + 5];
+        cursor = start + end_rel + 5;
+
+        if !block_lower.contains("contentrow-title") {
+            continue;
+        }
+        let Some(a_pos) = block_lower.find("<a ") else {
+            continue;
+        };
+        let a_slice = &block[a_pos..];
+        let a_lower = &block_lower[a_pos..];
+        let Some(href_pos) = a_lower.find("href=\"") else {
+            continue;
+        };
+        let href_start = href_pos + 6;
+        let Some(href_end) = a_slice[href_start..].find('"') else {
+            continue;
+        };
+        let href = &a_slice[href_start..href_start + href_end];
+        let Some(thread_id) = extract_thread_id_from_href(href) else {
+            continue;
+        };
+        if !seen_ids.insert(thread_id) {
+            continue;
+        }
+
+        let Some(gt_pos) = a_slice.find('>') else {
+            continue;
+        };
+        let Some(close_a) = a_lower[gt_pos..].find("</a>") else {
+            continue;
+        };
+        let inner = &a_slice[gt_pos + 1..gt_pos + close_a];
+        let mut cleaned_inner = inner;
+        while let Some(span_start) = cleaned_inner.to_ascii_lowercase().find("<span") {
+            let lower_rem = cleaned_inner[span_start..].to_ascii_lowercase();
+            if let Some(span_end) = lower_rem.find("</span>") {
+                if lower_rem[..span_end].contains("label") && span_start == 0 {
+                    cleaned_inner = cleaned_inner[span_start + span_end + 7..].trim_start();
+                    continue;
+                }
+            }
+            break;
+        }
+        let title = decode_html_entities(&strip_html_tags(cleaned_inner))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if title.is_empty() {
+            continue;
+        }
+
+        let norm_title = sources::normalize_title(&title);
+        let score = if !norm_query.is_empty() && norm_title == norm_query {
+            100
+        } else if !norm_query.is_empty()
+            && (norm_title.contains(&norm_query) || norm_query.contains(&norm_title))
+        {
+            85
+        } else {
+            65
+        };
+
+        items.push(ForumSearchItem {
+            thread_id,
+            title,
+            creator: None,
+            version: None,
+            rating: None,
+            likes: None,
+            views: None,
+            updated_at: None,
+            cover_url: None,
+            url: format!("{}/threads/{}/", base, thread_id),
+            score,
+        });
+    }
+
+    items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+    items.truncate(24);
+    items
+}
+
+fn search_html_xenforo(
+    base: &str,
+    domain: &str,
+    query: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<Vec<ForumSearchItem>> {
+    pace_request();
+    let url = format!(
+        "{}/search/search?keywords={}&t=post&c[title_only]=1&o=relevance",
+        base,
+        url_encode_query(query)
+    );
+    let resp = http::request_with_map("GET", &url, None, headers, 25, true)
+        .with_context(|| format!("Failed to query {} HTML search", domain))?;
+    if looks_like_cloudflare(resp.status, &resp.body) {
+        bail!(
+            "Cloudflare blocked the {} request. Update cf_clearance and User-Agent in Settings -> Site Auth.",
+            domain
+        );
+    }
+    if resp.status == 429 {
+        bail!(
+            "{} rate limit reached. Please wait a minute before searching again.",
+            domain
+        );
+    }
+    if resp.body.contains("data-logged-in=\"false\"")
+        && resp.body.to_ascii_lowercase().contains("you must be logged")
+    {
+        bail!(
+            "{} requires an authenticated session. Update cookies in Settings -> Site Auth.",
+            domain
+        );
+    }
+    Ok(parse_xenforo_search_html(base, &resp.body, query))
 }
 
 fn search_cache_path(paths: &HubPaths, domain: &str) -> std::path::PathBuf {
@@ -325,80 +524,85 @@ pub fn search(
         );
     }
 
-    let payload: Value = serde_json::from_str(&resp.body)
-        .with_context(|| format!("Invalid JSON returned by {}", domain))?;
-    if payload.get("status").and_then(Value::as_str) != Some("ok") {
-        let msg = payload
-            .get("msg")
-            .and_then(Value::as_str)
-            .unwrap_or("request refused (check your cookies)");
-        bail!("{} error: {}", domain, msg);
-    }
-
-    let rows = payload
-        .pointer("/msg/data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-
-    let norm_query = sources::normalize_title(trimmed);
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Some(thread_id) = row.get("thread_id").and_then(Value::as_u64) else {
-            continue;
-        };
-        let title = row
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if title.is_empty() {
-            continue;
+    let mut items = if resp.status == 404 || serde_json::from_str::<Value>(&resp.body).is_err() {
+        search_html_xenforo(&base, &domain, trimmed, &headers)?
+    } else {
+        let payload: Value = serde_json::from_str(&resp.body)
+            .with_context(|| format!("Invalid JSON returned by {}", domain))?;
+        if payload.get("status").and_then(Value::as_str) != Some("ok") {
+            let msg = payload
+                .get("msg")
+                .and_then(Value::as_str)
+                .unwrap_or("request refused (check your cookies)");
+            bail!("{} error: {}", domain, msg);
         }
-        let norm_title = sources::normalize_title(&title);
-        let score = if norm_title == norm_query {
-            100
-        } else if norm_title.contains(&norm_query) || norm_query.contains(&norm_title) {
-            85
-        } else {
-            65
-        };
 
-        items.push(ForumSearchItem {
-            thread_id,
-            title,
-            creator: row
-                .get("creator")
+        let rows = payload
+            .pointer("/msg/data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let norm_query = sources::normalize_title(trimmed);
+        let mut parsed_items = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some(thread_id) = row.get("thread_id").and_then(Value::as_u64) else {
+                continue;
+            };
+            let title = row
+                .get("title")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            version: row
-                .get("version")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            rating: row.get("rating").and_then(Value::as_f64),
-            likes: row.get("likes").and_then(Value::as_u64),
-            views: row.get("views").and_then(Value::as_u64),
-            updated_at: row
-                .get("date")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
-            cover_url: row
-                .get("cover")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| s.starts_with("https://"))
-                .map(str::to_string),
-            url: format!("{}/threads/{}/", base, thread_id),
-            score,
-        });
-    }
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let norm_title = sources::normalize_title(&title);
+            let score = if norm_title == norm_query {
+                100
+            } else if norm_title.contains(&norm_query) || norm_query.contains(&norm_title) {
+                85
+            } else {
+                65
+            };
+
+            parsed_items.push(ForumSearchItem {
+                thread_id,
+                title,
+                creator: row
+                    .get("creator")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                version: row
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                rating: row.get("rating").and_then(Value::as_f64),
+                likes: row.get("likes").and_then(Value::as_u64),
+                views: row.get("views").and_then(Value::as_u64),
+                updated_at: row
+                    .get("date")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                cover_url: row
+                    .get("cover")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| s.starts_with("https://"))
+                    .map(str::to_string),
+                url: format!("{}/threads/{}/", base, thread_id),
+                score,
+            });
+        }
+        parsed_items
+    };
 
     items.sort_by(|a, b| {
         b.score
@@ -892,5 +1096,35 @@ mod tests {
         assert_eq!(parsed.builds[1].platform, "linux");
         assert_eq!(parsed.builds[1].mirrors[0].host, "pixeldrain");
         assert!(parsed.builds[1].mirrors[0].in_app_supported);
+    }
+
+    #[test]
+    fn parses_standard_xenforo_search_html() {
+        let html = r#"
+            <ol class="block-body">
+              <li class="block-row block-row--separated">
+                <h3 class="contentRow-title">
+                  <a href="/threads/my-cool-game-v1-0.42195/"><span class="label label--primary">Ren'Py</span> My Cool Game [v1.0]</a>
+                </h3>
+              </li>
+              <li class="block-row block-row--separated">
+                <h3 class="contentRow-title">
+                  <a href="/threads/42195/post-999">Duplicate thread</a>
+                </h3>
+              </li>
+              <li class="block-row block-row--separated">
+                <h3 class="contentRow-title">
+                  <a href="/threads/another-title.8801/">Another &amp; Title</a>
+                </h3>
+              </li>
+            </ol>
+        "#;
+        let items = parse_xenforo_search_html("https://forum.example.org", html, "My Cool Game");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].thread_id, 42195);
+        assert_eq!(items[0].title, "My Cool Game [v1.0]");
+        assert_eq!(items[0].url, "https://forum.example.org/threads/42195/");
+        assert_eq!(items[1].thread_id, 8801);
+        assert_eq!(items[1].title, "Another & Title");
     }
 }

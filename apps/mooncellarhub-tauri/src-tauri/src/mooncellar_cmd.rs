@@ -231,6 +231,7 @@ pub async fn mooncellar_add_source(
     name: String,
     kind: SourceKind,
     location: String,
+    update_command: Option<String>,
 ) -> Result<MoonCellarConfig, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
@@ -239,6 +240,9 @@ pub async fn mooncellar_add_source(
         if location.is_empty() {
             return Err("Source URL or file path cannot be empty".to_string());
         }
+        let update_command = update_command
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let id = format!(
             "src-{}",
             SystemTime::now()
@@ -254,12 +258,35 @@ pub async fn mooncellar_add_source(
             enabled: true,
             last_synced_unix: None,
             item_count: 0,
+            update_command,
         };
-        sources::sync_source(&paths, &mut source).map_err(|e| e.to_string())?;
+        sources::sync_source_with_updater(&paths, &mut source, false)
+            .map_err(|e| e.to_string())?;
         if source.name.is_empty() {
             source.name = source.location.clone();
         }
         cfg.sources.push(source);
+        mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
+        Ok(cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn mooncellar_update_source_command(
+    id: String,
+    update_command: Option<String>,
+) -> Result<MoonCellarConfig, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let Some(src) = cfg.sources.iter_mut().find(|s| s.id == id) else {
+            return Err("Source not found".to_string());
+        };
+        src.update_command = update_command
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
         Ok(cfg)
     })

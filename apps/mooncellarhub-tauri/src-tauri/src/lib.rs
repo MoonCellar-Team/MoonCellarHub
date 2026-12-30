@@ -2733,6 +2733,7 @@ pub fn run() {
             mooncellar_cmd::mooncellar_sign_out,
             mooncellar_cmd::mooncellar_sync_artwork,
             mooncellar_cmd::mooncellar_add_source,
+            mooncellar_cmd::mooncellar_update_source_command,
             mooncellar_cmd::mooncellar_remove_source,
             mooncellar_cmd::mooncellar_toggle_source,
             mooncellar_cmd::mooncellar_sync_source,

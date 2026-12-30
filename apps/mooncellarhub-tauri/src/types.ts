@@ -596,6 +596,7 @@ export interface DownloadSource {
   enabled: boolean;
   lastSyncedUnix?: number;
   itemCount: number;
+  updateCommand?: string;
 }
 
 export interface MoonCellarConfig {
