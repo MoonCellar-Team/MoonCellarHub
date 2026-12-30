@@ -551,6 +551,23 @@ export interface AddToSteamResponse {
   iconDataUrl?: string | null;
 }
 
+export interface AddAllToSteamOptions {
+  accountId?: string;
+  downloadSgdb: boolean;
+  overwriteArtwork: boolean;
+  skipSteamLaunchers: boolean;
+}
+
+export interface AddAllToSteamResult {
+  accountId: string;
+  accountLabel: string;
+  added: number;
+  updated: number;
+  skipped: number;
+  artworksInstalled: number;
+  failed: string[];
+}
+
 export function isSettingInputBased(def: SettingDef): boolean {
   return Boolean(def.exampleValue && def.exampleValue.includes("input_value"));
 }

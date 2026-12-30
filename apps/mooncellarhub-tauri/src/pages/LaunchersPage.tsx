@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
+import { SteamBulkExportModal } from "../components/SteamBulkExportModal";
 import { SteamExportModal } from "../components/SteamExportModal";
 import { useI18n } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
@@ -209,6 +210,7 @@ export function LaunchersPage({
   onImportWlib,
   onImportLegacy,
   onArtworkUpdated,
+  onRefreshState,
   onCopy,
   onNotify,
 }: {
@@ -242,6 +244,7 @@ export function LaunchersPage({
     iconDataUrl?: string | null,
     sgdbGameId?: number | null,
   ) => void;
+  onRefreshState: () => void;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
@@ -252,6 +255,7 @@ export function LaunchersPage({
   const [cardZoom, setCardZoom] = useState<number>(loadCardZoom);
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
   const [steamTarget, setSteamTarget] = useState<Launcher | null>(null);
+  const [steamBulkOpen, setSteamBulkOpen] = useState(false);
   const [delScripts, setDelScripts] = useState(true);
   const [delDesktop, setDelDesktop] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
@@ -845,6 +849,18 @@ export function LaunchersPage({
                 >
                   <span>{t("launchers.desktopAll")}</span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setSteamBulkOpen(true);
+                  }}
+                >
+                  <span>{t("launchers.steamAll")}</span>
+                </button>
               </div>
             )}
           </div>
@@ -1235,6 +1251,15 @@ export function LaunchersPage({
         steamAccounts={steamAccounts}
         onClose={() => setSteamTarget(null)}
         onArtworkUpdated={onArtworkUpdated}
+        onNotify={onNotify}
+      />
+
+      <SteamBulkExportModal
+        open={steamBulkOpen}
+        launchers={launchers}
+        steamAccounts={steamAccounts}
+        onClose={() => setSteamBulkOpen(false)}
+        onDone={onRefreshState}
         onNotify={onNotify}
       />
     </>

@@ -822,6 +822,7 @@ export function App() {
             await runTask(t("task.importLegacy"), "legacy_import_hlu", { options });
           }}
           onArtworkUpdated={handleArtworkUpdated}
+          onRefreshState={() => void reload()}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />

@@ -89,6 +89,44 @@ pub struct AddToSteamResult {
     pub downloaded_artworks: Vec<ArtworkKind>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddAllToSteamOptions {
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub download_sgdb: bool,
+    #[serde(default)]
+    pub overwrite_artwork: bool,
+    #[serde(default = "default_true")]
+    pub skip_steam_launchers: bool,
+}
+
+impl Default for AddAllToSteamOptions {
+    fn default() -> Self {
+        Self {
+            account_id: None,
+            download_sgdb: true,
+            overwrite_artwork: false,
+            skip_steam_launchers: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AddAllToSteamResult {
+    pub account_id: String,
+    pub account_label: String,
+    pub added: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub artworks_installed: usize,
+    pub failed: Vec<String>,
+    #[serde(skip)]
+    pub updated_sgdb_ids: Vec<(String, u64)>,
+}
+
 /// Computes the Steam Non-Steam shortcut AppID (unsigned 32-bit) used for both
 /// `shortcuts.vdf` (`appid`) and `config/grid/<appid>*` artwork filenames.
 pub fn shortcut_app_id(exe: &str, app_name: &str) -> u32 {
@@ -851,6 +889,155 @@ pub fn add_launcher_to_steam(
     })
 }
 
+/// Adds or updates all eligible `launchers` as Non-Steam shortcuts in Steam, tagging
+/// every shortcut with the `MoonCellarHub` Steam category/collection, and installs
+/// their artwork into `config/grid/`.
+pub fn add_all_launchers_to_steam(
+    paths: &HubPaths,
+    launchers: &[Launcher],
+    options: &AddAllToSteamOptions,
+    sgdb: &IconFetcher,
+    reporter: &dyn Reporter,
+) -> Result<AddAllToSteamResult> {
+    let account = resolve_account(paths, options.account_id.as_deref())?;
+    let vdf_path = account.shortcuts_vdf_path();
+    let grid_dir = account.grid_dir();
+    let mut root = load_shortcuts_entries(&vdf_path)?;
+
+    let mut added = 0usize;
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    let mut artworks_installed = 0usize;
+    let mut failed = Vec::new();
+    let mut updated_sgdb_ids = Vec::new();
+
+    let total = launchers.len().max(1);
+    for (idx, launcher) in launchers.iter().enumerate() {
+        let frac = (idx as f32) / (total as f32);
+        reporter.progress(frac, &format!("Exporting '{}' to Steam", launcher.name));
+
+        if options.skip_steam_launchers && launcher.info.kind.eq_ignore_ascii_case("steam") {
+            skipped += 1;
+            continue;
+        }
+
+        let script = match launcher_ops::write_script(paths, launcher) {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = format!("{}: {}", launcher.name, err);
+                reporter.log(&format!("failed to generate script for {msg}"));
+                failed.push(msg);
+                continue;
+            }
+        };
+
+        if options.download_sgdb {
+            let all_local = ArtworkKind::ALL
+                .iter()
+                .all(|&k| launcher_ops::find_artwork(paths, &launcher.name, k).is_some());
+            if options.overwrite_artwork || !all_local {
+                let mut resolved_sgdb_id = launcher.info.sgdb_id;
+                if resolved_sgdb_id.is_none() {
+                    resolved_sgdb_id = sgdb.search_game_id(&launcher.name).unwrap_or(None);
+                }
+                if let Some(game_id) = resolved_sgdb_id {
+                    if launcher.info.sgdb_id != Some(game_id) {
+                        updated_sgdb_ids.push((launcher.name.clone(), game_id));
+                    }
+                    if let Err(err) = sgdb.download_all_artwork(
+                        paths,
+                        &launcher.name,
+                        game_id,
+                        options.overwrite_artwork,
+                        &ArtworkKind::ALL,
+                    ) {
+                        reporter.log(&format!(
+                            "SteamGridDB artwork download failed for '{}': {}",
+                            launcher.name, err
+                        ));
+                    }
+                }
+            }
+        }
+
+        let exe = format!("\"{}\"", script.display());
+        let start_dir_path = script
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| paths.scripts());
+        let start_dir = format!("\"{}\"", start_dir_path.display());
+        let icon_path = launcher_ops::find_artwork(paths, &launcher.name, ArtworkKind::Icon)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let shortcuts = shortcuts_map_mut(&mut root);
+        let existing_pos = shortcuts.iter().position(|(_, val)| match val {
+            VdfValue::Map(fields) => entry_matches_launcher(fields, &script, &launcher.name),
+            _ => false,
+        });
+
+        let app_id = if let Some(pos) = existing_pos {
+            let existing_fields = match &shortcuts[pos].1 {
+                VdfValue::Map(fields) => fields.clone(),
+                _ => Vec::new(),
+            };
+            let prev_id = map_get_i32(&existing_fields, "appid")
+                .map(|n| n as u32)
+                .filter(|&id| id != 0)
+                .unwrap_or_else(|| shortcut_app_id(&exe, &launcher.name));
+            let entry = build_shortcut_entry(
+                prev_id,
+                launcher,
+                &exe,
+                &start_dir,
+                &icon_path,
+                Some(&existing_fields),
+            );
+            shortcuts[pos].1 = VdfValue::Map(entry);
+            updated += 1;
+            prev_id
+        } else {
+            let app_id = shortcut_app_id(&exe, &launcher.name);
+            let entry = build_shortcut_entry(app_id, launcher, &exe, &start_dir, &icon_path, None);
+            let next_idx = shortcuts.len().to_string();
+            shortcuts.push((next_idx, VdfValue::Map(entry)));
+            added += 1;
+            app_id
+        };
+
+        match install_grid_artwork(paths, &launcher.name, &grid_dir, app_id) {
+            Ok(installed) => artworks_installed += installed.len(),
+            Err(err) => reporter.log(&format!(
+                "failed to install grid artwork for '{}': {}",
+                launcher.name, err
+            )),
+        }
+    }
+
+    if added > 0 || updated > 0 {
+        save_shortcuts_entries(&vdf_path, &root)?;
+        reporter.log(&format!(
+            "Exported launchers to Steam ({}): {} added, {} updated, {} skipped",
+            vdf_path.display(),
+            added,
+            updated,
+            skipped
+        ));
+    }
+    reporter.progress(1.0, "Exported launchers to Steam");
+
+    Ok(AddAllToSteamResult {
+        account_id: account.id.clone(),
+        account_label: account.display_label(),
+        added,
+        updated,
+        skipped,
+        artworks_installed,
+        failed,
+        updated_sgdb_ids,
+    })
+}
+
 /// Removes `launcher` from Steam's `shortcuts.vdf` and deletes its grid artwork files.
 pub fn remove_launcher_from_steam(
     paths: &HubPaths,
@@ -1036,6 +1223,90 @@ mod tests {
 
         let status_after = check_launcher_in_steam(&paths, &launcher);
         assert!(!status_after[0].present);
+
+        let _ = fs::remove_dir_all(paths.root());
+    }
+
+    #[test]
+    fn add_all_launchers_tags_mooncellarhub_and_skips_steam_launchers() {
+        let paths = temp_hub("bulk");
+        let acc_dir = paths.root().join("steam/userdata/654321");
+        fs::create_dir_all(acc_dir.join("config")).unwrap();
+
+        let launchers = vec![
+            Launcher {
+                name: "Celeste".into(),
+                info: LauncherInfo {
+                    kind: "linux".into(),
+                    exec: Some("/games/celeste/Celeste".into()),
+                    category: Some("Platformer".into()),
+                    ..Default::default()
+                },
+                settings: vec![],
+            },
+            Launcher {
+                name: "Hades".into(),
+                info: LauncherInfo {
+                    kind: "umu".into(),
+                    exec: Some("/games/hades/Hades.exe".into()),
+                    category: Some("General".into()),
+                    ..Default::default()
+                },
+                settings: vec![],
+            },
+            Launcher {
+                name: "Counter-Strike 2".into(),
+                info: LauncherInfo {
+                    kind: "steam".into(),
+                    id: Some("730".into()),
+                    ..Default::default()
+                },
+                settings: vec![],
+            },
+        ];
+
+        let opts = AddAllToSteamOptions {
+            account_id: Some("654321".into()),
+            download_sgdb: false,
+            overwrite_artwork: false,
+            skip_steam_launchers: true,
+        };
+        let sgdb = IconFetcher::new();
+        let res =
+            add_all_launchers_to_steam(&paths, &launchers, &opts, &sgdb, &SilentReporter).unwrap();
+        assert_eq!(res.added, 2);
+        assert_eq!(res.updated, 0);
+        assert_eq!(res.skipped, 1);
+        assert!(res.failed.is_empty());
+
+        // Verify every exported shortcut has the MoonCellarHub tag in shortcuts.vdf
+        let vdf = load_shortcuts_entries(&acc_dir.join("config/shortcuts.vdf")).unwrap();
+        let shortcuts = vdf
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
+            .and_then(|(_, v)| match v {
+                VdfValue::Map(m) => Some(m),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(shortcuts.len(), 2);
+        for (_, entry) in shortcuts {
+            let VdfValue::Map(fields) = entry else {
+                panic!("expected map entry");
+            };
+            assert!(
+                map_has_tag(fields, "MoonCellarHub"),
+                "shortcut {:?} missing MoonCellarHub tag",
+                map_get_str(fields, "AppName")
+            );
+        }
+
+        // Re-running updates in place without duplicating entries
+        let res2 =
+            add_all_launchers_to_steam(&paths, &launchers, &opts, &sgdb, &SilentReporter).unwrap();
+        assert_eq!(res2.added, 0);
+        assert_eq!(res2.updated, 2);
+        assert_eq!(res2.skipped, 1);
 
         let _ = fs::remove_dir_all(paths.root());
     }

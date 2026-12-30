@@ -392,6 +392,7 @@ const en = {
   "launchers.import": "Import",
   "launchers.scriptsAll": "Scripts (all)",
   "launchers.desktopAll": ".desktop (all)",
+  "launchers.steamAll": "Steam (all)",
   "launchers.buildAll": "Export all",
   "launchers.searchPlaceholder": "Search by name, type (wine/proton/umu/pcsx2/dolphin/eden/rpcs3/retroarch/linux) or category...",
   "launchers.externalDetected": "External libraries detected:",
@@ -830,6 +831,14 @@ const en = {
   "steamExport.addedMsg": "\"{name}\" added to Steam ({account}) with {artCount} artworks. Restart Steam to apply.",
   "steamExport.updatedMsg": "\"{name}\" updated in Steam ({account}) with {artCount} artworks. Restart Steam to apply.",
   "steamExport.removedMsg": "\"{name}\" removed from Steam. Restart Steam to apply.",
+  "steamExport.bulkModalTitle": "Export all launchers to Steam",
+  "steamExport.bulkSummary": "{count} launchers will be added to Steam under the MoonCellarHub category.",
+  "steamExport.bulkEmpty": "No launchers available to export.",
+  "steamExport.skipSteamToggle": "Skip native Steam launchers ({count})",
+  "steamExport.bulkAddBtn": "Export {count} to Steam",
+  "steamExport.bulkRestartHint": "Restart Steam after exporting so all shortcuts and artworks appear in the MoonCellarHub category.",
+  "steamExport.bulkResultMsg": "Exported to Steam ({account}): {added} added, {updated} updated, {artCount} artworks installed{failedSuffix}. Restart Steam to apply.",
+  "steamExport.bulkResultFailedSuffix": ", {failed} failed",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -1190,6 +1199,7 @@ const ru: Record<MessageKey, string> = {
   "launchers.import": "Импорт",
   "launchers.scriptsAll": "Скрипты (все)",
   "launchers.desktopAll": ".desktop (все)",
+  "launchers.steamAll": "Steam (все)",
   "launchers.buildAll": "Экспортировать всё",
   "launchers.searchPlaceholder": "Поиск по названию, типу (wine/proton/umu/pcsx2/dolphin/eden/rpcs3/retroarch/linux) или категории...",
   "launchers.externalDetected": "Обнаружены внешние библиотеки:",
@@ -1628,6 +1638,14 @@ const ru: Record<MessageKey, string> = {
   "steamExport.addedMsg": "«{name}» добавлен в Steam ({account}), установлено артворков: {artCount}. Перезапустите Steam.",
   "steamExport.updatedMsg": "«{name}» обновлён в Steam ({account}), установлено артворков: {artCount}. Перезапустите Steam.",
   "steamExport.removedMsg": "«{name}» удалён из Steam. Перезапустите Steam.",
+  "steamExport.bulkModalTitle": "Экспорт всех лаунчеров в Steam",
+  "steamExport.bulkSummary": "В Steam будет добавлено лаунчеров: {count} (в категорию MoonCellarHub).",
+  "steamExport.bulkEmpty": "Нет лаунчеров для экспорта.",
+  "steamExport.skipSteamToggle": "Пропускать Steam-лаунчеры ({count})",
+  "steamExport.bulkAddBtn": "Экспортировать ({count}) в Steam",
+  "steamExport.bulkRestartHint": "Перезапустите Steam после экспорта, чтобы все ярлыки и артворки появились в категории MoonCellarHub.",
+  "steamExport.bulkResultMsg": "Экспорт в Steam ({account}): добавлено {added}, обновлено {updated}, артворков: {artCount}{failedSuffix}. Перезапустите Steam.",
+  "steamExport.bulkResultFailedSuffix": ", ошибок: {failed}",
 };
 
 const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ru };

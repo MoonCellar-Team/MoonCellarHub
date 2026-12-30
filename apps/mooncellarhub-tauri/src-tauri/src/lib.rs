@@ -1930,6 +1930,38 @@ async fn remove_launcher_from_steam(
 }
 
 #[tauri::command]
+async fn add_all_launchers_to_steam(
+    app: AppHandle,
+    options: steam_shortcuts::AddAllToSteamOptions,
+) -> Result<steam_shortcuts::AddAllToSteamResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let sgdb = sgdb::IconFetcher::new();
+        let result = steam_shortcuts::add_all_launchers_to_steam(
+            &paths,
+            &launchers,
+            &options,
+            &sgdb,
+            &reporter,
+        )
+        .map_err(|e| e.to_string())?;
+        if !result.updated_sgdb_ids.is_empty() {
+            for (name, game_id) in &result.updated_sgdb_ids {
+                if let Some(l) = launchers.iter_mut().find(|l| l.name == *name) {
+                    l.info.sgdb_id = Some(*game_id);
+                }
+            }
+            let _ = store::save_launchers(&paths, &launchers);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn tray_status(state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
     TrayStatusDto {
         available: state.is_available(),
@@ -2666,6 +2698,7 @@ pub fn run() {
             steam_accounts,
             steam_shortcut_status,
             add_launcher_to_steam,
+            add_all_launchers_to_steam,
             remove_launcher_from_steam,
             steam_cmd::steam_get_library,
             steam_cmd::steam_install_game,
