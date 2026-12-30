@@ -1384,6 +1384,18 @@
   flex: 1;
 }
 
+.mch-mc-card__fallback {
+  padding: 10px;
+  text-align: center;
+}
+
+.mch-mc-card__title,
+.mch-mc-card__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mch-mc-card__actions {
   margin-top: auto;
   padding-top: 8px;
@@ -1508,6 +1520,151 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+.mch-launcher-modal__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mch-launcher-modal__cover {
+  width: 52px;
+  height: 70px;
+  object-fit: cover;
+  border-radius: var(--radius-x2);
+  border: 1px solid var(--color-border-primary);
+  flex-shrink: 0;
+  display: block;
+}
+
+.mch-launcher-modal__heading {
+  min-width: 0;
+}
+
+.mch-launcher-modal__dir {
+  word-break: break-all;
+}
+
+.mch-modal-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x3);
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+/* MoonCellar catalog toolbar & game detail modal */
+.mch-mc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mch-mc-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mch-mc-detail__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.mch-mc-detail__cover {
+  width: 96px;
+  height: 128px;
+  object-fit: cover;
+  border-radius: var(--radius-x2);
+  border: 1px solid var(--color-border-primary);
+  flex-shrink: 0;
+  display: block;
+}
+
+.mch-mc-detail__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mch-mc-detail__meta-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mch-mc-detail__chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mch-mc-detail__summary {
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.mch-mc-scroll-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.mch-mc-scroll-list--md {
+  max-height: 260px;
+}
+
+.mch-mc-scroll-list--lg {
+  max-height: 280px;
+}
+
+.mch-f95-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border-primary);
+}
+
+.mch-f95-thread:last-child {
+  border-bottom: none;
+}
+
+.mch-f95-thread__row {
+  border: none;
+  padding: 0;
+  background: transparent;
+}
+
+.mch-f95-builds {
+  padding-left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mch-f95-build-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mch-f95-mirrors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .mch-mc-card__year {
