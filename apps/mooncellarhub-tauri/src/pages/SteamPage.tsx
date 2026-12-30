@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CodeBox } from "../components/CodeBox";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -10,47 +9,33 @@ import {
   LoadingState,
   Modal,
   ProgressBar,
-  SectionTitle,
-  Select,
   StatusBadge,
   SubTabs,
-  ToggleSwitch,
 } from "../mooncellar-ui";
 import {
-  buildSettingValue,
-  extractSettingInput,
-  isSettingAllowedFor,
-  isSettingInputBased,
-  parseMarkup,
   type DownloadTask,
   type Launcher,
-  type LauncherSetting,
-  type SettingGroup,
   type SteamLibraryGame,
   type SteamLibrarySnapshot,
   type SystemInfo,
 } from "../types";
 
-type SteamSubTab = 0 | 1 | 2;
+type SteamSubTab = 0 | 1;
 
 export function SteamPage({
   system,
-  catalog,
   launchers,
   downloads,
   mooncellarWebUrl,
-  onCopy,
   onOpenDownloads,
   onOpenLaunchers,
   onRefreshState,
   onNotify,
 }: {
   system: SystemInfo;
-  catalog: SettingGroup[];
   launchers: Launcher[];
   downloads: DownloadTask[];
   mooncellarWebUrl: string;
-  onCopy: (text: string) => void;
   onOpenDownloads: () => void;
   onOpenLaunchers: () => void;
   onRefreshState: () => void;
@@ -63,13 +48,6 @@ export function SteamPage({
   const [query, setQuery] = useState("");
   const [selectedGame, setSelectedGame] = useState<SteamLibraryGame | null>(null);
   const [creatingAppId, setCreatingAppId] = useState<number | null>(null);
-
-  // Launch Options Builder state (preserved in the 3rd subtab)
-  const [selectedOpts, setSelectedOpts] = useState<LauncherSetting[]>([]);
-  const [launchLine, setLaunchLine] = useState("%command%");
-  const [optFilter, setOptFilter] = useState("");
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [selectedGameId, setSelectedGameId] = useState<string>("");
 
   const loadLibrary = useCallback(async () => {
     setLoading(true);
@@ -112,13 +90,6 @@ export function SteamPage({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSteamIds]);
-
-  useEffect(() => {
-    invokeOrFallback<string>("preview_steam_options", { selected: selectedOpts }, () => {
-      const prefix = selectedOpts.map((s) => s.value).filter(Boolean).join(" ");
-      return prefix ? `${prefix} %command%` : "%command%";
-    }).then(setLaunchLine);
-  }, [selectedOpts]);
 
   const activeDownloadByApp = useMemo(() => {
     const map = new Map<number, DownloadTask>();
@@ -239,16 +210,6 @@ export function SteamPage({
     void invokeOrFallback("steam_open_client", undefined, () => {});
   };
 
-  // Launch Options Builder helpers
-  const getOptValue = (name: string) => selectedOpts.find((s) => s.name === name)?.value ?? "";
-  const setOptValue = (name: string, value: string) => {
-    setSelectedOpts((prev) => {
-      const rest = prev.filter((s) => s.name !== name);
-      return value.trim() ? [...rest, { name, value }] : rest;
-    });
-  };
-  const selectedWineGame = system.steamWine.find((g) => g.appid === selectedGameId);
-
   const modalDownload = currentModalGame
     ? activeDownloadByApp.get(currentModalGame.appId) ?? null
     : null;
@@ -264,7 +225,6 @@ export function SteamPage({
             items={[
               t("steam.tabInstalled", { count: installedGames.length }),
               t("steam.tabAll", { count: allGames.length }),
-              t("steam.tabLaunchOptions"),
             ]}
             current={subTab}
             onChange={(idx) => setSubTab(idx as SteamSubTab)}
@@ -283,8 +243,6 @@ export function SteamPage({
           </div>
         </div>
 
-        {subTab !== 2 ? (
-          <>
             <div
               className="mc-row mc-row--between"
               style={{ marginTop: "14px", gap: "10px", flexWrap: "wrap" }}
@@ -490,164 +448,6 @@ export function SteamPage({
                 })}
               </div>
             )}
-          </>
-        ) : (
-          /* Launch Options Builder (3rd subtab) */
-          <div style={{ marginTop: "16px" }}>
-            <p className="mc-caption">
-              {t("steam.captionPrefix")}
-              <code>%command%</code>
-              {t("steam.captionSuffix")}
-            </p>
-
-            <CodeBox value={launchLine} onCopy={onCopy} copyLabel={t("common.copy")} />
-
-            <div className="mc-row" style={{ marginTop: "10px" }}>
-              <Button
-                kind="ghost"
-                onClick={() => setSelectedOpts([])}
-                disabled={selectedOpts.length === 0}
-              >
-                {t("steam.resetSelection", { count: selectedOpts.length })}
-              </Button>
-            </div>
-
-            <div className="mc-row mc-row--between" style={{ marginTop: "14px" }}>
-              <SectionTitle>{t("steam.optionsTitle", { count: selectedOpts.length })}</SectionTitle>
-              <Input
-                value={optFilter}
-                onChange={setOptFilter}
-                placeholder={t("steam.searchPlaceholder")}
-              />
-            </div>
-
-            {catalog.length === 0 ? (
-              <p className="mc-caption">{t("steam.emptyCatalog")}</p>
-            ) : (
-              catalog.map((group) => {
-                const needle = optFilter.trim().toLowerCase();
-                const items = group.settings.filter((s) => {
-                  if (!isSettingAllowedFor(s, "steam")) return false;
-                  if (!needle) return true;
-                  return (
-                    s.name.toLowerCase().includes(needle) ||
-                    s.text.toLowerCase().includes(needle)
-                  );
-                });
-                if (items.length === 0) return null;
-                const activeCount = items.filter((s) => getOptValue(s.name).trim() !== "").length;
-                const isOpen = openGroups[group.name] ?? (needle.length > 0 || activeCount > 0);
-                return (
-                  <div className="mch-list" key={group.name}>
-                    <button
-                      type="button"
-                      data-mc-focusable=""
-                      aria-expanded={isOpen}
-                      className={`mch-category-toggle${isOpen ? " mch-category-toggle--open" : ""}`}
-                      onClick={() =>
-                        setOpenGroups((prev) => ({ ...prev, [group.name]: !isOpen }))
-                      }
-                    >
-                      <span>{group.name}</span>
-                      <span className="mch-category-toggle__meta">
-                        <span>
-                          {activeCount > 0 ? `${activeCount} / ${items.length}` : items.length}
-                        </span>
-                        <span className="mch-category-toggle__chevron" aria-hidden="true">
-                          ▾
-                        </span>
-                      </span>
-                    </button>
-                    {isOpen &&
-                      items.map((def) => {
-                        const current = getOptValue(def.name);
-                        const active = current.trim() !== "";
-                        const inputBased = isSettingInputBased(def);
-                        return (
-                          <div className="mch-list-row" key={def.name}>
-                            <div className="mch-list-row__main">
-                              <ToggleSwitch
-                                label={def.name}
-                                checked={active}
-                                onChange={(checked) =>
-                                  setOptValue(def.name, checked ? buildSettingValue(def) : "")
-                                }
-                              />
-                              {def.text && (
-                                <span className="mc-caption">
-                                  {parseMarkup(def.text).map((span, idx) => (
-                                    <span
-                                      key={idx}
-                                      className={
-                                        span.tone === "cyan"
-                                          ? "mch-cyan"
-                                          : span.tone === "green"
-                                            ? "mch-green"
-                                            : undefined
-                                      }
-                                    >
-                                      {span.text}
-                                    </span>
-                                  ))}
-                                </span>
-                              )}
-                            </div>
-                            {active && inputBased && (
-                              <Input
-                                value={extractSettingInput(def, current)}
-                                placeholder={def.defaultValue || t("common.valuePlaceholder")}
-                                onChange={(raw) =>
-                                  setOptValue(def.name, buildSettingValue(def, raw))
-                                }
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                );
-              })
-            )}
-
-            <div style={{ marginTop: "18px" }}>
-              <SectionTitle>
-                {t("steam.libraryTitle", {
-                  wineCount: system.steamWine.length,
-                  nativeCount: system.steamNative.length,
-                })}
-              </SectionTitle>
-              <div className="mc-row" style={{ marginTop: "8px" }}>
-                <StatusBadge tone="neutral">
-                  GPU: {system.gpu || t("steam.gpuUnknown")}
-                </StatusBadge>
-                <StatusBadge tone="neutral">
-                  {t("steam.protonBuildsCount", { count: system.protonBuilds.length })}
-                </StatusBadge>
-              </div>
-              {system.steamWine.length > 0 && (
-                <div className="mch-field-col" style={{ marginTop: "10px" }}>
-                  <span className="mc-caption">{t("steam.selectGameLabel")}</span>
-                  <div className="mc-row">
-                    <Select
-                      value={selectedGameId}
-                      onChange={setSelectedGameId}
-                      placeholder={t("steam.selectGamePlaceholder")}
-                      options={system.steamWine.map((g) => ({
-                        value: g.appid,
-                        label: `${g.name} (${g.appid})`,
-                      }))}
-                    />
-                    {selectedWineGame && (
-                      <Button onClick={() => onCopy(selectedWineGame.prefix)}>
-                        {t("steam.copyPrefix")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </Box>
 
       {/* Steam Game Detail Modal */}

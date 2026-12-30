@@ -1096,11 +1096,9 @@ export function App() {
       {!headerView && tab === 3 && (
         <SteamPage
           system={state.system}
-          catalog={state.settingsCatalog}
           launchers={state.launchers}
           downloads={downloads}
           mooncellarWebUrl={mooncellarConfig.webBaseUrl}
-          onCopy={copyText}
           onOpenDownloads={() => setHeaderView("downloads")}
           onOpenLaunchers={() => {
             setHeaderView(null);
