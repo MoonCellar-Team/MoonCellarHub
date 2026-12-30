@@ -592,7 +592,7 @@ pub async fn steam_create_launcher(
 
         let mut info = LauncherInfo::new("steam");
         info.id = Some(app_id_str);
-        info.category = Some("Games".to_string());
+        info.category = Some("Steam".to_string());
         info.mooncellar_id = mooncellar_id.filter(|s| !s.trim().is_empty());
         info.mooncellar_slug = mooncellar_slug.filter(|s| !s.trim().is_empty());
         info.mooncellar_name = mooncellar_name.filter(|s| !s.trim().is_empty());

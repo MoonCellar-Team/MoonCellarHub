@@ -846,7 +846,7 @@ export function EditorPage({
                       <Select
                         value={(draft.info.category ?? "").trim()}
                         options={categoryOptions}
-                        placeholder="Game"
+                        placeholder={draft.info.type === "steam" ? "Steam" : "Game"}
                         searchPlaceholder={t("common.search")}
                         resetLabel={t("common.reset")}
                         emptyLabel={t("common.nothingFound")}
@@ -877,6 +877,15 @@ export function EditorPage({
             if (!nextType) return;
             const prevType = draft.info.type;
             const nextInfo = { ...draft.info, type: nextType };
+            const curCat = (draft.info.category ?? "").trim();
+            if (
+              nextType === "steam" &&
+              (!curCat || curCat === "Game" || curCat === "Games")
+            ) {
+              nextInfo.category = "Steam";
+            } else if (prevType === "steam" && nextType !== "steam" && curCat === "Steam") {
+              nextInfo.category = "Game";
+            }
             if (isEmulatorType(nextType)) {
               const curExec = (draft.info.executable ?? "").trim();
               const prevDefault = defaultEmulatorExecutable(

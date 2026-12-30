@@ -37,7 +37,13 @@ pub fn category(launcher: &Launcher) -> String {
             let t = c.trim();
             !t.is_empty() && !t.eq_ignore_ascii_case("undefined")
         })
-        .unwrap_or_else(|| "General".to_string())
+        .unwrap_or_else(|| {
+            if launcher.info.kind.eq_ignore_ascii_case("steam") {
+                "Steam".to_string()
+            } else {
+                "General".to_string()
+            }
+        })
 }
 
 pub fn script_path(paths: &HubPaths, launcher: &Launcher) -> PathBuf {

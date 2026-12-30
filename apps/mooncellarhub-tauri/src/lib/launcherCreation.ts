@@ -194,7 +194,7 @@ export function buildLauncherDraft(
         info: {
           type: "steam",
           id: input?.steamAppId?.trim() || undefined,
-          category: input?.category ?? "Game",
+          category: input?.category ?? "Steam",
           ...mcInfo,
         },
         settings: [],
@@ -297,7 +297,7 @@ export function inputFromDownloadTask(task: DownloadTask): LauncherCreationInput
       type: "steam",
       steamAppId: task.gameId ?? task.gameSlug ?? undefined,
       installDir: task.installDir || undefined,
-      category: "Game",
+      category: "Steam",
       cover: task.gameCover ?? null,
     };
   }
