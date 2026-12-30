@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { LauncherFilesSidebar } from "../components/LauncherFilesSidebar";
 import { PathPicker } from "../components/PathPicker";
 import {
+  defaultEmulatorExecutable,
   emulatorExecPlaceholderArgs,
   emulatorRomPlaceholder,
   isEmulatorType,
@@ -9,6 +11,11 @@ import {
 import { MoonCellarLinkModal } from "../components/MoonCellarLinkModal";
 import { SgdbModal } from "../components/SgdbModal";
 import { SteamExportModal } from "../components/SteamExportModal";
+import {
+  applyLaunchFileToDraft,
+  inferBrowseDir,
+  type LauncherEditorContext,
+} from "../lib/launcherCreation";
 import { useI18n } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
@@ -88,6 +95,8 @@ function isLatestProtonTool(tool: CompatTool): boolean {
 export function EditorPage({
   draft,
   previousName,
+  editorContext,
+  detectedEmulators = {},
   iconSrc,
   artwork,
   artworkRev,
@@ -112,6 +121,8 @@ export function EditorPage({
 }: {
   draft: Launcher;
   previousName: string | null;
+  editorContext?: LauncherEditorContext | null;
+  detectedEmulators?: Record<string, string>;
   iconSrc?: string;
   artwork?: LauncherArtwork;
   artworkRev: number;
@@ -150,6 +161,15 @@ export function EditorPage({
   const [localIconPath, setLocalIconPath] = useState("");
   const [localPosterPath, setLocalPosterPath] = useState("");
   const [localBannerPath, setLocalBannerPath] = useState("");
+  const [browseDir, setBrowseDir] = useState(() =>
+    inferBrowseDir(draft, editorContext?.installDir),
+  );
+
+  useEffect(() => {
+    setBrowseDir(inferBrowseDir(draft, editorContext?.installDir));
+    // Reset browseDir when opening a new launcher draft or switching edited launcher.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorContext, previousName]);
 
   // SteamGridDB, MoonCellar & Steam export modals
   const [sgdbOpen, setSgdbOpen] = useState(false);
@@ -399,6 +419,33 @@ export function EditorPage({
   const resolvedIconSrc = iconSrc || artworkSrc(artwork?.icon, artworkRev);
   const resolvedPosterSrc = artworkSrc(artwork?.poster, artworkRev);
   const resolvedBannerSrc = artworkSrc(artwork?.banner, artworkRev);
+  const headerCoverSrc = resolvedPosterSrc || editorContext?.cover || "";
+
+  const selectedLaunchFile = isEmulatorType(draft.info.type)
+    ? draft.info.rom ?? ""
+    : draft.info.exec ?? "";
+
+  const handleSelectSidebarFile = useCallback(
+    (filePath: string) => {
+      const next = applyLaunchFileToDraft(draft, filePath, {
+        browseDir,
+        hint: editorContext?.hint,
+        detectedEmulators,
+        defaultLauncherExecutables,
+        preserveWindowsType: Boolean(previousName),
+      });
+      onChange(next);
+    },
+    [
+      browseDir,
+      defaultLauncherExecutables,
+      detectedEmulators,
+      draft,
+      editorContext?.hint,
+      onChange,
+      previousName,
+    ],
+  );
 
   const searchUmuDb = async (query: string, forceRefresh = false) => {
     setUmuDbLoading(true);
@@ -471,9 +518,18 @@ export function EditorPage({
     <>
       <Box>
         <div className="mc-row mc-row--between">
-          <SectionTitle>
-            {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
-          </SectionTitle>
+          <div className="mch-editor-header-lead">
+            {headerCoverSrc && (
+              <img
+                src={headerCoverSrc}
+                alt={draft.name || ""}
+                className="mch-editor-header-cover"
+              />
+            )}
+            <SectionTitle>
+              {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
+            </SectionTitle>
+          </div>
           <div className="mc-row">
             <Button kind="ghost" onClick={onCancel} disabled={busy}>
               {t("common.cancel")}
@@ -496,58 +552,6 @@ export function EditorPage({
           }
         />
       </Box>
-
-      {activeTab === "launch" && (
-        <Box>
-        <div className="mch-grid-2">
-          <div className="mch-field-col">
-            <span className="mch-field-label">{t("editor.nameLabel")}</span>
-            <Input
-              value={draft.name}
-              placeholder={t("editor.namePlaceholder")}
-              onChange={(name) => onChange({ ...draft, name })}
-            />
-          </div>
-          <div className="mch-field-col">
-            <span className="mch-field-label">{t("editor.categoryLabel")}</span>
-            {creatingCategory ? (
-              <div className="mc-row">
-                <Input
-                  value={draft.info.category ?? ""}
-                  placeholder={t("editor.categoryNewPlaceholder")}
-                  onChange={(category) =>
-                    onChange({ ...draft, info: { ...draft.info, category } })
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") setCreatingCategory(false);
-                  }}
-                />
-                <Button kind="ghost" onClick={() => setCreatingCategory(false)}>
-                  {t("editor.categoryExisting")}
-                </Button>
-              </div>
-            ) : (
-              <div className="mc-row">
-                <Select
-                  value={(draft.info.category ?? "").trim()}
-                  options={categoryOptions}
-                  placeholder="Game"
-                  searchPlaceholder={t("common.search")}
-                  resetLabel={t("common.reset")}
-                  emptyLabel={t("common.nothingFound")}
-                  onChange={(category) =>
-                    onChange({ ...draft, info: { ...draft.info, category } })
-                  }
-                />
-                <Button kind="ghost" onClick={() => setCreatingCategory(true)}>
-                  {t("editor.categoryNew")}
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
-        </Box>
-      )}
 
       {activeTab === "artwork" && (
         <Box>
@@ -796,7 +800,68 @@ export function EditorPage({
       )}
 
       {activeTab === "launch" && (
-        <Box>
+        <div className="mch-editor-launch-layout">
+          <LauncherFilesSidebar
+            dir={browseDir}
+            selectedPath={selectedLaunchFile}
+            autoSelectFirst={Boolean(editorContext?.autoSelectFirst)}
+            onChangeDir={setBrowseDir}
+            onSelectFile={handleSelectSidebarFile}
+            onNotify={onNotify}
+          />
+
+          <div className="mch-editor-launch-main">
+            <Box>
+              <div className="mch-grid-2">
+                <div className="mch-field-col">
+                  <span className="mch-field-label">{t("editor.nameLabel")}</span>
+                  <Input
+                    value={draft.name}
+                    placeholder={t("editor.namePlaceholder")}
+                    onChange={(name) => onChange({ ...draft, name })}
+                  />
+                </div>
+                <div className="mch-field-col">
+                  <span className="mch-field-label">{t("editor.categoryLabel")}</span>
+                  {creatingCategory ? (
+                    <div className="mc-row">
+                      <Input
+                        value={draft.info.category ?? ""}
+                        placeholder={t("editor.categoryNewPlaceholder")}
+                        onChange={(category) =>
+                          onChange({ ...draft, info: { ...draft.info, category } })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") setCreatingCategory(false);
+                        }}
+                      />
+                      <Button kind="ghost" onClick={() => setCreatingCategory(false)}>
+                        {t("editor.categoryExisting")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="mc-row">
+                      <Select
+                        value={(draft.info.category ?? "").trim()}
+                        options={categoryOptions}
+                        placeholder="Game"
+                        searchPlaceholder={t("common.search")}
+                        resetLabel={t("common.reset")}
+                        emptyLabel={t("common.nothingFound")}
+                        onChange={(category) =>
+                          onChange({ ...draft, info: { ...draft.info, category } })
+                        }
+                      />
+                      <Button kind="ghost" onClick={() => setCreatingCategory(true)}>
+                        {t("editor.categoryNew")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Box>
+
+            <Box>
         <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
         <Segmented
           items={TYPES}
@@ -807,9 +872,17 @@ export function EditorPage({
             const nextInfo = { ...draft.info, type: nextType };
             if (isEmulatorType(nextType)) {
               const curExec = (draft.info.executable ?? "").trim();
-              const prevDefault = (defaultLauncherExecutables[prevType] ?? "").trim();
+              const prevDefault = defaultEmulatorExecutable(
+                prevType,
+                detectedEmulators,
+                defaultLauncherExecutables,
+              ).trim();
               if (!curExec || (prevDefault && curExec === prevDefault)) {
-                const nextDefault = (defaultLauncherExecutables[nextType] ?? "").trim();
+                const nextDefault = defaultEmulatorExecutable(
+                  nextType,
+                  detectedEmulators,
+                  defaultLauncherExecutables,
+                ).trim();
                 nextInfo.executable = nextDefault || undefined;
               }
             } else if (nextType === "wine" || nextType === "proton" || nextType === "umu") {
@@ -850,12 +923,15 @@ export function EditorPage({
                 value={draft.info.workingDir ?? ""}
                 placeholder={t("editor.workingDirPlaceholder")}
                 title={t("editor.workingDirLabel")}
-                onChange={(workingDir) =>
+                onChange={(workingDir) => {
+                  if (workingDir.trim() && (!browseDir.trim() || browseDir === draft.info.workingDir)) {
+                    setBrowseDir(workingDir);
+                  }
                   onChange({
                     ...draft,
                     info: { ...draft.info, workingDir: workingDir || undefined },
-                  })
-                }
+                  });
+                }}
               />
             </div>
           </div>
@@ -1165,7 +1241,9 @@ export function EditorPage({
 
         <SectionTitle>{t("editor.commandPreview")}</SectionTitle>
         <CodeBox value={preview} onCopy={onCopy} />
-        </Box>
+            </Box>
+          </div>
+        </div>
       )}
 
       {activeTab === "options" && (
