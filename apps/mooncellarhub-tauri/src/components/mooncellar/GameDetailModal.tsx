@@ -10,14 +10,17 @@ import {
   LoadingState,
   Modal,
   ProgressBar,
-  SectionTitle,
   StatusBadge,
-  SubTabs,
 } from "../../mooncellar-ui";
 import type { DownloadSource, DownloadTask, MatchedRelease, MoonCellarGame } from "../../types";
 import { ForumResultsList } from "./ForumResultsList";
 import { mooncellarStatusLabel } from "./helpers";
 import { TorrentApiResultsList } from "./TorrentApiResultsList";
+
+type SelectedPane =
+  | { kind: "all" }
+  | { kind: "source"; sourceName: string }
+  | { kind: "live"; sourceId: string };
 
 export function GameDetailModal({
   game,
@@ -55,7 +58,8 @@ export function GameDetailModal({
   const { t } = useI18n();
   const [releases, setReleases] = useState<MatchedRelease[]>([]);
   const [matchingLoading, setMatchingLoading] = useState(false);
-  const [releaseTab, setReleaseTab] = useState(0); // 0 = JSON sources, 1..N = enabled live sources
+  const [selectedPane, setSelectedPane] = useState<SelectedPane>({ kind: "all" });
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -68,8 +72,29 @@ export function GameDetailModal({
     [sources],
   );
 
+  const matchedSourceGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of releases) {
+      const key = item.sourceName || item.sourceId;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [releases]);
+
+  const visibleReleases = useMemo(() => {
+    if (selectedPane.kind === "source") {
+      return releases.filter(
+        (item) => (item.sourceName || item.sourceId) === selectedPane.sourceName,
+      );
+    }
+    return releases;
+  }, [releases, selectedPane]);
+
   useEffect(() => {
-    setReleaseTab(0);
+    setSelectedPane({ kind: "all" });
+    setSummaryOpen(false);
     setCustomInstallDir("");
     setActiveTaskId(null);
     setReleases([]);
@@ -211,155 +236,204 @@ export function GameDetailModal({
     >
       {game && (
         <div className="mch-mc-detail">
-          <div className="mch-mc-detail__header">
+          <div className="mch-mc-detail__topbar">
             {game.cover && (
               <img src={game.cover} alt="" className="mch-mc-detail__cover" />
             )}
             <div className="mch-mc-detail__meta">
-              <div className="mch-mc-detail__meta-top">
-                <div className="mch-list-row__sub">
-                  {game.releaseYear ? `${game.releaseYear} · ` : ""}
-                  {game.slug}
-                  {game.steamAppId ? ` · Steam ${game.steamAppId}` : ""}
-                </div>
-                <div className="mch-mc-detail__chips">
-                  {statusKey && (
-                    <span className={`mch-mc-chip mch-mc-chip--${statusKey}`}>
-                      {mooncellarStatusLabel(statusKey, t)}
-                    </span>
-                  )}
-                  {communityRating != null && (
-                    <span className="mch-mc-chip">★ {communityRating.toFixed(1)}</span>
-                  )}
-                  {userRating != null && (
-                    <span className="mch-mc-chip mch-mc-chip--user-rating">★ {userRating}</span>
-                  )}
-                  <Button kind="ghost" onClick={() => onOpenOnWeb(game.slug)}>
-                    {t("mc.openOnSiteShort")} ↗
-                  </Button>
-                </div>
-              </div>
-              {game.genres && game.genres.length > 0 && (
-                <div className="mch-list-row__sub">{game.genres.join(" · ")}</div>
-              )}
-              {game.platforms && game.platforms.length > 0 && (
-                <div className="mch-mc-platforms">
-                  {game.platforms.map((platform) => (
+              <div className="mch-mc-detail__chips">
+                {game.releaseYear && <span className="mch-mc-chip">{game.releaseYear}</span>}
+                {communityRating != null && (
+                  <span className="mch-mc-chip">★ {communityRating.toFixed(1)}</span>
+                )}
+                {userRating != null && (
+                  <span className="mch-mc-chip mch-mc-chip--user-rating">★ {userRating}</span>
+                )}
+                {statusKey && (
+                  <span className={`mch-mc-chip mch-mc-chip--${statusKey}`}>
+                    {mooncellarStatusLabel(statusKey, t)}
+                  </span>
+                )}
+                {game.platforms &&
+                  game.platforms.slice(0, 5).map((platform) => (
                     <span className="mch-mc-platform-tag" key={platform} title={platform}>
                       {formatPlatformShort(platform)}
                     </span>
                   ))}
-                </div>
-              )}
-              {game.summary && (
-                <p className="mc-caption mch-mc-detail__summary">{game.summary}</p>
-              )}
+              </div>
+              <div className="mch-mc-detail__subline">
+                {game.genres && game.genres.length > 0 && (
+                  <span className="mch-list-row__sub mch-mc-detail__genres">
+                    {game.genres.join(" · ")}
+                  </span>
+                )}
+                {game.summary && (
+                  <button
+                    type="button"
+                    className="mch-mc-summary-toggle"
+                    onClick={() => setSummaryOpen((v) => !v)}
+                  >
+                    {t("mc.detailsToggle")} {summaryOpen ? "▴" : "▾"}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="mch-mc-detail__install">
+              <span className="mch-field-label">{t("mc.installDirLabel")}</span>
+              <Input
+                value={customInstallDir}
+                onChange={setCustomInstallDir}
+                placeholder={defaultDownloadDir || t("mc.defaultDownloadDirPlaceholder")}
+              />
             </div>
           </div>
 
-          <div className="mch-field-col">
-            <span className="mch-field-label">{t("mc.installDirLabel")}</span>
-            <Input
-              value={customInstallDir}
-              onChange={setCustomInstallDir}
-              placeholder={defaultDownloadDir || t("mc.defaultDownloadDirPlaceholder")}
-            />
-          </div>
+          {summaryOpen && game.summary && (
+            <p className="mc-caption mch-mc-detail__summary">{game.summary}</p>
+          )}
 
-          <div className="mc-row mc-row--between">
-            <SectionTitle>{t("mc.releasesTitle")}</SectionTitle>
-            {liveSources.length > 0 && (
-              <SubTabs
-                items={[
-                  t("mc.sourcesTitle"),
-                  ...liveSources.map((s) => s.name || s.location),
-                ]}
-                current={releaseTab}
-                onChange={setReleaseTab}
-              />
-            )}
-          </div>
+          <div className="mch-mc-workspace">
+            <aside className="mch-mc-source-rail" aria-label={t("mc.sourcesTitle")}>
+              <span className="mch-mc-source-rail__heading">{t("mc.sourcesTitle")}</span>
+              <button
+                type="button"
+                data-mc-focusable=""
+                className={`mch-mc-source-tab${selectedPane.kind === "all" ? " mch-mc-source-tab--active" : ""}`}
+                onClick={() => setSelectedPane({ kind: "all" })}
+              >
+                <span className="mch-mc-source-tab__name">{t("mc.allSources")}</span>
+                <span className="mch-mc-source-tab__count">{releases.length}</span>
+              </button>
 
-          {releaseTab === 0 && (
-            matchingLoading ? (
-              <LoadingState label={t("shell.busy")} />
-            ) : releases.length === 0 ? (
-              <p className="mc-caption">{t("mc.noReleasesMatched")}</p>
-            ) : (
-              <div className="mch-list mch-mc-scroll-list">
-                {releases.map((item, idx) => (
-                  <div className="mch-list-row" key={`${item.sourceId}-${idx}`}>
-                    <div className="mch-list-row__main">
-                      <span className="mch-list-row__title">{item.release.title}</span>
-                      <span className="mch-list-row__sub">
-                        {item.sourceName}
-                        {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
-                        {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
-                      </span>
-                    </div>
-                    <div className="mc-row">
-                      {item.release.uris.slice(0, 2).map((uri, uIdx) => {
-                        const isMagnet =
-                          uri.toLowerCase().startsWith("magnet:") ||
-                          uri.toLowerCase().includes(".torrent");
-                        return (
-                          <Button
-                            key={uIdx}
-                            kind="accent"
-                            disabled={startingDownload || activeForGame || busy}
-                            onClick={() =>
-                              void startJsonDownload(
-                                uri,
-                                item.release.title,
-                                item.release.executableHint,
-                                item.headers ?? item.release.headers,
-                              )
-                            }
-                          >
-                            {activeForGame
-                              ? t("mc.downloading")
-                              : `${t("mc.downloadAndInstall")} (${isMagnet ? "Torrent" : "HTTP"})`}
-                          </Button>
-                        );
-                      })}
-                    </div>
+              {matchedSourceGroups.map((group) => {
+                const isActive =
+                  selectedPane.kind === "source" && selectedPane.sourceName === group.name;
+                return (
+                  <button
+                    key={group.name}
+                    type="button"
+                    data-mc-focusable=""
+                    className={`mch-mc-source-tab${isActive ? " mch-mc-source-tab--active" : ""}`}
+                    title={group.name}
+                    onClick={() => setSelectedPane({ kind: "source", sourceName: group.name })}
+                  >
+                    <span className="mch-mc-source-tab__name">{group.name}</span>
+                    <span className="mch-mc-source-tab__count">{group.count}</span>
+                  </button>
+                );
+              })}
+
+              {liveSources.length > 0 && (
+                <>
+                  <div className="mch-mc-source-rail__divider" />
+                  <span className="mch-mc-source-rail__heading">{t("mc.liveProviders")}</span>
+                  {liveSources.map((src) => {
+                    const isActive =
+                      selectedPane.kind === "live" && selectedPane.sourceId === src.id;
+                    const label = src.name || src.location;
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        data-mc-focusable=""
+                        className={`mch-mc-source-tab${isActive ? " mch-mc-source-tab--active" : ""}`}
+                        title={label}
+                        onClick={() => setSelectedPane({ kind: "live", sourceId: src.id })}
+                      >
+                        <span className="mch-mc-source-tab__name">{label}</span>
+                        <span className="mch-mc-source-tab__count">{t("mc.sourceLive")}</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </aside>
+
+            <div className="mch-mc-results-pane">
+              {selectedPane.kind !== "live" && (
+                matchingLoading ? (
+                  <LoadingState label={t("shell.busy")} />
+                ) : visibleReleases.length === 0 ? (
+                  <p className="mc-caption">{t("mc.noReleasesMatched")}</p>
+                ) : (
+                  <div className="mch-list">
+                    {visibleReleases.map((item, idx) => (
+                      <div className="mch-list-row mch-mc-release-row" key={`${item.sourceId}-${idx}`}>
+                        <div className="mch-list-row__main">
+                          <span className="mch-list-row__title">{item.release.title}</span>
+                          <span className="mch-list-row__sub">
+                            {item.sourceName}
+                            {item.release.fileSize ? ` · ${item.release.fileSize}` : ""}
+                            {item.release.uploadDate ? ` · ${item.release.uploadDate}` : ""}
+                          </span>
+                        </div>
+                        <div className="mc-row mch-mc-release-actions">
+                          {item.release.uris.slice(0, 2).map((uri, uIdx) => {
+                            const isMagnet =
+                              uri.toLowerCase().startsWith("magnet:") ||
+                              uri.toLowerCase().includes(".torrent");
+                            return (
+                              <Button
+                                key={uIdx}
+                                kind="accent"
+                                disabled={startingDownload || activeForGame || busy}
+                                onClick={() =>
+                                  void startJsonDownload(
+                                    uri,
+                                    item.release.title,
+                                    item.release.executableHint,
+                                    item.headers ?? item.release.headers,
+                                  )
+                                }
+                              >
+                                {activeForGame
+                                  ? t("mc.downloading")
+                                  : isMagnet
+                                    ? "Torrent"
+                                    : "HTTP"}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )
-          )}
+                )
+              )}
 
-          {liveSources.map((src, idx) =>
-            src.kind === "xenforo" ? (
-              <ForumResultsList
-                key={`${game.id}:${src.id}`}
-                source={src}
-                game={game}
-                active={releaseTab === idx + 1}
-                customInstallDir={customInstallDir}
-                activeForGame={activeForGame}
-                startingDownload={startingDownload}
-                busy={busy}
-                onStartingDownloadChange={setStartingDownload}
-                onDownloadStarted={setActiveTaskId}
-                onNotify={onNotify}
-              />
-            ) : (
-              <TorrentApiResultsList
-                key={`${game.id}:${src.id}`}
-                source={src}
-                game={game}
-                active={releaseTab === idx + 1}
-                customInstallDir={customInstallDir}
-                activeForGame={activeForGame}
-                startingDownload={startingDownload}
-                busy={busy}
-                onStartingDownloadChange={setStartingDownload}
-                onDownloadStarted={setActiveTaskId}
-                onNotify={onNotify}
-              />
-            ),
-          )}
+              {liveSources.map((src) =>
+                src.kind === "xenforo" ? (
+                  <ForumResultsList
+                    key={`${game.id}:${src.id}`}
+                    source={src}
+                    game={game}
+                    active={selectedPane.kind === "live" && selectedPane.sourceId === src.id}
+                    customInstallDir={customInstallDir}
+                    activeForGame={activeForGame}
+                    startingDownload={startingDownload}
+                    busy={busy}
+                    onStartingDownloadChange={setStartingDownload}
+                    onDownloadStarted={setActiveTaskId}
+                    onNotify={onNotify}
+                  />
+                ) : (
+                  <TorrentApiResultsList
+                    key={`${game.id}:${src.id}`}
+                    source={src}
+                    game={game}
+                    active={selectedPane.kind === "live" && selectedPane.sourceId === src.id}
+                    customInstallDir={customInstallDir}
+                    activeForGame={activeForGame}
+                    startingDownload={startingDownload}
+                    busy={busy}
+                    onStartingDownloadChange={setStartingDownload}
+                    onDownloadStarted={setActiveTaskId}
+                    onNotify={onNotify}
+                  />
+                ),
+              )}
+            </div>
+          </div>
 
           {currentTask && (
             <Box>
