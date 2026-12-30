@@ -23,3 +23,17 @@
   1. Update to latest `main` (`git submodule update --remote vendor/mooncellar-ui-kit`) or pin a release tag (`git -C vendor/mooncellar-ui-kit fetch --tags && git -C vendor/mooncellar-ui-kit checkout vX.Y.Z`).
   2. Verify the Tauri frontend builds: `cd apps/mooncellarhub-tauri && bun run build`.
   3. Commit the updated `vendor/mooncellar-ui-kit` submodule pointer.
+
+## Plan
+
+- **The plan of this project lives in the MoonCellar status hub
+  (https://status.mooncellar.space/mooncellarhub), not in the repository: read it from there
+  every time — `node .claude/hub/tasks.mjs list`, or `/task` — never from memory or a
+  file.** People take and finish tasks on the site, agents with `/task`; a task found on the way
+  goes in with `node .claude/hub/tasks.mjs add <section> "<task>"`.
+- **Each machine connects once with `/hub`** and gets a token of its own (Manage projects → Tokens
+  in the hub revokes it). Never print the token or copy it anywhere: only the scripts read it.
+- **`.claude/hub/` is the hub connector, downloaded from the hub (Manage projects → Hub connector):
+  never edit its files.** To update it, unpack a fresh `hub-connector.zip` over the repository root;
+  it replaces `.claude/hub/` and `/hub-init` and leaves `/hub`, `/task` and
+  `.claude/status-hub.json` alone.
