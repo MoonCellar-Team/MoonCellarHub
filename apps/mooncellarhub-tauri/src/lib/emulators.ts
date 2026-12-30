@@ -73,18 +73,6 @@ export function isEmulatorType(type: string): type is EmulatorType {
   return (EMULATOR_TYPES as readonly string[]).includes(type);
 }
 
-export const LAUNCHER_TYPE_OPTIONS = [
-  { value: "umu", label: "UMU (Proton)", sub: "Windows .exe via umu-run" },
-  { value: "proton", label: "Proton", sub: "Windows .exe via Proton" },
-  { value: "wine", label: "Wine", sub: "Windows .exe via Wine" },
-  { value: "linux", label: "Linux", sub: "Native Linux binary / script" },
-  { value: "pcsx2", label: "PCSX2", sub: "PlayStation 2 (.iso / .chd)" },
-  { value: "retroarch", label: "RetroArch", sub: "Libretro core + ROM" },
-  { value: "dolphin", label: "Dolphin", sub: "GameCube / Wii (.rvz / .iso / .wbfs)" },
-  { value: "eden", label: "Eden", sub: "Nintendo Switch (.nsp / .xci)" },
-  { value: "rpcs3", label: "RPCS3", sub: "PlayStation 3 (EBOOT.BIN / .iso)" },
-];
-
 export const EMULATOR_DEFAULT_BIN: Record<EmulatorType, string> = {
   pcsx2: "pcsx2-qt",
   retroarch: "retroarch",

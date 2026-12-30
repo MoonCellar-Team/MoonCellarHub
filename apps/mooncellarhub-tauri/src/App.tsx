@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatSpeed, isActiveDownload } from "./lib/downloads";
 import {
+  buildLauncherDraft,
+  inputFromDownloadTask,
+  inputFromLegendaryGame,
+  inputFromMoonCellarGame,
+  type LauncherCreationInput,
+  type LauncherEditorContext,
+} from "./lib/launcherCreation";
+import {
   LOCALE_OPTIONS,
   normalizeLocale,
   translate,
@@ -33,6 +41,7 @@ import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import { WinePage } from "./pages/WinePage";
 import type {
   AppState,
+  ArtworkSyncResult,
   DownloadTask,
   ForceKillSummary,
   Launcher,
@@ -123,18 +132,6 @@ const EMPTY_STATE: AppState = {
   steamAccounts: [],
 };
 
-function newLauncherDraft(defaultExecs?: Record<string, string>): Launcher {
-  return {
-    name: "",
-    info: {
-      type: "wine",
-      category: "Game",
-      runner: defaultExecs?.wine?.trim() || undefined,
-    },
-    settings: [],
-  };
-}
-
 export function App() {
   const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState(0);
@@ -144,8 +141,15 @@ export function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
   const [packagesInitialSection, setPackagesInitialSection] = useState(0);
   const [state, setState] = useState<AppState>(EMPTY_STATE);
-  const [draft, setDraft] = useState<Launcher>(newLauncherDraft);
+  const [draft, setDraft] = useState<Launcher>(
+    () => buildLauncherDraft(undefined, { defaultLauncherExecutables: {} }).draft,
+  );
   const [editingName, setEditingName] = useState<string | null>(null);
+  const [editorContext, setEditorContext] = useState<LauncherEditorContext | null>(null);
+  const [editorReturnView, setEditorReturnView] = useState<
+    "settings" | "logs" | "downloads" | null
+  >(null);
+  const [detectedEmulators, setDetectedEmulators] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
@@ -179,6 +183,36 @@ export function App() {
     void invokeOrFallback<DownloadTask[]>("mooncellar_list_downloads", undefined, () => []).then(
       setDownloads,
     );
+    void invokeOrFallback<Record<string, string>>("detect_emulators", {}, () => ({})).then(
+      setDetectedEmulators,
+    );
+  }, []);
+
+  const openLauncherCreator = useCallback(
+    (
+      input?: LauncherCreationInput,
+      returnView: "settings" | "logs" | "downloads" | null = null,
+    ) => {
+      const { draft: nextDraft, context } = buildLauncherDraft(input, {
+        defaultLauncherExecutables: state.defaultLauncherExecutables,
+        detectedEmulators,
+        hasUmuRun: state.system.tools.umuRun,
+      });
+      setDraft(nextDraft);
+      setEditingName(null);
+      setEditorContext(context);
+      setEditorReturnView(returnView);
+      setHeaderView("editor");
+    },
+    [detectedEmulators, state.defaultLauncherExecutables, state.system.tools.umuRun],
+  );
+
+  const openLauncherEditor = useCallback((launcher: Launcher) => {
+    setDraft(structuredClone(launcher));
+    setEditingName(launcher.name);
+    setEditorContext(null);
+    setEditorReturnView(null);
+    setHeaderView("editor");
   }, []);
 
   const handleArtworkUpdated = useCallback(
@@ -715,49 +749,13 @@ export function App() {
       {headerView === "downloads" && (
         <DownloadsPage
           downloads={downloads}
-          defaultLauncherExecutables={state.defaultLauncherExecutables}
           onCancel={cancelDownload}
           onRemove={removeDownload}
           onClearFinished={clearFinishedDownloads}
           onRescan={rescanDownload}
-          onSaveLauncher={async (launcher: Launcher) => {
-            await runTask(t("task.save"), "save_launcher", {
-              launcher,
-              previousName: null,
-            });
-          }}
-          onCreateLegendaryLauncher={(task) => {
-            const defaultUmu = state.defaultLauncherExecutables.umu?.trim();
-            const defaultProton = state.defaultLauncherExecutables.proton?.trim();
-            const defaultWine = state.defaultLauncherExecutables.wine?.trim();
-            const runnerType =
-              defaultUmu || state.system.tools.umuRun
-                ? "umu"
-                : defaultProton
-                  ? "proton"
-                  : "wine";
-            const runner =
-              runnerType === "umu"
-                ? defaultUmu || undefined
-                : runnerType === "proton"
-                  ? defaultProton || undefined
-                  : defaultWine || undefined;
-            setDraft({
-              name: task.gameName,
-              info: {
-                type: "legendary",
-                id: task.gameId ?? task.gameSlug,
-                runnerType,
-                runner,
-                category: "Games",
-              },
-              settings: [],
-            });
-            setEditingName(null);
-            setHeaderView("editor");
-          }}
-          onReload={reload}
-          onNotify={(title, text) => pushToast(title, text)}
+          onCreateLauncher={(task) =>
+            openLauncherCreator(inputFromDownloadTask(task), "downloads")
+          }
           onBack={() => setHeaderView(null)}
         />
       )}
@@ -778,14 +776,10 @@ export function App() {
           mooncellarWebUrl={mooncellarConfig.webBaseUrl}
           busy={busy}
           onCreate={() => {
-            setDraft(newLauncherDraft(state.defaultLauncherExecutables));
-            setEditingName(null);
-            setHeaderView("editor");
+            openLauncherCreator();
           }}
           onEdit={(launcher) => {
-            setDraft(structuredClone(launcher));
-            setEditingName(launcher.name);
-            setHeaderView("editor");
+            openLauncherEditor(launcher);
           }}
           onRun={runLauncher}
           onStop={stopLauncher}
@@ -818,6 +812,8 @@ export function App() {
         <EditorPage
           draft={draft}
           previousName={editingName}
+          editorContext={editorContext}
+          detectedEmulators={detectedEmulators}
           iconSrc={
             state.launcherIcons[draft.name] ??
             state.launcherIcons[draft.name.trim()] ??
@@ -846,14 +842,62 @@ export function App() {
           busy={busy}
           onChange={setDraft}
           onSave={async () => {
-            await runTask(t("task.save"), "save_launcher", {
+            const saved = await runTask(t("task.save"), "save_launcher", {
               launcher: draft,
               previousName: editingName,
             });
+            if (!saved) return;
+            const finalName = draft.name.trim();
+            if (
+              !editingName &&
+              editorContext?.autoSyncArtwork &&
+              draft.info.mooncellarSlug &&
+              finalName
+            ) {
+              setBusy(true);
+              try {
+                const syncRes = await invokeOrFallback<ArtworkSyncResult>(
+                  "mooncellar_sync_artwork",
+                  {
+                    launcherName: finalName,
+                    gameInput: draft.info.mooncellarSlug,
+                    existingSgdbId: draft.info.sgdbId ?? null,
+                    overwrite: true,
+                    fallbackSgdb: true,
+                  },
+                  () => ({ fromMooncellar: [], fromSgdb: [] }),
+                );
+                if (syncRes.sgdbId && syncRes.sgdbId !== draft.info.sgdbId) {
+                  await invokeOrFallback(
+                    "save_launcher",
+                    {
+                      launcher: {
+                        ...draft,
+                        info: { ...draft.info, sgdbId: syncRes.sgdbId },
+                      },
+                      previousName: null,
+                    },
+                    () => "",
+                  );
+                }
+                await reload();
+                setArtworkRev((r) => r + 1);
+              } catch {
+                // Artwork sync failure should not fail launcher creation.
+              } finally {
+                setBusy(false);
+              }
+            }
+            setEditorContext(null);
+            setEditorReturnView(null);
             setHeaderView(null);
             setTab(0);
           }}
-          onCancel={() => setHeaderView(null)}
+          onCancel={() => {
+            setEditorContext(null);
+            setHeaderView(editorReturnView);
+            setEditorReturnView(null);
+          }}
           onCopy={copyText}
           onArtworkUpdated={handleArtworkUpdated}
           onNotify={(title, text) => pushToast(title, text)}
@@ -1018,34 +1062,7 @@ export function App() {
           onCancelDownload={cancelDownload}
           onOpenDownloads={() => setHeaderView("downloads")}
           onCreateLauncher={(game) => {
-            const defaultUmu = state.defaultLauncherExecutables.umu?.trim();
-            const defaultProton = state.defaultLauncherExecutables.proton?.trim();
-            const defaultWine = state.defaultLauncherExecutables.wine?.trim();
-            const runnerType =
-              defaultUmu || state.system.tools.umuRun
-                ? "umu"
-                : defaultProton
-                  ? "proton"
-                  : "wine";
-            const runner =
-              runnerType === "umu"
-                ? defaultUmu || undefined
-                : runnerType === "proton"
-                  ? defaultProton || undefined
-                  : defaultWine || undefined;
-            setDraft({
-              name: game.appTitle,
-              info: {
-                type: "legendary",
-                id: game.appName,
-                runnerType,
-                runner,
-                category: "Games",
-              },
-              settings: [],
-            });
-            setEditingName(null);
-            setHeaderView("editor");
+            openLauncherCreator(inputFromLegendaryGame(game));
           }}
           onAction={(kind, appName, path) =>
             runTask("Legendary", "legendary_action", {
@@ -1090,8 +1107,6 @@ export function App() {
         <MoonCellarPage
           config={mooncellarConfig}
           downloads={downloads}
-          defaultLauncherExecutables={state.defaultLauncherExecutables}
-          retroCores={state.system.retroCores}
           busy={busy}
           onOpenSettings={() => {
             setSettingsInitialTab("mooncellar");
@@ -1100,32 +1115,8 @@ export function App() {
           onOpenDownloads={() => setHeaderView("downloads")}
           onCancelDownload={cancelDownload}
           onRescanDownload={rescanDownload}
-          onCreateInEditor={(game: MoonCellarGame) => {
-            setDraft({
-              name: game.name,
-              info: {
-                type: "umu",
-                runner: state.defaultLauncherExecutables.umu?.trim() || undefined,
-                category: "Game",
-                mooncellarId: game.id,
-                mooncellarSlug: game.slug,
-                mooncellarName: game.name,
-                mooncellarPrivate: false,
-              },
-              settings: [],
-            });
-            setEditingName(null);
-            setHeaderView("editor");
-          }}
-          onSaveLauncher={async (launcher: Launcher) => {
-            await runTask(t("task.save"), "save_launcher", {
-              launcher,
-              previousName: null,
-            });
-          }}
-          onReload={async () => {
-            await reload();
-            setArtworkRev((r) => r + 1);
+          onCreateLauncher={(game: MoonCellarGame, installDir: string) => {
+            openLauncherCreator(inputFromMoonCellarGame(game, installDir));
           }}
           onNotify={(title, text) => pushToast(title, text)}
         />

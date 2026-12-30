@@ -1,8 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  CreateLauncherModal,
-  type CreateLauncherTarget,
-} from "../components/mooncellar/CreateLauncherModal";
 import { GameDetailModal } from "../components/mooncellar/GameDetailModal";
 import {
   humanizeSlug,
@@ -16,14 +12,12 @@ import { invokeOrFallback } from "../lib/tauri";
 import { Box, Button, Input, StatusBadge, SubTabs } from "../mooncellar-ui";
 import type {
   DownloadTask,
-  Launcher,
   MoonCellarConfig,
   MoonCellarGame,
   MoonCellarPlaythrough,
   MoonCellarSearchResult,
   MoonCellarUserLibrary,
   MoonCellarUserRating,
-  RetroCore,
 } from "../types";
 
 type CatalogTab = "all" | "installed" | "playing" | "wishlist" | "backlog";
@@ -33,30 +27,22 @@ const PAGE_SIZE = 24;
 export function MoonCellarPage({
   config,
   downloads,
-  defaultLauncherExecutables,
-  retroCores = [],
   busy,
   onOpenSettings,
   onOpenDownloads,
   onCancelDownload,
   onRescanDownload,
-  onCreateInEditor: _onCreateInEditor,
-  onSaveLauncher,
-  onReload,
+  onCreateLauncher,
   onNotify,
 }: {
   config: MoonCellarConfig;
   downloads: DownloadTask[];
-  defaultLauncherExecutables: Record<string, string>;
-  retroCores?: RetroCore[];
   busy: boolean;
   onOpenSettings: () => void;
   onOpenDownloads: () => void;
   onCancelDownload: (id: string) => Promise<void>;
   onRescanDownload: (id: string) => Promise<DownloadTask | null>;
-  onCreateInEditor: (game: MoonCellarGame) => void;
-  onSaveLauncher: (launcher: Launcher) => Promise<void>;
-  onReload: () => Promise<void>;
+  onCreateLauncher: (game: MoonCellarGame, installDir: string) => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
@@ -75,19 +61,8 @@ export function MoonCellarPage({
   const [libraryLoading, setLibraryLoading] = useState(false);
 
   const [selected, setSelected] = useState<MoonCellarGame | null>(null);
-  const [launcherModal, setLauncherModal] = useState<CreateLauncherTarget | null>(null);
-
-  const [detectedEmulators, setDetectedEmulators] = useState<Record<string, string>>({});
   const [downloadedDirs, setDownloadedDirs] = useState<Record<string, string>>({});
   const resolvedInstalledCache = useRef<Map<string, MoonCellarGame>>(new Map());
-
-  useEffect(() => {
-    void invokeOrFallback<Record<string, string>>(
-      "detect_emulators",
-      {},
-      () => ({}),
-    ).then(setDetectedEmulators);
-  }, []);
 
   const refreshDownloadedDirs = useCallback(async () => {
     const dirs = await invokeOrFallback<Record<string, string>>(
@@ -385,9 +360,13 @@ export function MoonCellarPage({
     [config.webBaseUrl],
   );
 
-  const handleOpenLauncherModal = useCallback((game: MoonCellarGame, installDir: string) => {
-    setLauncherModal({ game, installDir });
-  }, []);
+  const handleCreateLauncher = useCallback(
+    (game: MoonCellarGame, installDir: string) => {
+      setSelected(null);
+      onCreateLauncher(game, installDir);
+    },
+    [onCreateLauncher],
+  );
 
   const mcTabs = [
     { key: "all", label: t("mc.tabAll") },
@@ -493,7 +472,7 @@ export function MoonCellarPage({
                 downloadedDir={getDownloadedDir(game)}
                 onSelect={setSelected}
                 onOpenOnWeb={handleOpenOnWeb}
-                onCreateLauncher={handleOpenLauncherModal}
+                onCreateLauncher={handleCreateLauncher}
               />
             ))}
           </div>
@@ -538,20 +517,9 @@ export function MoonCellarPage({
         onClose={() => setSelected(null)}
         onOpenOnWeb={handleOpenOnWeb}
         onOpenDownloads={onOpenDownloads}
-        onCreateLauncher={handleOpenLauncherModal}
+        onCreateLauncher={handleCreateLauncher}
         onCancelDownload={onCancelDownload}
         onRescanDownload={onRescanDownload}
-        onNotify={onNotify}
-      />
-
-      <CreateLauncherModal
-        target={launcherModal}
-        detectedEmulators={detectedEmulators}
-        defaultLauncherExecutables={defaultLauncherExecutables}
-        retroCores={retroCores}
-        onClose={() => setLauncherModal(null)}
-        onSaveLauncher={onSaveLauncher}
-        onReload={onReload}
         onNotify={onNotify}
       />
     </>
