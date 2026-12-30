@@ -3,6 +3,7 @@ mod gamepad;
 mod mooncellar_cmd;
 mod process_manager;
 mod providers_cmd;
+mod steam_cmd;
 mod tray;
 mod window_state;
 
@@ -292,8 +293,26 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
         })?;
     let cmd = command::build(launcher, &paths);
     reporter.log(&format!("$ {cmd}"));
-    app.state::<process_manager::ProcessManager>()
-        .spawn_launcher(app, paths.clone(), name, &cmd)?;
+    if launcher.info.kind == "steam" {
+        let app_id = launcher
+            .info
+            .id
+            .as_deref()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .ok_or_else(|| "Steam launcher is missing a valid AppID".to_string())?;
+        app.state::<process_manager::ProcessManager>()
+            .spawn_steam_launcher(
+                app,
+                paths.clone(),
+                name,
+                app_id,
+                launcher.info.pre_launch.as_deref(),
+                launcher.info.post_launch.as_deref(),
+            )?;
+    } else {
+        app.state::<process_manager::ProcessManager>()
+            .spawn_launcher(app, paths.clone(), name, &cmd)?;
+    }
     let existing: Vec<String> = launchers.iter().map(|l| l.name.clone()).collect();
     let mut cfg = store::load_app_config(&paths).unwrap_or_default();
     cfg.record_recent_launcher(name);
@@ -2618,6 +2637,10 @@ pub fn run() {
                 let _ = app
                     .asset_protocol_scope()
                     .allow_directory(paths.root(), true);
+                app.state::<process_manager::ProcessManager>()
+                    .start_steam_watcher(app.handle().clone(), paths.clone());
+                app.state::<download_manager::DownloadManager>()
+                    .start_steam_watcher(app.handle().clone(), paths);
             }
             window_state::restore(app);
             tray::setup(app);
@@ -2644,6 +2667,13 @@ pub fn run() {
             steam_shortcut_status,
             add_launcher_to_steam,
             remove_launcher_from_steam,
+            steam_cmd::steam_get_library,
+            steam_cmd::steam_install_game,
+            steam_cmd::steam_uninstall_game,
+            steam_cmd::steam_validate_game,
+            steam_cmd::steam_open_downloads,
+            steam_cmd::steam_open_client,
+            steam_cmd::steam_create_launcher,
             preview_command,
             preview_steam_options,
             save_launcher,

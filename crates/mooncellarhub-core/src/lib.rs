@@ -24,6 +24,7 @@ pub mod sgdb;
 pub mod shell;
 pub mod site_auth;
 pub mod sources;
+pub mod steam;
 pub mod steam_shortcuts;
 pub mod store;
 pub mod torrent_api;

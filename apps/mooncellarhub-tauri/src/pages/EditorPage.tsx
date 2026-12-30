@@ -59,6 +59,7 @@ const TYPES = [
   "proton",
   "umu",
   "legendary",
+  "steam",
   "retroarch",
   "pcsx2",
   "dolphin",
@@ -1168,6 +1169,17 @@ export function EditorPage({
                 }
               />
             </div>
+          </div>
+        )}
+
+        {draft.info.type === "steam" && (
+          <div className="mch-field-col">
+            <span className="mch-field-label">Steam AppID</span>
+            <Input
+              value={draft.info.id ?? ""}
+              placeholder="367520"
+              onChange={(id) => onChange({ ...draft, info: { ...draft.info, id } })}
+            />
           </div>
         )}
 

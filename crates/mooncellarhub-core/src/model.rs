@@ -14,13 +14,13 @@ where
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// Launcher types understood by the engine. `steam` is not a stored launcher —
-/// it is used for the Steam launch-options builder only.
-pub const LAUNCHER_TYPES: [&str; 10] = [
+/// Launcher types understood by the engine.
+pub const LAUNCHER_TYPES: [&str; 11] = [
     "wine",
     "proton",
     "umu",
     "legendary",
+    "steam",
     "retroarch",
     "pcsx2",
     "dolphin",

@@ -24,6 +24,7 @@ export interface LauncherCreationInput {
   installDir?: string;
   initialExec?: string;
   legendaryId?: string;
+  steamAppId?: string;
   category?: string;
   hint?: string;
   cover?: string | null;
@@ -186,6 +187,28 @@ export function buildLauncherDraft(
     };
   }
 
+  if (input?.type === "steam" || input?.steamAppId) {
+    return {
+      draft: {
+        name: input?.name?.trim() ?? "",
+        info: {
+          type: "steam",
+          id: input?.steamAppId?.trim() || undefined,
+          category: input?.category ?? "Game",
+          ...mcInfo,
+        },
+        settings: [],
+      },
+      context: {
+        installDir: input.installDir?.trim() || undefined,
+        hint: input.hint,
+        cover: input.cover ?? null,
+        autoSelectFirst: false,
+        autoSyncArtwork: Boolean(input.autoSyncArtwork && input.mooncellar?.slug),
+      },
+    };
+  }
+
   const installDir = input?.installDir?.trim() || undefined;
   const initialExec = input?.initialExec?.trim() || undefined;
   const hint = [input?.hint, input?.name, installDir].filter(Boolean).join(" ");
@@ -268,6 +291,16 @@ export function inputFromMoonCellarGame(
 }
 
 export function inputFromDownloadTask(task: DownloadTask): LauncherCreationInput {
+  if (task.kind === "steam") {
+    return {
+      name: task.gameName,
+      type: "steam",
+      steamAppId: task.gameId ?? task.gameSlug ?? undefined,
+      installDir: task.installDir || undefined,
+      category: "Game",
+      cover: task.gameCover ?? null,
+    };
+  }
   if (task.kind === "legendary") {
     return {
       name: task.gameName,

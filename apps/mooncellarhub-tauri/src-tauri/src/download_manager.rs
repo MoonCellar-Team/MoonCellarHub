@@ -11,7 +11,7 @@ use mooncellarhub_core::http;
 use mooncellarhub_core::legendary;
 use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
-use mooncellarhub_core::{shell, HubPaths, Reporter};
+use mooncellarhub_core::{shell, steam, HubPaths, Reporter};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -731,6 +731,199 @@ impl DownloadManager {
         });
 
         Ok(task)
+    }
+
+    /// Watches Steam `appmanifest_*.acf` files in the background and mirrors active
+    /// Steam downloads, updates, and patching jobs into `DownloadManager`.
+    pub fn start_steam_watcher(&self, app: AppHandle, paths: HubPaths) {
+        let tasks_arc = Arc::clone(&self.tasks);
+        std::thread::spawn(move || {
+            let mut prev_samples: HashMap<u64, (u64, Instant, u64)> = HashMap::new();
+            loop {
+                std::thread::sleep(Duration::from_millis(1500));
+                let manifests = steam::scan_steam_manifests(&paths);
+                let mut active_by_id: HashMap<u64, steam::SteamManifestInfo> = HashMap::new();
+                let mut installed_by_id: HashMap<u64, steam::SteamManifestInfo> = HashMap::new();
+                for m in manifests {
+                    if m.is_active_download() {
+                        active_by_id.insert(m.app_id, m);
+                    } else if m.is_installed() {
+                        installed_by_id.insert(m.app_id, m);
+                    }
+                }
+
+                let content_log_speed = if !active_by_id.is_empty() {
+                    steam::read_content_log_speed_bps(&paths)
+                } else {
+                    None
+                };
+
+                let now_inst = Instant::now();
+                let now_unix = unix_now();
+                let mut changed = false;
+                let mut state_changed = false;
+
+                if let Ok(mut list) = tasks_arc.lock() {
+                    // 1. Upsert active Steam downloads.
+                    for (app_id, m) in &active_by_id {
+                        let task_id = format!("steam-{app_id}");
+                        let staging = m.is_staging();
+                        let paused = m.is_paused();
+                        let status = if paused {
+                            "queued"
+                        } else if staging {
+                            "extracting"
+                        } else {
+                            "downloading"
+                        };
+                        let (done_bytes, total_bytes) = if staging && m.bytes_to_stage > 0 {
+                            (m.bytes_staged, m.bytes_to_stage)
+                        } else if m.bytes_to_download > 0 {
+                            (m.bytes_downloaded, m.bytes_to_download)
+                        } else {
+                            (m.bytes_staged, m.bytes_to_stage)
+                        };
+                        let progress = m.progress();
+
+                        let speed_bps = if paused {
+                            0
+                        } else {
+                            let computed = match prev_samples.get(app_id) {
+                                Some(&(prev_b, prev_t, prev_speed)) => {
+                                    let dt = now_inst.duration_since(prev_t).as_secs_f64();
+                                    if done_bytes > prev_b && dt > 0.2 {
+                                        ((done_bytes - prev_b) as f64 / dt).round() as u64
+                                    } else if !staging {
+                                        content_log_speed.unwrap_or(prev_speed)
+                                    } else {
+                                        prev_speed
+                                    }
+                                }
+                                None => {
+                                    if !staging {
+                                        content_log_speed.unwrap_or(0)
+                                    } else {
+                                        0
+                                    }
+                                }
+                            };
+                            prev_samples.insert(*app_id, (done_bytes, now_inst, computed));
+                            computed
+                        };
+
+                        let eta_secs = if !paused && speed_bps > 0 && total_bytes > done_bytes {
+                            Some((total_bytes - done_bytes) / speed_bps)
+                        } else {
+                            None
+                        };
+
+                        let message = if paused {
+                            Some("Paused in Steam".to_string())
+                        } else if staging {
+                            Some("Patching / staging files".to_string())
+                        } else {
+                            None
+                        };
+
+                        if let Some(existing) = list.iter_mut().find(|t| t.id == task_id) {
+                            let needs_update = existing.status != status
+                                || (existing.progress - progress).abs() >= 0.001
+                                || existing.downloaded_bytes != done_bytes
+                                || existing.total_bytes != total_bytes
+                                || existing.speed_bps != speed_bps
+                                || existing.eta_secs != eta_secs
+                                || existing.message != message;
+                            if needs_update {
+                                existing.status = status.to_string();
+                                existing.progress = progress;
+                                existing.downloaded_bytes = done_bytes;
+                                existing.total_bytes = total_bytes;
+                                existing.speed_bps = speed_bps;
+                                existing.eta_secs = eta_secs;
+                                existing.message = message;
+                                existing.finished_at = None;
+                                if !m.install_path.is_empty() {
+                                    existing.install_dir = m.install_path.clone();
+                                }
+                                changed = true;
+                            }
+                        } else {
+                            let task = DownloadTask {
+                                id: task_id,
+                                game_id: Some(app_id.to_string()),
+                                game_slug: app_id.to_string(),
+                                game_name: m.name.clone(),
+                                game_cover: Some(steam::steam_cover_url(*app_id)),
+                                release_title: format!("Steam · AppID {app_id}"),
+                                uri: format!("steam://install/{app_id}"),
+                                kind: "steam".to_string(),
+                                status: status.to_string(),
+                                install_dir: m.install_path.clone(),
+                                executable_hint: None,
+                                executables: Vec::new(),
+                                progress,
+                                downloaded_bytes: done_bytes,
+                                total_bytes,
+                                speed_bps,
+                                eta_secs,
+                                connections: None,
+                                message,
+                                started_at: now_unix,
+                                finished_at: None,
+                            };
+                            list.insert(0, task);
+                            changed = true;
+                        }
+                    }
+
+                    // 2. Finalize Steam tasks that are no longer actively downloading.
+                    for task in list.iter_mut() {
+                        if task.kind != "steam"
+                            || !matches!(task.status.as_str(), "queued" | "downloading" | "extracting")
+                        {
+                            continue;
+                        }
+                        let Ok(app_id) = task.game_slug.parse::<u64>() else {
+                            continue;
+                        };
+                        if active_by_id.contains_key(&app_id) {
+                            continue;
+                        }
+                        prev_samples.remove(&app_id);
+                        if let Some(m) = installed_by_id.get(&app_id) {
+                            task.status = "completed".to_string();
+                            task.progress = 1.0;
+                            task.speed_bps = 0;
+                            task.eta_secs = Some(0);
+                            task.finished_at = Some(now_unix);
+                            task.message = None;
+                            if !m.install_path.is_empty() {
+                                task.install_dir = m.install_path.clone();
+                            }
+                            if m.size_on_disk > 0 {
+                                task.total_bytes = m.size_on_disk;
+                                task.downloaded_bytes = m.size_on_disk;
+                            }
+                        } else {
+                            task.status = "cancelled".to_string();
+                            task.speed_bps = 0;
+                            task.eta_secs = None;
+                            task.finished_at = Some(now_unix);
+                            task.message = Some("Cancelled in Steam".to_string());
+                        }
+                        changed = true;
+                        state_changed = true;
+                    }
+                }
+
+                if changed {
+                    emit_snapshot(&app, &tasks_arc);
+                }
+                if state_changed {
+                    let _ = app.emit("mooncellarhub-state-changed", "steam");
+                }
+            }
+        });
     }
 }
 
