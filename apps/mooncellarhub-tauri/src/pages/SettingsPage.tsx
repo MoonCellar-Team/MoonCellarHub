@@ -683,45 +683,30 @@ export function SettingsPage({
     }
     setMcBusy(true);
     try {
-      let current = mooncellarConfig;
-      const existingLocations = new Set(current.sources.map((s) => s.location.trim()));
-      let added = 0;
-      let skipped = 0;
-      for (const item of normalized) {
-        if (existingLocations.has(item.location)) {
-          skipped += 1;
-          continue;
-        }
-        const prevIds = new Set(current.sources.map((s) => s.id));
-        current = await invokeOrFallback<MoonCellarConfig>(
-          "mooncellar_add_source",
-          {
+      const res = await invokeOrFallback<{
+        config: MoonCellarConfig;
+        added: number;
+        skipped: number;
+      }>(
+        "mooncellar_import_sources",
+        {
+          entries: normalized.map((item) => ({
             name: item.name,
             kind: item.kind,
             location: item.location,
+            enabled: item.enabled,
             updateCommand: item.updateCommand ?? null,
-          },
-          () => current,
-        );
-        existingLocations.add(item.location);
-        if (!item.enabled) {
-          const addedSource = current.sources.find(
-            (s) => !prevIds.has(s.id) && s.location.trim() === item.location,
-          );
-          if (addedSource) {
-            current = await invokeOrFallback<MoonCellarConfig>(
-              "mooncellar_toggle_source",
-              { id: addedSource.id, enabled: false },
-              () => current,
-            );
-          }
-        }
-        added += 1;
-      }
-      onMooncellarConfigChanged(current);
+          })),
+        },
+        () => ({ config: mooncellarConfig, added: 0, skipped: normalized.length }),
+      );
+      onMooncellarConfigChanged(res.config);
       setImportSourcesOpen(false);
       setImportSourcesText("");
-      onNotify(t("mc.sourcesTitle"), t("mc.importSourcesResult", { added, skipped }));
+      onNotify(
+        t("mc.sourcesTitle"),
+        t("mc.importSourcesResult", { added: res.added, skipped: res.skipped }),
+      );
     } catch (err) {
       onNotify(t("common.error"), String(err));
     } finally {

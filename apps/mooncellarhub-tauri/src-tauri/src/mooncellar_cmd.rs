@@ -46,6 +46,32 @@ pub struct MoonCellarArtworkSyncDto {
     pub icon_data_url: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSourceEntry {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kind: SourceKind,
+    pub location: String,
+    #[serde(default = "default_import_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub update_command: Option<String>,
+}
+
+fn default_import_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSourcesResult {
+    pub config: MoonCellarConfig,
+    pub added: usize,
+    pub skipped: usize,
+}
+
 #[tauri::command]
 pub async fn get_mooncellar_config() -> Result<MoonCellarConfig, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -261,13 +287,96 @@ pub async fn mooncellar_add_source(
             update_command,
         };
         sources::sync_source_with_updater(&paths, &mut source, false)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{e:#}"))?;
         if source.name.is_empty() {
             source.name = source.location.clone();
         }
         cfg.sources.push(source);
         mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
         Ok(cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Bulk-imports sources directly into `mooncellar.json` without blocking on network fetches
+/// or update scripts. Users can click Sync / Sync all afterwards to populate caches.
+#[tauri::command]
+pub async fn mooncellar_import_sources(
+    entries: Vec<ImportSourceEntry>,
+) -> Result<ImportSourcesResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let mut existing_locations: std::collections::HashSet<String> = cfg
+            .sources
+            .iter()
+            .map(|s| s.location.trim().trim_end_matches('/').to_string())
+            .collect();
+
+        let base_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        let mut added = 0usize;
+        let mut skipped = 0usize;
+
+        for (idx, item) in entries.into_iter().enumerate() {
+            let mut location = item.location.trim().to_string();
+            if location.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            if matches!(item.kind, SourceKind::Xenforo | SourceKind::TorrentApi) {
+                location = location.trim_end_matches('/').to_string();
+                if !location.starts_with("http://") && !location.starts_with("https://") {
+                    skipped += 1;
+                    continue;
+                }
+            }
+            let dedup_key = location.trim_end_matches('/').to_string();
+            if existing_locations.contains(&dedup_key) {
+                skipped += 1;
+                continue;
+            }
+
+            let name = {
+                let t = item.name.trim();
+                if t.is_empty() {
+                    location.clone()
+                } else {
+                    t.to_string()
+                }
+            };
+            let update_command = item
+                .update_command
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            cfg.sources.push(DownloadSource {
+                id: format!("src-{}-{}", base_ms, idx),
+                name,
+                kind: item.kind,
+                location,
+                enabled: item.enabled,
+                last_synced_unix: None,
+                item_count: 0,
+                update_command,
+            });
+            existing_locations.insert(dedup_key);
+            added += 1;
+        }
+
+        if added > 0 {
+            mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
+        }
+
+        Ok(ImportSourcesResult {
+            config: cfg,
+            added,
+            skipped,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -334,7 +443,7 @@ pub async fn mooncellar_sync_source(id: String) -> Result<MoonCellarConfig, Stri
         let Some(src) = cfg.sources.iter_mut().find(|s| s.id == id) else {
             return Err("Source not found".to_string());
         };
-        sources::sync_source(&paths, src).map_err(|e| e.to_string())?;
+        sources::sync_source(&paths, src).map_err(|e| format!("{e:#}"))?;
         mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
         Ok(cfg)
     })
@@ -347,16 +456,23 @@ pub async fn mooncellar_sync_all_sources() -> Result<MoonCellarConfig, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let paths = paths_or_err()?;
         let mut cfg = mooncellar::load_config(&paths).unwrap_or_default();
-        let mut first_err: Option<String> = None;
-        for src in cfg.sources.iter_mut().filter(|s| s.enabled) {
-            if let Err(err) = sources::sync_source(&paths, src) {
-                if first_err.is_none() {
-                    first_err = Some(err.to_string());
-                }
+        let first_err = std::sync::Mutex::new(None::<String>);
+        std::thread::scope(|s| {
+            for src in cfg.sources.iter_mut().filter(|s| s.enabled) {
+                let paths_ref = &paths;
+                let err_ref = &first_err;
+                s.spawn(move || {
+                    if let Err(err) = sources::sync_source(paths_ref, src) {
+                        let mut guard = err_ref.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.is_none() {
+                            *guard = Some(format!("{err:#}"));
+                        }
+                    }
+                });
             }
-        }
+        });
         mooncellar::save_config(&paths, &cfg).map_err(|e| e.to_string())?;
-        if let Some(err) = first_err {
+        if let Some(err) = first_err.into_inner().unwrap_or(None) {
             return Err(err);
         }
         Ok(cfg)
