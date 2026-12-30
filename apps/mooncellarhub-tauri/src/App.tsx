@@ -38,7 +38,6 @@ import type {
   Launcher,
   LauncherArtwork,
   LegendGame,
-  LegendaryInstallResult,
   LegendaryUpdateInfo,
   MoonCellarConfig,
   MoonCellarGame,
@@ -47,7 +46,6 @@ import type {
   ReleaseAsset,
   RunningLauncher,
   TrayStatus,
-  WinetricksInstallResult,
 } from "./types";
 
 const EMPTY_STATE: AppState = {
@@ -151,6 +149,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
+  const [retroCatalogRev, setRetroCatalogRev] = useState(0);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
@@ -381,6 +380,32 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+    import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        if (disposed) return;
+        const u = await listen<string>("mooncellarhub-state-changed", (ev) => {
+          void reload();
+          if (ev.payload === "retroarch") {
+            setRetroCatalogRev((r) => r + 1);
+          }
+        });
+        if (disposed) {
+          u();
+        } else {
+          unsub = u;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unsub) unsub();
+    };
+  }, [reload]);
+
   useGamepadNav({
     onPrevTab: () => {
       setHeaderView(null);
@@ -500,88 +525,27 @@ export function App() {
     }
   };
 
-  const installLegendary = async (): Promise<LegendaryInstallResult | null> => {
-    setBusy(true);
-    setProgress(null);
+  const queueDownload = async (
+    title: string,
+    cmd: string,
+    args?: Record<string, unknown>,
+  ): Promise<DownloadTask | null> => {
     try {
-      const res = await invokeOrFallback<LegendaryInstallResult>(
-        "legendary_install",
-        undefined,
-        () => ({
-          version: "preview",
-          binaryPath: "~/.local/bin/legendary",
-          installDir: "~/.local/bin",
-          inPath: false,
-          pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
-        }),
-      );
-      if (res.inPath) {
-        pushToast(
-          "Legendary",
-          t("packages.legendaryToastInstalled", {
-            version: res.version,
-            dir: res.installDir,
-          }),
-          "check",
-        );
-      } else {
-        pushToast(
-          t("packages.legendaryToastTitle"),
-          t("packages.legendaryToastAddPath", { dir: res.installDir }),
-          "bolt",
-        );
-      }
-      await reload();
-      return res;
+      const task = await invokeOrFallback<DownloadTask | null>(cmd, args, () => null);
+      pushToast(t("downloads.title"), t("downloads.queued", { name: task?.gameName || title }), "check");
+      return task;
     } catch (err) {
       pushToast(t("common.error"), String(err), "bolt");
       return null;
-    } finally {
-      setBusy(false);
-      setProgress(null);
     }
   };
 
-  const installWinetricks = async (): Promise<WinetricksInstallResult | null> => {
-    setBusy(true);
-    setProgress(null);
-    try {
-      const res = await invokeOrFallback<WinetricksInstallResult>(
-        "winetricks_install",
-        undefined,
-        () => ({
-          version: "preview",
-          binaryPath: "~/.local/bin/winetricks",
-          installDir: "~/.local/bin",
-          inPath: false,
-          pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
-        }),
-      );
-      if (res.inPath) {
-        pushToast(
-          "Winetricks",
-          t("packages.legendaryToastInstalled", {
-            version: res.version,
-            dir: res.installDir,
-          }),
-          "check",
-        );
-      } else {
-        pushToast(
-          t("packages.winetricksToastTitle"),
-          t("packages.legendaryToastAddPath", { dir: res.installDir }),
-          "bolt",
-        );
-      }
-      await reload();
-      return res;
-    } catch (err) {
-      pushToast(t("common.error"), String(err), "bolt");
-      return null;
-    } finally {
-      setBusy(false);
-      setProgress(null);
-    }
+  const installLegendary = async () => {
+    await queueDownload("Legendary CLI", "legendary_install");
+  };
+
+  const installWinetricks = async () => {
+    await queueDownload("Winetricks", "winetricks_install");
   };
 
   const cancelDownload = async (id: string) => {
@@ -914,40 +878,54 @@ export function App() {
           legendary={state.legendaryStatus}
           winetricks={state.winetricksStatus}
           busy={busy}
+          downloads={downloads}
+          retroCatalogRev={retroCatalogRev}
           initialSection={packagesInitialSection}
-          onUpdateSettings={() => runTask(t("task.catalog"), "update_settings_catalog")}
-          onInstallGit={(name) => runTask(t("task.gitPackage"), "install_git_package", { name })}
-          onInstallLatest={(name) => runTask(t("task.release"), "install_latest_package", { name })}
+          onUpdateSettings={() =>
+            void queueDownload(t("task.catalog"), "update_settings_catalog")
+          }
+          onInstallGit={(name) => void queueDownload(name, "install_git_package", { name })}
+          onInstallLatest={(name) => void queueDownload(name, "install_latest_package", { name })}
           onFetchReleases={(name) =>
             invokeOrFallback<ReleaseAsset[]>("fetch_package_releases", { name }, () => [])
           }
           onInstallRelease={(name, asset) =>
-            runTask(t("task.release"), "install_release_package", { name, asset })
+            void queueDownload(`${name} (${asset.name})`, "install_release_package", { name, asset })
           }
-          onUmuInstall={(force) => runTask("UMU", "umu_install", { force })}
+          onUmuInstall={(force) => void queueDownload("umu-launcher", "umu_install", { force })}
           onUmuInstallComponents={(force) =>
-            runTask(t("task.umuComponents"), "umu_install_components", { force })
+            void queueDownload(t("task.umuComponents"), "umu_install_components", { force })
           }
-          onUmuSetupAll={(force) => runTask("UMU Setup", "umu_setup_all", { force })}
+          onUmuSetupAll={(force) => void queueDownload("UMU Setup", "umu_setup_all", { force })}
           onUmuFetchProtonReleases={(source) =>
             invokeOrFallback<ProtonRelease[]>("umu_fetch_proton_releases", { source }, () => [])
           }
           onUmuInstallProtonLatest={(source) =>
-            runTask("Proton Latest", "umu_install_proton_latest", { source })
+            void queueDownload("Proton Latest", "umu_install_proton_latest", { source })
           }
           onUmuInstallProtonRelease={(source, release, asLatest) =>
-            runTask("Proton", "umu_install_proton_release", { source, release, asLatest })
+            void queueDownload(release.tag, "umu_install_proton_release", {
+              source,
+              release,
+              asLatest,
+            })
           }
           onUmuRemoveProton={(path) => runTask("Proton", "umu_remove_proton", { path })}
           onLuxtorpedaFetchReleases={() =>
             invokeOrFallback<ReleaseAsset[]>("luxtorpeda_fetch_releases", undefined, () => [])
           }
-          onLuxtorpedaInstallLatest={() => runTask("Luxtorpeda", "luxtorpeda_install_latest")}
+          onLuxtorpedaInstallLatest={() =>
+            void queueDownload("Luxtorpeda", "luxtorpeda_install_latest")
+          }
           onLuxtorpedaInstallRelease={(asset) =>
-            runTask("Luxtorpeda", "luxtorpeda_install_release", { asset })
+            void queueDownload(`Luxtorpeda (${asset.name})`, "luxtorpeda_install_release", {
+              asset,
+            })
           }
           onLegendaryInstall={installLegendary}
           onWinetricksInstall={installWinetricks}
+          onCancelDownload={cancelDownload}
+          onOpenDownloads={() => setHeaderView("downloads")}
           onReload={reload}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
@@ -974,10 +952,18 @@ export function App() {
             runTask("Winetricks", "run_winetricks", { kind, prefix, runner, args })
           }
           onInstallDxvk={(prefix, runner, git) =>
-            runTask("DXVK", "install_dxvk", { prefix, runner, git })
+            void queueDownload(git ? "DXVK (git)" : "DXVK", "install_dxvk", {
+              prefix,
+              runner,
+              git,
+            })
           }
           onInstallVkd3d={(prefix, runner, git) =>
-            runTask("VKD3D", "install_vkd3d", { prefix, runner, git })
+            void queueDownload(git ? "VKD3D (git)" : "VKD3D", "install_vkd3d", {
+              prefix,
+              runner,
+              git,
+            })
           }
           onAddRunner={(kind, name, path) =>
             runTask(t("task.runner"), "runner_add", { kind, name, path })

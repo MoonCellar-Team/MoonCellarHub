@@ -650,32 +650,55 @@ fn running_launchers(app: AppHandle) -> Vec<process_manager::RunningLauncherDto>
 }
 
 #[tauri::command]
-async fn update_settings_catalog(app: AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        update::update_settings(&paths, &reporter).map_err(|e| e.to_string())?;
-        Ok(tr("Settings catalog updated", "Каталог настроек обновлён").to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn update_settings_catalog(
+    app: AppHandle,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.root().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: "settings-catalog".to_string(),
+            title: "Settings Catalog".to_string(),
+            subtitle: "Catalog · Update".to_string(),
+            uri: "mooncellar://catalog/settings".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            update::update_settings(&paths, reporter).map_err(|e| format!("{e:#}"))?;
+            Ok(Some("Settings catalog updated".to_string()))
+        },
+    )
 }
 
 #[tauri::command]
-async fn install_git_package(app: AppHandle, name: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
-        packages::install_named_git(&paths, &pkgs, &name, &reporter).map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("{name} установлен")
-        } else {
-            format!("{name} installed")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn install_git_package(
+    app: AppHandle,
+    name: String,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.packages().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let pkg_name = name.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: format!("git-{name}"),
+            title: name.clone(),
+            subtitle: "Git Package · Install".to_string(),
+            uri: format!("git://{name}"),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
+            packages::install_named_git(&paths, &pkgs, &pkg_name, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("{pkg_name} installed")))
+        },
+    )
 }
 
 #[tauri::command]
@@ -718,76 +741,81 @@ async fn install_release_package(
     app: AppHandle,
     name: String,
     asset: ReleaseAssetDto,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
-        let rel = ReleaseAsset {
-            name: asset.name,
-            url: asset.url,
-        };
-        packages::install_named_release(&paths, &pkgs, &name, &rel, &reporter)
-            .map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("{name} установлен")
-        } else {
-            format!("{name} installed")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.releases().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let pkg_name = name.clone();
+    let asset_name = asset.name.clone();
+    let asset_url = asset.url.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: format!("release-{name}-{asset_name}"),
+            title: format!("{name} ({asset_name})"),
+            subtitle: "Release Package · Install".to_string(),
+            uri: asset_url.clone(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
+            let rel = ReleaseAsset {
+                name: asset_name,
+                url: asset_url,
+            };
+            packages::install_named_release(&paths, &pkgs, &pkg_name, &rel, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("{pkg_name} installed")))
+        },
+    )
 }
 
 #[tauri::command]
-async fn install_latest_package(app: AppHandle, name: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
-        let pkg = pkgs
-            .release
-            .get(&name)
-            .cloned()
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    format!("Пакет {name} не найден")
-                } else {
-                    format!("Package {name} not found")
+async fn install_latest_package(
+    app: AppHandle,
+    name: String,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.releases().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let pkg_name = name.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: format!("release-{name}-latest"),
+            title: name.clone(),
+            subtitle: "Release Package · Latest".to_string(),
+            uri: format!("package://{name}/latest"),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
+            let pkg = pkgs
+                .release
+                .get(&pkg_name)
+                .cloned()
+                .ok_or_else(|| format!("Package {pkg_name} not found"))?;
+            reporter.progress(0.05, &format!("Fetching releases for {pkg_name}..."));
+            let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                .map_err(|e| format!("{e:#}"))?;
+            let asset = assets
+                .first()
+                .ok_or_else(|| format!("No releases found for {pkg_name}"))?;
+            packages::install_named_release(&paths, &pkgs, &pkg_name, asset, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            if pkg_name == "GE-Wine" {
+                if let Some(runner) = wine::ge_wine_runner(&paths) {
+                    let mut lists = store::load_runners(&paths).map_err(|e| format!("{e:#}"))?;
+                    list_push(&mut lists, "proton", &runner.name, &runner.path);
+                    store::save_runners(&paths, &lists).map_err(|e| format!("{e:#}"))?;
+                    reporter.log("GE-Wine added to runners list");
                 }
-            })?;
-        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-            .map_err(|e| e.to_string())?;
-        let asset = assets
-            .first()
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    format!("Релизы для {name} не найдены")
-                } else {
-                    format!("No releases found for {name}")
-                }
-            })?;
-        packages::install_named_release(&paths, &pkgs, &name, asset, &reporter)
-            .map_err(|e| e.to_string())?;
-        if name == "GE-Wine" {
-            if let Some(runner) = wine::ge_wine_runner(&paths) {
-                let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
-                list_push(&mut lists, "proton", &runner.name, &runner.path);
-                store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-                reporter.log(tr(
-                    "GE-Wine added to runners list",
-                    "GE-Wine добавлен в список раннеров",
-                ));
             }
-        }
-        Ok(if tray::is_ru() {
-            format!("{name} установлен")
-        } else {
-            format!("{name} installed")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+            Ok(Some(format!("{pkg_name} installed")))
+        },
+    )
 }
 
 #[tauri::command]
@@ -817,81 +845,118 @@ async fn luxtorpeda_fetch_releases(app: AppHandle) -> Result<Vec<ReleaseAssetDto
 }
 
 #[tauri::command]
-async fn luxtorpeda_install_latest(app: AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).unwrap_or_default();
-        let pkg = packages::luxtorpeda_package(&pkgs);
-        let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-            .map_err(|e| e.to_string())?;
-        let asset = assets
-            .first()
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    "Релизы для Luxtorpeda не найдены".to_string()
-                } else {
-                    "No Luxtorpeda releases found".to_string()
-                }
-            })?;
-        packages::install_release(&paths, "Luxtorpeda", &pkg, asset, &reporter)
-            .map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            "Luxtorpeda установлен".to_string()
-        } else {
-            "Luxtorpeda installed".to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn luxtorpeda_install_latest(
+    app: AppHandle,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.primary_compatibility_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: "luxtorpeda-latest".to_string(),
+            title: "Luxtorpeda".to_string(),
+            subtitle: "Steam Compatibility Tool · Latest".to_string(),
+            uri: "luxtorpeda://latest".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).unwrap_or_default();
+            let pkg = packages::luxtorpeda_package(&pkgs);
+            reporter.progress(0.05, "Fetching Luxtorpeda releases...");
+            let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                .map_err(|e| format!("{e:#}"))?;
+            let asset = assets
+                .first()
+                .ok_or_else(|| "No Luxtorpeda releases found".to_string())?;
+            packages::install_release(&paths, "Luxtorpeda", &pkg, asset, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some("Luxtorpeda installed".to_string()))
+        },
+    )
 }
 
 #[tauri::command]
 async fn luxtorpeda_install_release(
     app: AppHandle,
     asset: ReleaseAssetDto,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).unwrap_or_default();
-        let pkg = packages::luxtorpeda_package(&pkgs);
-        let rel = ReleaseAsset {
-            name: asset.name,
-            url: asset.url,
-        };
-        packages::install_release(&paths, "Luxtorpeda", &pkg, &rel, &reporter)
-            .map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            "Luxtorpeda установлен".to_string()
-        } else {
-            "Luxtorpeda installed".to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.primary_compatibility_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let asset_name = asset.name.clone();
+    let asset_url = asset.url.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "package".to_string(),
+            slug: format!("luxtorpeda-{asset_name}"),
+            title: format!("Luxtorpeda ({asset_name})"),
+            subtitle: "Steam Compatibility Tool · Install".to_string(),
+            uri: asset_url.clone(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).unwrap_or_default();
+            let pkg = packages::luxtorpeda_package(&pkgs);
+            let rel = ReleaseAsset {
+                name: asset_name,
+                url: asset_url,
+            };
+            packages::install_release(&paths, "Luxtorpeda", &pkg, &rel, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some("Luxtorpeda installed".to_string()))
+        },
+    )
 }
 
 #[tauri::command]
-async fn legendary_install(app: AppHandle) -> Result<legendary::LegendaryInstallResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        legendary::install_latest(&paths, &reporter).map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn legendary_install(
+    app: AppHandle,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.home().join(".local/bin").to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "tool".to_string(),
+            slug: "legendary".to_string(),
+            title: "Legendary CLI".to_string(),
+            subtitle: "Tool · Install / Update".to_string(),
+            uri: "tool://legendary".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let res = legendary::install_latest(&paths, reporter).map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("Legendary {} installed", res.version)))
+        },
+    )
 }
 
 #[tauri::command]
-async fn winetricks_install(app: AppHandle) -> Result<packages::WinetricksInstallResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        packages::install_winetricks(&paths, &reporter).map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn winetricks_install(
+    app: AppHandle,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.home().join(".local/bin").to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "tool".to_string(),
+            slug: "winetricks".to_string(),
+            title: "Winetricks".to_string(),
+            subtitle: "Tool · Install / Update".to_string(),
+            uri: "tool://winetricks".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let res = packages::install_winetricks(&paths, reporter).map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("Winetricks {} installed", res.version)))
+        },
+    )
 }
 
 #[tauri::command]
@@ -907,29 +972,93 @@ async fn retroarch_list_cores_catalog(
 }
 
 #[tauri::command]
-async fn retroarch_install_core(app: AppHandle, core_id: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        retroarch::install_core(&paths, &core_id, &reporter).map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn retroarch_install_core(
+    app: AppHandle,
+    core_id: String,
+    display_name: Option<String>,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let (cores_dir, _) = retroarch::resolve_install_dirs(&paths);
+    let clean_id = core_id.trim().trim_end_matches(".so").to_string();
+    let title = display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&clean_id)
+        .to_string();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let id_for_job = clean_id.clone();
+    let title_for_job = title.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "retroarch".to_string(),
+            slug: clean_id.clone(),
+            title,
+            subtitle: format!("RetroArch Core · {clean_id}"),
+            uri: format!("retroarch://core/{clean_id}"),
+            install_dir: cores_dir.to_string_lossy().into_owned(),
+        },
+        move |reporter, _cancelled| {
+            retroarch::install_core(&paths, &id_for_job, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("Installed {title_for_job}")))
+        },
+    )
 }
 
 #[tauri::command]
 async fn retroarch_update_cores(
     app: AppHandle,
     core_ids: Option<Vec<String>>,
-) -> Result<retroarch::RetroCoreBatchUpdateResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        retroarch::update_outdated_cores(&paths, core_ids.as_deref(), &reporter)
-            .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let (cores_dir, _) = retroarch::resolve_install_dirs(&paths);
+    let count_hint = core_ids.as_ref().map(|v| v.len()).unwrap_or(0);
+    let title = if count_hint > 0 {
+        format!("RetroArch Cores ({count_hint})")
+    } else {
+        "RetroArch Cores".to_string()
+    };
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "retroarch".to_string(),
+            slug: "retroarch-batch-update".to_string(),
+            title,
+            subtitle: "RetroArch · Batch Update".to_string(),
+            uri: "retroarch://cores/update-all".to_string(),
+            install_dir: cores_dir.to_string_lossy().into_owned(),
+        },
+        move |reporter, cancelled| {
+            let res = retroarch::update_outdated_cores_cancellable(
+                &paths,
+                core_ids.as_deref(),
+                reporter,
+                cancelled,
+            )
+            .map_err(|e| format!("{e:#}"))?;
+            if !res.failed.is_empty() {
+                let failed_list = res
+                    .failed
+                    .iter()
+                    .map(|f| format!("{}: {}", f.id, f.error))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if res.updated.is_empty() {
+                    return Err(failed_list);
+                }
+                return Ok(Some(format!(
+                    "Updated {} cores; failed {}: {}",
+                    res.updated.len(),
+                    res.failed.len(),
+                    failed_list
+                )));
+            }
+            Ok(Some(format!("Updated {} RetroArch cores", res.updated.len())))
+        },
+    )
 }
 
 #[tauri::command]
@@ -1058,63 +1187,95 @@ async fn run_winetricks(
 }
 
 #[tauri::command]
-async fn install_dxvk(app: AppHandle, prefix: String, runner: String, git: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
-        let full = if git {
-            packages::install_named_git(&paths, &pkgs, "DXVK", &reporter)
-                .map_err(|e| e.to_string())?;
-            wine::dxvk_git_command(&paths, &prefix, &runner)
-        } else {
-            if !paths.releases().join("dxvk").exists() {
-                if let Some(pkg) = pkgs.release.get("DXVK") {
-                    let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-                        .map_err(|e| e.to_string())?;
-                    if let Some(asset) = assets.first() {
-                        packages::install_named_release(&paths, &pkgs, "DXVK", asset, &reporter)
-                            .map_err(|e| e.to_string())?;
+async fn install_dxvk(
+    app: AppHandle,
+    prefix: String,
+    runner: String,
+    git: bool,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let install_dir = prefix.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "wine".to_string(),
+            slug: format!("dxvk-{prefix}"),
+            title: if git { "DXVK (git)" } else { "DXVK" }.to_string(),
+            subtitle: "Wine Prefix · Component Install".to_string(),
+            uri: format!("wine://dxvk/{}", if git { "git" } else { "release" }),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
+            let full = if git {
+                packages::install_named_git(&paths, &pkgs, "DXVK", reporter)
+                    .map_err(|e| format!("{e:#}"))?;
+                wine::dxvk_git_command(&paths, &prefix, &runner)
+            } else {
+                if !paths.releases().join("dxvk").exists() {
+                    if let Some(pkg) = pkgs.release.get("DXVK") {
+                        let assets =
+                            packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                                .map_err(|e| format!("{e:#}"))?;
+                        if let Some(asset) = assets.first() {
+                            packages::install_named_release(&paths, &pkgs, "DXVK", asset, reporter)
+                                .map_err(|e| format!("{e:#}"))?;
+                        }
                     }
                 }
-            }
-            wine::dxvk_release_command(&paths, &prefix, &runner)
-        };
-        run_streaming(&full, &reporter)?;
-        Ok(tr("DXVK installed into prefix", "DXVK установлен в префикс").to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+                wine::dxvk_release_command(&paths, &prefix, &runner)
+            };
+            run_streaming(&full, reporter)?;
+            Ok(Some("DXVK installed into prefix".to_string()))
+        },
+    )
 }
 
 #[tauri::command]
-async fn install_vkd3d(app: AppHandle, prefix: String, runner: String, git: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let pkgs = store::load_packages(&paths).map_err(|e| e.to_string())?;
-        let full = if git {
-            packages::install_named_git(&paths, &pkgs, "VKD3D", &reporter)
-                .map_err(|e| e.to_string())?;
-            wine::vkd3d_git_command(&paths, &prefix, &runner)
-        } else {
-            if !paths.releases().join("vkd3d-proton").exists() {
-                if let Some(pkg) = pkgs.release.get("VKD3D") {
-                    let assets = packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-                        .map_err(|e| e.to_string())?;
-                    if let Some(asset) = assets.first() {
-                        packages::install_named_release(&paths, &pkgs, "VKD3D", asset, &reporter)
-                            .map_err(|e| e.to_string())?;
+async fn install_vkd3d(
+    app: AppHandle,
+    prefix: String,
+    runner: String,
+    git: bool,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let install_dir = prefix.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "wine".to_string(),
+            slug: format!("vkd3d-{prefix}"),
+            title: if git { "VKD3D (git)" } else { "VKD3D" }.to_string(),
+            subtitle: "Wine Prefix · Component Install".to_string(),
+            uri: format!("wine://vkd3d/{}", if git { "git" } else { "release" }),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
+            let full = if git {
+                packages::install_named_git(&paths, &pkgs, "VKD3D", reporter)
+                    .map_err(|e| format!("{e:#}"))?;
+                wine::vkd3d_git_command(&paths, &prefix, &runner)
+            } else {
+                if !paths.releases().join("vkd3d-proton").exists() {
+                    if let Some(pkg) = pkgs.release.get("VKD3D") {
+                        let assets =
+                            packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
+                                .map_err(|e| format!("{e:#}"))?;
+                        if let Some(asset) = assets.first() {
+                            packages::install_named_release(&paths, &pkgs, "VKD3D", asset, reporter)
+                                .map_err(|e| format!("{e:#}"))?;
+                        }
                     }
                 }
-            }
-            wine::vkd3d_release_command(&paths, &prefix)
-        };
-        run_streaming(&full, &reporter)?;
-        Ok(tr("VKD3D installed into prefix", "VKD3D установлен в префикс").to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+                wine::vkd3d_release_command(&paths, &prefix)
+            };
+            run_streaming(&full, reporter)?;
+            Ok(Some("VKD3D installed into prefix".to_string()))
+        },
+    )
 }
 
 #[tauri::command]
@@ -1734,53 +1895,80 @@ fn quit_app(app: AppHandle) {
 }
 
 #[tauri::command]
-async fn umu_install(app: AppHandle, force: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let ver = umu::install_or_update_umu(&paths, force, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        Ok(if tray::is_ru() {
-            format!("umu-run {ver} установлен")
-        } else {
-            format!("umu-run {ver} installed")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn umu_install(
+    app: AppHandle,
+    force: bool,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.umu_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "umu".to_string(),
+            slug: "umu-launcher".to_string(),
+            title: "umu-launcher".to_string(),
+            subtitle: if force { "UMU · Update" } else { "UMU · Install" }.to_string(),
+            uri: "umu://launcher".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let ver = umu::install_or_update_umu(&paths, force, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("umu-run {ver} installed")))
+        },
+    )
 }
 
 #[tauri::command]
-async fn umu_install_components(app: AppHandle, force: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let ver = umu::install_or_update_components(&paths, force, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        Ok(if tray::is_ru() {
-            format!("Компоненты EAC/BattlEye {ver} установлены")
-        } else {
-            format!("EAC/BattlEye components {ver} installed")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn umu_install_components(
+    app: AppHandle,
+    force: bool,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.umu_components_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "umu".to_string(),
+            slug: "umu-components".to_string(),
+            title: "EAC / BattlEye Runtimes".to_string(),
+            subtitle: if force { "UMU · Update" } else { "UMU · Install" }.to_string(),
+            uri: "umu://components".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let ver = umu::install_or_update_components(&paths, force, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("EAC/BattlEye components {ver} installed")))
+        },
+    )
 }
 
 #[tauri::command]
-async fn umu_setup_all(app: AppHandle, force: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let summary = umu::setup_all(&paths, force, &reporter).map_err(|e| format!("{e:#}"))?;
-        Ok(if tray::is_ru() {
-            format!("UMU готов: {summary}")
-        } else {
-            format!("UMU ready: {summary}")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn umu_setup_all(
+    app: AppHandle,
+    force: bool,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.umu_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "umu".to_string(),
+            slug: "umu-setup-all".to_string(),
+            title: "UMU Full Setup".to_string(),
+            subtitle: if force { "UMU · Update All" } else { "UMU · Setup" }.to_string(),
+            uri: "umu://setup-all".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let summary = umu::setup_all(&paths, force, reporter).map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("UMU ready: {summary}")))
+        },
+    )
 }
 
 #[tauri::command]
@@ -1802,28 +1990,31 @@ async fn umu_fetch_proton_releases(source: String) -> Result<Vec<umu::ProtonRele
 }
 
 #[tauri::command]
-async fn umu_install_proton_latest(app: AppHandle, source: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let src = umu::ProtonSource::parse(&source)
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    format!("Неизвестный источник Proton: {source}")
-                } else {
-                    format!("Unknown Proton source: {source}")
-                }
-            })?;
-        let tool = umu::install_proton_latest(&paths, src, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        Ok(if tray::is_ru() {
-            format!("{} установлен", tool.name)
-        } else {
-            format!("{} installed", tool.name)
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+async fn umu_install_proton_latest(
+    app: AppHandle,
+    source: String,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let src = umu::ProtonSource::parse(&source)
+        .ok_or_else(|| format!("Unknown Proton source: {source}"))?;
+    let install_dir = paths.primary_compatibility_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "proton".to_string(),
+            slug: format!("proton-{}-latest", src.id()),
+            title: src.latest_dir_name().to_string(),
+            subtitle: "Proton · Latest".to_string(),
+            uri: format!("proton://{}/latest", src.id()),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let tool = umu::install_proton_latest(&paths, src, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("{} installed", tool.name)))
+        },
+    )
 }
 
 #[tauri::command]
@@ -1832,28 +2023,34 @@ async fn umu_install_proton_release(
     source: String,
     release: umu::ProtonRelease,
     as_latest: bool,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let src = umu::ProtonSource::parse(&source)
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    format!("Неизвестный источник Proton: {source}")
-                } else {
-                    format!("Unknown Proton source: {source}")
-                }
-            })?;
-        let tool = umu::install_proton_release(&paths, src, &release, as_latest, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        Ok(if tray::is_ru() {
-            format!("{} установлен", tool.name)
-        } else {
-            format!("{} installed", tool.name)
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let src = umu::ProtonSource::parse(&source)
+        .ok_or_else(|| format!("Unknown Proton source: {source}"))?;
+    let install_dir = paths.primary_compatibility_dir().to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    let tag = release.tag.clone();
+    let asset_url = release.url.clone();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "proton".to_string(),
+            slug: format!("proton-{}-{tag}", src.id()),
+            title: if as_latest {
+                format!("{} ({tag})", src.latest_dir_name())
+            } else {
+                tag.clone()
+            },
+            subtitle: "Proton · Install".to_string(),
+            uri: asset_url,
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let tool = umu::install_proton_release(&paths, src, &release, as_latest, reporter)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("{} installed", tool.name)))
+        },
+    )
 }
 
 #[tauri::command]
@@ -2059,6 +2256,134 @@ async fn legacy_preview_import(
         let paths = paths_or_err()?;
         legacy_import::preview_legacy_import(&paths, std::path::Path::new(&source_dir))
             .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn resolve_picker_start_path(initial_path: Option<&str>, is_dir: bool) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let Some(raw) = initial_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return home;
+    };
+    let expanded = if raw == "~" {
+        home.clone()
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(raw)
+    };
+    if expanded.exists() {
+        if is_dir && expanded.is_file() {
+            return expanded.parent().map(PathBuf::from).unwrap_or(home);
+        }
+        return expanded;
+    }
+    if let Some(parent) = expanded.parent() {
+        if parent.exists() {
+            return parent.to_path_buf();
+        }
+    }
+    home
+}
+
+fn run_host_picker(program: &str, args: &[String]) -> Option<Result<Option<String>, String>> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    mooncellarhub_core::shell::clean_host_command(&mut cmd);
+    match cmd.output() {
+        Ok(out) => {
+            if out.status.success() {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if picked.is_empty() {
+                    Some(Ok(None))
+                } else {
+                    Some(Ok(Some(picked)))
+                }
+            } else {
+                // Exit code 1 from kdialog/zenity means user cancelled.
+                Some(Ok(None))
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => Some(Err(format!("Failed to launch {program}: {err}"))),
+    }
+}
+
+#[tauri::command]
+async fn pick_path(
+    mode: Option<String>,
+    initial_path: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let is_dir = mode
+            .as_deref()
+            .map(|m| m.eq_ignore_ascii_case("dir") || m.eq_ignore_ascii_case("directory"))
+            .unwrap_or(true);
+        let start = resolve_picker_start_path(initial_path.as_deref(), is_dir);
+        let start_str = start.to_string_lossy().into_owned();
+        let dialog_title = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if is_dir { "Select folder" } else { "Select file" })
+            .to_string();
+
+        let prefer_kdialog = std::env::var("XDG_CURRENT_DESKTOP")
+            .map(|d| d.to_ascii_uppercase().contains("KDE"))
+            .unwrap_or(false);
+
+        let try_kdialog = || {
+            let mut args = vec![
+                "--title".to_string(),
+                dialog_title.clone(),
+                if is_dir {
+                    "--getexistingdirectory".to_string()
+                } else {
+                    "--getopenfilename".to_string()
+                },
+                start_str.clone(),
+            ];
+            if !is_dir {
+                args.push("*".to_string());
+            }
+            run_host_picker("kdialog", &args)
+        };
+
+        let try_zenity = || {
+            let mut args = vec![
+                "--file-selection".to_string(),
+                format!("--title={dialog_title}"),
+                format!(
+                    "--filename={}",
+                    if start.is_dir() && !start_str.ends_with('/') {
+                        format!("{start_str}/")
+                    } else {
+                        start_str.clone()
+                    }
+                ),
+            ];
+            if is_dir {
+                args.push("--directory".to_string());
+            }
+            run_host_picker("zenity", &args)
+        };
+
+        let res = if prefer_kdialog {
+            try_kdialog().or_else(try_zenity)
+        } else {
+            try_zenity().or_else(try_kdialog)
+        };
+
+        match res {
+            Some(outcome) => outcome,
+            None => Err(
+                "No native file dialog tool found (install kdialog or zenity).".to_string(),
+            ),
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2282,6 +2607,7 @@ pub fn run() {
             wlib_import_games,
             legacy_preview_import,
             legacy_import_hlu,
+            pick_path,
             providers_cmd::site_auth_get,
             providers_cmd::site_auth_upsert,
             providers_cmd::site_auth_import_entries,

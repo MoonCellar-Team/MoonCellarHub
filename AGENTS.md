@@ -10,6 +10,7 @@
 
 ## Engineering Notes
 - **External processes in AppImage:** Always apply `mooncellarhub_core::shell::clean_host_command(&mut cmd)` (or use `shell::run` / `shell::run_streaming` / `shell::run_program_streaming`) when spawning host binaries (`curl`, `bash`, `sh`, `git`, `tar`, `python3`/`umu-run`, `wine`, clipboard tools, game launchers) so `$APPDIR`-scoped entries in `LD_LIBRARY_PATH`, `PYTHONHOME`, and GTK/GLib env vars are stripped and host libraries (e.g. system `libcrypto.so.3`) resolve properly.
+- **Unified Download Manager:** Every download, installation, and update in MoonCellarHub (games, Legendary, RetroArch cores, Proton/UMU, Luxtorpeda, Git/Release packages, tools, DXVK/VKD3D, settings catalog, etc.) **must** go through `DownloadManager` (`apps/mooncellarhub-tauri/src-tauri/src/download_manager.rs`) via `start`, `start_legendary`, or `start_managed_job`. Never run downloads or updates as page-scoped requests or blocking `runTask` calls: managed jobs run in the background, survive tab/view switches, stream live progress to `mooncellarhub-downloads`, support cancellation, and emit `mooncellarhub-state-changed` on completion so the UI refreshes automatically.
 - **Checks:**
   - Rust workspace: `cargo test --workspace`
   - Tauri frontend: `cd apps/mooncellarhub-tauri && bun run build`

@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
+import {
+  formatBytes,
+  formatEta,
+  formatSpeed,
+  isActiveDownload,
+  isGameDownload,
+} from "../lib/downloads";
 import {
   defaultEmulatorExecutable,
   emulatorExecPlaceholderArgs,
@@ -238,6 +244,12 @@ export function DownloadsPage({
           <div className="mch-list">
             {downloads.map((task) => {
               const active = isActiveDownload(task);
+              const isGame = isGameDownload(task);
+              const hasTransferStats =
+                task.speedBps > 0 ||
+                task.totalBytes > 0 ||
+                task.downloadedBytes > 0 ||
+                task.connections != null;
               const pct = Math.round(Math.max(0, Math.min(1, task.progress)) * 1000) / 10;
               return (
                 <div
@@ -277,22 +289,26 @@ export function DownloadsPage({
                         <>
                           {(task.status === "completed" || task.status === "handedOff") && (
                             <>
-                              <Button
-                                kind="accent"
-                                onClick={() => {
-                                  if (task.kind === "legendary" && onCreateLegendaryLauncher) {
-                                    onCreateLegendaryLauncher(task);
-                                  } else {
-                                    openCreateModal(task);
-                                  }
-                                }}
-                              >
-                                {t("mc.createLauncherFromDownload")}
-                              </Button>
-                              <Button kind="ghost" onClick={() => openFolder(task.installDir)}>
-                                {t("downloads.openFolder")}
-                              </Button>
-                              {task.kind !== "legendary" && (
+                              {isGame && (
+                                <Button
+                                  kind="accent"
+                                  onClick={() => {
+                                    if (task.kind === "legendary" && onCreateLegendaryLauncher) {
+                                      onCreateLegendaryLauncher(task);
+                                    } else {
+                                      openCreateModal(task);
+                                    }
+                                  }}
+                                >
+                                  {t("mc.createLauncherFromDownload")}
+                                </Button>
+                              )}
+                              {task.installDir && (
+                                <Button kind="ghost" onClick={() => openFolder(task.installDir)}>
+                                  {t("downloads.openFolder")}
+                                </Button>
+                              )}
+                              {isGame && task.kind !== "legendary" && (
                                 <Button kind="ghost" onClick={() => void handleRescan(task)}>
                                   {t("mc.rescanFolder")}
                                 </Button>
@@ -320,7 +336,7 @@ export function DownloadsPage({
                               : ""}
                         </span>
                         <span className="mc-caption">
-                          {active && task.status === "downloading"
+                          {active && task.status === "downloading" && hasTransferStats
                             ? [
                                 `${t("downloads.speed")}: ${formatSpeed(task.speedBps)}`,
                                 `${t("downloads.eta")}: ${formatEta(task.etaSecs)}`,

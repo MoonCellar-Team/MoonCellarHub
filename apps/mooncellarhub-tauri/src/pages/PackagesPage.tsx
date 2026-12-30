@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
@@ -14,17 +15,15 @@ import {
   SubTabs,
 } from "../mooncellar-ui";
 import type {
-  LegendaryInstallResult,
+  DownloadTask,
   LegendaryStatus,
   LuxtorpedaStatus,
   PackagesFile,
   ProtonRelease,
   ReleaseAsset,
-  RetroCoreBatchUpdateResult,
   RetroCoreCatalog,
   RetroCoreCatalogItem,
   UmuStatus,
-  WinetricksInstallResult,
   WinetricksStatus,
 } from "../types";
 
@@ -44,6 +43,8 @@ export function PackagesPage({
   legendary,
   winetricks,
   busy,
+  downloads,
+  retroCatalogRev = 0,
   initialSection = 0,
   onUpdateSettings,
   onInstallGit,
@@ -62,6 +63,8 @@ export function PackagesPage({
   onLuxtorpedaInstallRelease,
   onLegendaryInstall,
   onWinetricksInstall,
+  onCancelDownload,
+  onOpenDownloads,
   onReload,
   onCopy,
   onNotify,
@@ -72,6 +75,8 @@ export function PackagesPage({
   legendary: LegendaryStatus;
   winetricks: WinetricksStatus;
   busy: boolean;
+  downloads: DownloadTask[];
+  retroCatalogRev?: number;
   initialSection?: number;
   onUpdateSettings: () => void;
   onInstallGit: (name: string) => void;
@@ -88,8 +93,10 @@ export function PackagesPage({
   onLuxtorpedaFetchReleases: () => Promise<ReleaseAsset[]>;
   onLuxtorpedaInstallLatest: () => void;
   onLuxtorpedaInstallRelease: (asset: ReleaseAsset) => void;
-  onLegendaryInstall: () => Promise<LegendaryInstallResult | null>;
-  onWinetricksInstall: () => Promise<WinetricksInstallResult | null>;
+  onLegendaryInstall: () => void | Promise<void>;
+  onWinetricksInstall: () => void | Promise<void>;
+  onCancelDownload: (id: string) => void | Promise<void>;
+  onOpenDownloads: () => void;
   onReload: () => Promise<void>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
@@ -102,15 +109,9 @@ export function PackagesPage({
   const [protonModalSourceId, setProtonModalSourceId] = useState<string | null>(null);
   const [protonReleases, setProtonReleases] = useState<Record<string, ProtonRelease[]>>({});
   const [loadingProton, setLoadingProton] = useState(false);
-  const [lastLegendaryInstall, setLastLegendaryInstall] = useState<LegendaryInstallResult | null>(
-    null,
-  );
-  const [lastWinetricksInstall, setLastWinetricksInstall] =
-    useState<WinetricksInstallResult | null>(null);
   const [retroCatalog, setRetroCatalog] = useState<RetroCoreCatalog | null>(null);
   const [retroLoading, setRetroLoading] = useState(false);
-  const [retroBusyId, setRetroBusyId] = useState<string | null>(null);
-  const [retroUpdatingAll, setRetroUpdatingAll] = useState(false);
+  const [retroRemovingId, setRetroRemovingId] = useState<string | null>(null);
   const [retroQuery, setRetroQuery] = useState("");
   const [retroFilterTab, setRetroFilterTab] = useState(0); // 0 = all, 1 = installed, 2 = updates
 
@@ -169,24 +170,48 @@ export function PackagesPage({
     }
   }, [sectionIdx, retroCatalog, retroLoading, loadRetroCatalog]);
 
+  useEffect(() => {
+    if (retroCatalogRev > 0 && sectionIdx === 4) {
+      void loadRetroCatalog(false);
+    }
+  }, [retroCatalogRev, sectionIdx, loadRetroCatalog]);
+
+  const activeRetroDownloads = useMemo(
+    () => downloads.filter((d) => d.kind === "retroarch" && isActiveDownload(d)),
+    [downloads],
+  );
+
+  const batchRetroTask = useMemo(
+    () => activeRetroDownloads.find((d) => d.gameSlug === "retroarch-batch-update") ?? null,
+    [activeRetroDownloads],
+  );
+
+  const activeRetroBySlug = useMemo(() => {
+    const map = new Map<string, DownloadTask>();
+    for (const d of activeRetroDownloads) {
+      map.set(d.gameSlug, d);
+    }
+    return map;
+  }, [activeRetroDownloads]);
+
   const installRetroCore = async (core: RetroCoreCatalogItem) => {
-    setRetroBusyId(core.id);
     try {
-      await invokeOrFallback<string>("retroarch_install_core", { coreId: core.id }, () => "");
-      onNotify(
-        t("packages.sectionRetroCores"),
-        t("packages.retroCoresInstallOk", { name: core.displayName }),
+      await invokeOrFallback<DownloadTask | null>(
+        "retroarch_install_core",
+        { coreId: core.id, displayName: core.displayName },
+        () => null,
       );
-      await Promise.all([loadRetroCatalog(false), onReload()]);
+      onNotify(
+        t("downloads.title"),
+        t("downloads.queued", { name: core.displayName }),
+      );
     } catch (err) {
       onNotify(t("common.error"), String(err));
-    } finally {
-      setRetroBusyId(null);
     }
   };
 
   const removeRetroCore = async (core: RetroCoreCatalogItem) => {
-    setRetroBusyId(core.id);
+    setRetroRemovingId(core.id);
     try {
       await invokeOrFallback<string>("retroarch_remove_core", { coreId: core.id }, () => core.id);
       onNotify(
@@ -197,7 +222,7 @@ export function PackagesPage({
     } catch (err) {
       onNotify(t("common.error"), String(err));
     } finally {
-      setRetroBusyId(null);
+      setRetroRemovingId(null);
     }
   };
 
@@ -213,34 +238,20 @@ export function PackagesPage({
 
   const updateAllRetroCores = async () => {
     if (outdatedRetroCores.length === 0) return;
-    setRetroUpdatingAll(true);
     try {
-      const res = await invokeOrFallback<RetroCoreBatchUpdateResult>(
+      await invokeOrFallback<DownloadTask | null>(
         "retroarch_update_cores",
         { coreIds: outdatedRetroCores.map((c) => c.id) },
-        () => ({ updated: [], failed: [] }),
+        () => null,
       );
-      if (res.failed.length > 0) {
-        onNotify(
-          t("packages.sectionRetroCores"),
-          t("packages.retroCoresUpdateAllPartial", {
-            updated: res.updated.length,
-            failed: res.failed.length,
-          }),
-        );
-      } else if (res.updated.length > 0) {
-        onNotify(
-          t("packages.sectionRetroCores"),
-          t("packages.retroCoresUpdateAllOk", { count: res.updated.length }),
-        );
-      } else {
-        onNotify(t("packages.sectionRetroCores"), t("packages.retroCoresUpdateAllNone"));
-      }
-      await Promise.all([loadRetroCatalog(false), onReload()]);
+      onNotify(
+        t("downloads.title"),
+        t("downloads.queued", {
+          name: `${t("packages.sectionRetroCores")} (${outdatedRetroCores.length})`,
+        }),
+      );
     } catch (err) {
       onNotify(t("common.error"), String(err));
-    } finally {
-      setRetroUpdatingAll(false);
     }
   };
 
@@ -313,46 +324,29 @@ export function PackagesPage({
   };
 
   const handleLegendaryInstall = async () => {
-    const res = await onLegendaryInstall();
-    if (res) {
-      setLastLegendaryInstall(res);
-    }
+    await onLegendaryInstall();
   };
 
   const handleWinetricksInstall = async () => {
-    const res = await onWinetricksInstall();
-    if (res) {
-      setLastWinetricksInstall(res);
-    }
+    await onWinetricksInstall();
   };
 
-  const legendaryPathHint =
-    (lastLegendaryInstall && !lastLegendaryInstall.inPath
-      ? lastLegendaryInstall.pathHint
-      : null) || (legendary.installed && !legendary.inPath ? legendary.pathHint : null);
+  const legendaryPathHint = legendary.installed && !legendary.inPath ? legendary.pathHint : null;
 
   const legendaryBinaryDir = legendary.binaryPath
     ? legendary.binaryPath.replace(/\/[^/]+$/, "")
     : legendary.installDir;
 
-  const legendaryWarnDir =
-    (lastLegendaryInstall && !lastLegendaryInstall.inPath
-      ? lastLegendaryInstall.installDir
-      : null) || (legendary.installed && !legendary.inPath ? legendaryBinaryDir : null);
+  const legendaryWarnDir = legendary.installed && !legendary.inPath ? legendaryBinaryDir : null;
 
   const winetricksPathHint =
-    (lastWinetricksInstall && !lastWinetricksInstall.inPath
-      ? lastWinetricksInstall.pathHint
-      : null) || (winetricks.installed && !winetricks.inPath ? winetricks.pathHint : null);
+    winetricks.installed && !winetricks.inPath ? winetricks.pathHint : null;
 
   const winetricksBinaryDir = winetricks.binaryPath
     ? winetricks.binaryPath.replace(/\/[^/]+$/, "")
     : winetricks.installDir;
 
-  const winetricksWarnDir =
-    (lastWinetricksInstall && !lastWinetricksInstall.inPath
-      ? lastWinetricksInstall.installDir
-      : null) || (winetricks.installed && !winetricks.inPath ? winetricksBinaryDir : null);
+  const winetricksWarnDir = winetricks.installed && !winetricks.inPath ? winetricksBinaryDir : null;
 
   return (
     <Box>
@@ -719,20 +713,29 @@ export function PackagesPage({
               )}
             </div>
             <div className="mc-row" style={{ flexWrap: "wrap", gap: 8 }}>
-              {outdatedRetroCores.length > 0 && (
-                <Button
-                  kind="accent"
-                  disabled={busy || retroLoading || retroBusyId !== null || retroUpdatingAll}
-                  onClick={() => void updateAllRetroCores()}
-                >
-                  {retroUpdatingAll
-                    ? t("packages.retroCoresUpdatingAll")
-                    : t("packages.retroCoresUpdateAll", { count: outdatedRetroCores.length })}
+              {activeRetroDownloads.length > 0 && (
+                <Button kind="ghost" onClick={onOpenDownloads}>
+                  {t("downloads.openPage")} ({activeRetroDownloads.length})
                 </Button>
+              )}
+              {batchRetroTask ? (
+                <Button kind="danger" onClick={() => void onCancelDownload(batchRetroTask.id)}>
+                  {t("downloads.cancel")} ({Math.round(batchRetroTask.progress * 100)}%)
+                </Button>
+              ) : (
+                outdatedRetroCores.length > 0 && (
+                  <Button
+                    kind="accent"
+                    disabled={busy || retroLoading}
+                    onClick={() => void updateAllRetroCores()}
+                  >
+                    {t("packages.retroCoresUpdateAll", { count: outdatedRetroCores.length })}
+                  </Button>
+                )
               )}
               <Button
                 kind="ghost"
-                disabled={retroLoading || retroBusyId !== null || retroUpdatingAll}
+                disabled={retroLoading}
                 onClick={() => void loadRetroCatalog(true)}
               >
                 {retroLoading
@@ -769,7 +772,8 @@ export function PackagesPage({
           ) : (
             <div className="mch-list">
               {filteredRetroCores.map((core) => {
-                const isWorking = retroBusyId === core.id;
+                const coreTask = activeRetroBySlug.get(core.id) ?? null;
+                const isWorking = coreTask !== null || retroRemovingId === core.id;
                 const metaParts = [
                   core.systemName || core.coreName,
                   core.manufacturer,
@@ -807,23 +811,29 @@ export function PackagesPage({
                       {core.notes && <span className="mc-caption">{core.notes}</span>}
                     </div>
                     <div className="mc-row">
-                      <Button
-                        kind={!core.installed || core.updateAvailable ? "accent" : "ghost"}
-                        disabled={busy || retroBusyId !== null || retroUpdatingAll}
-                        onClick={() => void installRetroCore(core)}
-                      >
-                        {isWorking
-                          ? t("shell.busy")
-                          : !core.installed
-                            ? t("common.install")
-                            : core.updateAvailable
-                              ? t("packages.retroCoresUpdate")
-                              : t("packages.retroCoresReinstall")}
-                      </Button>
-                      {core.installed && core.removable && (
+                      {coreTask ? (
+                        <Button kind="ghost" onClick={onOpenDownloads}>
+                          {Math.round(coreTask.progress * 100)}%
+                        </Button>
+                      ) : (
+                        <Button
+                          kind={!core.installed || core.updateAvailable ? "accent" : "ghost"}
+                          disabled={busy || batchRetroTask !== null || retroRemovingId !== null}
+                          onClick={() => void installRetroCore(core)}
+                        >
+                          {isWorking
+                            ? t("shell.busy")
+                            : !core.installed
+                              ? t("common.install")
+                              : core.updateAvailable
+                                ? t("packages.retroCoresUpdate")
+                                : t("packages.retroCoresReinstall")}
+                        </Button>
+                      )}
+                      {core.installed && core.removable && !coreTask && (
                         <Button
                           kind="danger"
-                          disabled={busy || retroBusyId !== null || retroUpdatingAll}
+                          disabled={busy || batchRetroTask !== null || retroRemovingId !== null}
                           onClick={() => void removeRetroCore(core)}
                         >
                           {t("common.delete")}

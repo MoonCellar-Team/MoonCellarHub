@@ -747,7 +747,18 @@ export interface DownloadTask {
   gameCover?: string | null;
   releaseTitle: string;
   uri: string;
-  kind: "http" | "aria2c" | "system" | "legendary" | string;
+  kind:
+    | "http"
+    | "aria2c"
+    | "system"
+    | "legendary"
+    | "retroarch"
+    | "proton"
+    | "umu"
+    | "package"
+    | "tool"
+    | "wine"
+    | string;
   status: DownloadTaskStatus | string;
   installDir: string;
   executableHint?: string | null;

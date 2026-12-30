@@ -8,6 +8,15 @@ export function isActiveDownload(task: DownloadTask): boolean {
   );
 }
 
+export function isGameDownload(task: DownloadTask): boolean {
+  return (
+    task.kind === "http" ||
+    task.kind === "aria2c" ||
+    task.kind === "system" ||
+    task.kind === "legendary"
+  );
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

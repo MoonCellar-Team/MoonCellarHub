@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const INFO_ZIP_URL: &str = "https://buildbot.libretro.com/assets/frontend/info.zip";
@@ -519,6 +520,41 @@ pub fn update_outdated_cores(
     core_ids: Option<&[String]>,
     reporter: &dyn Reporter,
 ) -> Result<RetroCoreBatchUpdateResult> {
+    let never_cancelled = AtomicBool::new(false);
+    update_outdated_cores_cancellable(paths, core_ids, reporter, &never_cancelled)
+}
+
+struct BatchStepReporter<'a> {
+    inner: &'a dyn Reporter,
+    base: f32,
+    span: f32,
+    prefix: String,
+}
+
+impl<'a> Reporter for BatchStepReporter<'a> {
+    fn log(&self, line: &str) {
+        self.inner.log(line);
+    }
+
+    fn progress(&self, fraction: f32, label: &str) {
+        let clamped = fraction.clamp(0.0, 1.0);
+        let overall = (self.base + clamped * self.span).clamp(0.0, 1.0);
+        let combined = if label.trim().is_empty() {
+            self.prefix.clone()
+        } else {
+            format!("{} — {}", self.prefix, label.trim())
+        };
+        self.inner.progress(overall, &combined);
+    }
+}
+
+/// Cancellable variant of [`update_outdated_cores`] for background download managers.
+pub fn update_outdated_cores_cancellable(
+    paths: &HubPaths,
+    core_ids: Option<&[String]>,
+    reporter: &dyn Reporter,
+    cancelled: &AtomicBool,
+) -> Result<RetroCoreBatchUpdateResult> {
     let targets: Vec<String> = match core_ids {
         Some(ids) if !ids.is_empty() => {
             let mut deduped = Vec::new();
@@ -549,11 +585,22 @@ pub fn update_outdated_cores(
     let mut updated = Vec::new();
     let mut failed = Vec::new();
     for (idx, id) in targets.into_iter().enumerate() {
+        if cancelled.load(Ordering::SeqCst) {
+            reporter.log("RetroArch batch update cancelled");
+            break;
+        }
+        let prefix = format!("Updating RetroArch core {}/{}: {}", idx + 1, total, id);
         reporter.progress(
             idx as f32 / total as f32,
-            &format!("Updating RetroArch core {}/{}: {}", idx + 1, total, id),
+            &prefix,
         );
-        match install_core(paths, &id, reporter) {
+        let step_reporter = BatchStepReporter {
+            inner: reporter,
+            base: idx as f32 / total as f32,
+            span: 1.0 / total as f32,
+            prefix,
+        };
+        match install_core(paths, &id, &step_reporter) {
             Ok(_) => updated.push(id),
             Err(err) => {
                 let message = format!("{err:#}");
@@ -562,10 +609,12 @@ pub fn update_outdated_cores(
             }
         }
     }
-    reporter.progress(
-        1.0,
-        &format!("Updated {}/{} RetroArch cores", updated.len(), total),
-    );
+    if !cancelled.load(Ordering::SeqCst) {
+        reporter.progress(
+            1.0,
+            &format!("Updated {}/{} RetroArch cores", updated.len(), total),
+        );
+    }
     Ok(RetroCoreBatchUpdateResult { updated, failed })
 }
 

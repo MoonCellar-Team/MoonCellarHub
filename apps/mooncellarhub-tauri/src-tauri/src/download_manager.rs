@@ -1,26 +1,29 @@
-//! Background download manager for MoonCellar catalog releases.
+//! Unified background download and update manager for MoonCellarHub.
 //!
 //! Tracks active and completed downloads (HTTP via `curl` + archive extraction,
-//! BitTorrent/magnet via `aria2c` or system `xdg-open`), streams live progress
-//! (percent, bytes, speed, ETA, connections) to the frontend via
-//! `mooncellarhub-downloads` events, and supports cancellation.
+//! BitTorrent/magnet via `aria2c` or system `xdg-open`, Legendary CLI installs,
+//! and managed component/core/package installs & updates via `Reporter`),
+//! streams live progress to the frontend via `mooncellarhub-downloads` events,
+//! emits `mooncellarhub-state-changed` on completion, and supports cancellation.
 
 use mooncellarhub_core::ddl;
 use mooncellarhub_core::http;
 use mooncellarhub_core::legendary;
 use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
-use mooncellarhub_core::{shell, HubPaths};
+use mooncellarhub_core::{shell, HubPaths, Reporter};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
+
+static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +76,80 @@ pub struct StartLegendaryDownloadParams {
     pub app_title: String,
     pub cover: Option<String>,
     pub base_path: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StartManagedJobParams {
+    /// Category badge in Downloads UI: `"retroarch"`, `"proton"`, `"umu"`, `"package"`, `"tool"`, `"wine"`.
+    pub kind: String,
+    /// Deduplication slug within `kind`.
+    pub slug: String,
+    /// Display title shown in DownloadsPage.
+    pub title: String,
+    /// Subtitle shown below the title (e.g. `"RetroArch · Update"`).
+    pub subtitle: String,
+    /// Informational URI.
+    pub uri: String,
+    /// Target directory on disk (used by "Open folder" when non-empty).
+    pub install_dir: String,
+}
+
+struct DownloadTaskReporter {
+    app: AppHandle,
+    tasks: Arc<Mutex<Vec<DownloadTask>>>,
+    task_id: String,
+    last_emit: Mutex<Instant>,
+}
+
+impl DownloadTaskReporter {
+    fn new(app: AppHandle, tasks: Arc<Mutex<Vec<DownloadTask>>>, task_id: String) -> Self {
+        Self {
+            app,
+            tasks,
+            task_id,
+            last_emit: Mutex::new(Instant::now() - Duration::from_secs(1)),
+        }
+    }
+}
+
+impl Reporter for DownloadTaskReporter {
+    fn log(&self, line: &str) {
+        let _ = self.app.emit("mooncellarhub-log", line.to_string());
+    }
+
+    fn progress(&self, fraction: f32, label: &str) {
+        let clamped = fraction.clamp(0.0, 1.0);
+        let trimmed = label.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let is_extracting = lower.contains("extract")
+            || lower.contains("unpack")
+            || lower.contains("распаков");
+        let should_emit = if clamped >= 1.0 {
+            true
+        } else if let Ok(mut last) = self.last_emit.lock() {
+            if last.elapsed() >= Duration::from_millis(150) {
+                *last = Instant::now();
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        update_task(&self.app, &self.tasks, &self.task_id, should_emit, |t| {
+            if matches!(t.status.as_str(), "queued" | "downloading" | "extracting") {
+                t.progress = clamped;
+                t.status = if is_extracting {
+                    "extracting".to_string()
+                } else {
+                    "downloading".to_string()
+                };
+                if !trimmed.is_empty() {
+                    t.message = Some(trimmed.to_string());
+                }
+            }
+        });
+    }
 }
 
 struct ActiveControl {
@@ -515,6 +592,131 @@ impl DownloadManager {
                         t.finished_at = Some(unix_now());
                         t.message = None;
                     });
+                    let _ = app.emit("mooncellarhub-state-changed", "legendary");
+                }
+                Err(err) => {
+                    update_task(&app, &tasks_arc, &task_id, true, |t| {
+                        t.status = "failed".to_string();
+                        t.speed_bps = 0;
+                        t.eta_secs = None;
+                        t.finished_at = Some(unix_now());
+                        t.message = Some(err);
+                    });
+                }
+            }
+        });
+
+        Ok(task)
+    }
+
+    /// Runs any `Reporter`-driven download, installation, or update in the background
+    /// as a tracked [`DownloadTask`], surviving page/tab switches and emitting
+    /// `mooncellarhub-state-changed` on completion.
+    pub fn start_managed_job<F>(
+        &self,
+        app: AppHandle,
+        params: StartManagedJobParams,
+        work: F,
+    ) -> Result<DownloadTask, String>
+    where
+        F: FnOnce(&dyn Reporter, &AtomicBool) -> Result<Option<String>, String> + Send + 'static,
+    {
+        let kind = params.kind.trim().to_string();
+        let slug = params.slug.trim().to_string();
+        if kind.is_empty() || slug.is_empty() {
+            return Err("Managed download job requires non-empty kind and slug".to_string());
+        }
+
+        if let Ok(list) = self.tasks.lock() {
+            if let Some(existing) = list.iter().find(|t| {
+                t.kind == kind
+                    && t.game_slug == slug
+                    && matches!(t.status.as_str(), "queued" | "downloading" | "extracting")
+            }) {
+                return Ok(existing.clone());
+            }
+        }
+
+        let seq = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let id = format!("job-{}-{}", unix_now_ms(), seq);
+        let task = DownloadTask {
+            id: id.clone(),
+            game_id: Some(slug.clone()),
+            game_slug: slug,
+            game_name: params.title,
+            game_cover: None,
+            release_title: params.subtitle,
+            uri: params.uri,
+            kind: kind.clone(),
+            status: "downloading".to_string(),
+            install_dir: params.install_dir,
+            executable_hint: None,
+            executables: Vec::new(),
+            progress: 0.0,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            speed_bps: 0,
+            eta_secs: None,
+            connections: None,
+            message: None,
+            started_at: unix_now(),
+            finished_at: None,
+        };
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let pid_slot = Arc::new(Mutex::new(None));
+
+        if let Ok(mut list) = self.tasks.lock() {
+            list.insert(0, task.clone());
+        }
+        if let Ok(mut ctrls) = self.controls.lock() {
+            ctrls.insert(
+                id.clone(),
+                ActiveControl {
+                    cancelled: cancelled.clone(),
+                    pid: pid_slot,
+                },
+            );
+        }
+        emit_snapshot(&app, &self.tasks);
+
+        let tasks_arc = self.tasks.clone();
+        let controls_arc = self.controls.clone();
+        let task_id = id.clone();
+
+        std::thread::spawn(move || {
+            let reporter = DownloadTaskReporter::new(app.clone(), tasks_arc.clone(), task_id.clone());
+            let result = work(&reporter, &cancelled);
+
+            if let Ok(mut ctrls) = controls_arc.lock() {
+                ctrls.remove(&task_id);
+            }
+
+            if cancelled.load(Ordering::SeqCst) {
+                update_task(&app, &tasks_arc, &task_id, true, |t| {
+                    t.status = "cancelled".to_string();
+                    t.speed_bps = 0;
+                    t.eta_secs = None;
+                    t.finished_at = Some(unix_now());
+                    t.message = Some("Cancelled".to_string());
+                });
+                let _ = app.emit("mooncellarhub-state-changed", &kind);
+                return;
+            }
+
+            match result {
+                Ok(summary) => {
+                    update_task(&app, &tasks_arc, &task_id, true, |t| {
+                        t.status = "completed".to_string();
+                        t.progress = 1.0;
+                        t.speed_bps = 0;
+                        t.eta_secs = Some(0);
+                        t.finished_at = Some(unix_now());
+                        if summary.is_some() {
+                            t.message = summary;
+                        }
+                    });
+                    let _ = app.emit("mooncellarhub-state-changed", &kind);
                 }
                 Err(err) => {
                     update_task(&app, &tasks_arc, &task_id, true, |t| {
