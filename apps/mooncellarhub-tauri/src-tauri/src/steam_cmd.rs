@@ -7,7 +7,57 @@ use mooncellarhub_core::mooncellar::{self, MoonCellarClient, MoonCellarGame};
 use mooncellarhub_core::steam::{self, SteamLibraryGame, SteamLibrarySnapshot};
 use mooncellarhub_core::{detect, launcher_ops, store, HubPaths};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
+
+static FALLBACK_MC_MATCH_CACHE: OnceLock<Mutex<HashMap<(u64, bool), Option<MoonCellarGame>>>> =
+    OnceLock::new();
+
+/// Looks up a locally installed Steam game in MoonCellar's catalogue when it isn't
+/// present in `POST /steam/library` (e.g. Steam Family Sharing, newly purchased before
+/// nightly sync, or unlinked Steam account). Only accepts candidates whose Steam AppID
+/// matches `app_id` exactly.
+fn lookup_mooncellar_by_steam_app(
+    client: &MoonCellarClient,
+    adult_consent: bool,
+    app_id: u64,
+    name: &str,
+) -> Option<MoonCellarGame> {
+    let cache = FALLBACK_MC_MATCH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (app_id, adult_consent);
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return hit.clone();
+        }
+    }
+
+    let query = name.trim();
+    if query.is_empty() {
+        return None;
+    }
+
+    let found = client
+        .search_games(query, 1, 8)
+        .ok()
+        .and_then(|res| {
+            let lower_name = query.to_lowercase();
+            let matching: Vec<MoonCellarGame> = res
+                .results
+                .into_iter()
+                .filter(|g| g.steam_app_id == Some(app_id))
+                .collect();
+            matching
+                .iter()
+                .find(|g| g.name.trim().to_lowercase() == lower_name)
+                .cloned()
+                .or_else(|| matching.into_iter().next())
+        });
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, found.clone());
+    }
+    found
+}
 
 fn paths_or_err() -> Result<HubPaths, String> {
     let paths = HubPaths::detect();
@@ -32,13 +82,13 @@ fn load_steam_library_snapshot() -> Result<SteamLibrarySnapshot, String> {
     let local_playtime = steam::read_local_playtime(&paths);
 
     let mc_cfg = mooncellar::load_config(&paths).unwrap_or_default();
+    let mc_client = MoonCellarClient::from_config(&mc_cfg);
     let mut mc_steam_entries = Vec::new();
     let mut mooncellar_linked = false;
     let mut mc_games_by_id: HashMap<String, MoonCellarGame> = HashMap::new();
 
     if let Some(account) = mc_cfg.account.as_ref().filter(|a| !a.user_name.trim().is_empty()) {
-        let client = MoonCellarClient::from_config(&mc_cfg);
-        if let Ok(entries) = client.get_steam_library(&account.user_name) {
+        if let Ok(entries) = mc_client.get_steam_library(&account.user_name) {
             if !entries.is_empty() {
                 mooncellar_linked = true;
                 let game_ids: Vec<String> = entries
@@ -48,7 +98,7 @@ fn load_steam_library_snapshot() -> Result<SteamLibrarySnapshot, String> {
                     .into_iter()
                     .collect();
                 for chunk in game_ids.chunks(50) {
-                    if let Ok(fetched) = client.get_games_by_ids(chunk, None) {
+                    if let Ok(fetched) = mc_client.get_games_by_ids(chunk, None) {
                         for g in fetched {
                             mc_games_by_id.insert(g.id.clone(), g);
                         }
@@ -140,10 +190,27 @@ fn load_steam_library_snapshot() -> Result<SteamLibrarySnapshot, String> {
             .map(|p| p.last_played)
             .unwrap_or(0)
             .max(manifest.last_played);
+        let mc_game = lookup_mooncellar_by_steam_app(
+            &mc_client,
+            mc_cfg.adult_consent,
+            app_id,
+            &manifest.name,
+        );
+        let cover = mc_game
+            .as_ref()
+            .and_then(|g| g.cover.clone())
+            .or_else(|| Some(steam::steam_cover_url(app_id)));
+        let banner_image = mc_game
+            .as_ref()
+            .and_then(|g| g.banner_image.clone().or_else(|| g.background_image.clone()))
+            .or_else(|| Some(steam::steam_hero_url(app_id)));
 
         games.push(SteamLibraryGame {
             app_id,
-            name: manifest.name.clone(),
+            name: mc_game
+                .as_ref()
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| manifest.name.clone()),
             installed: manifest.is_installed(),
             install_path: if manifest.install_path.is_empty() {
                 None
@@ -158,15 +225,20 @@ fn load_steam_library_snapshot() -> Result<SteamLibrarySnapshot, String> {
             unlocked_achievements: None,
             total_achievements: None,
             mastered_at: None,
-            mooncellar_id: None,
-            mooncellar_slug: None,
-            mooncellar_name: None,
-            cover: Some(steam::steam_cover_url(app_id)),
-            banner_image: Some(steam::steam_hero_url(app_id)),
-            summary: None,
-            release_year: None,
-            genres: Vec::new(),
-            rating: None,
+            mooncellar_id: mc_game.as_ref().map(|g| g.id.clone()),
+            mooncellar_slug: mc_game.as_ref().map(|g| g.slug.clone()),
+            mooncellar_name: mc_game.as_ref().map(|g| g.name.clone()),
+            cover,
+            banner_image,
+            summary: mc_game.as_ref().and_then(|g| g.summary.clone()),
+            release_year: mc_game.as_ref().and_then(|g| g.release_year),
+            genres: mc_game
+                .as_ref()
+                .map(|g| g.genres.clone())
+                .unwrap_or_default(),
+            rating: mc_game
+                .as_ref()
+                .and_then(|g| g.rating.or(g.average_rating)),
         });
     }
 

@@ -588,7 +588,8 @@ impl MoonCellarClient {
             "sortBy": "lastPlayed",
             "sortOrder": "desc",
         });
-        let json = http::post_json(&url, &body, None, &[], API_TIMEOUT_SECS)
+        let headers = self.extra_headers();
+        let json = http::post_json(&url, &body, None, &headers, API_TIMEOUT_SECS)
             .context("Failed to load MoonCellar Steam library")?;
         let arr = json["games"].as_array().cloned().unwrap_or_default();
         Ok(arr.iter().filter_map(parse_steam_library_entry_json).collect())
@@ -889,6 +890,33 @@ pub fn parse_game_json_with_platforms(
             val.get("steamAchievements")
                 .and_then(|s| s.get("appId"))
                 .and_then(Value::as_u64)
+        })
+        .or_else(|| {
+            val.get("externalPages")
+                .and_then(Value::as_array)
+                .and_then(|pages| {
+                    pages.iter().find_map(|p| {
+                        let is_steam = p
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(|s| s.eq_ignore_ascii_case("steam"))
+                            .unwrap_or(false);
+                        if !is_steam {
+                            return None;
+                        }
+                        p.get("uid")
+                            .and_then(|u| {
+                                u.as_u64().or_else(|| u.as_str().and_then(|s| s.trim().parse().ok()))
+                            })
+                            .or_else(|| {
+                                let url = p.get("url").and_then(Value::as_str)?;
+                                let after = url.split("/app/").nth(1)?;
+                                let digits: String =
+                                    after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                                digits.parse::<u64>().ok()
+                            })
+                    })
+                })
         });
 
     let release_year = val
