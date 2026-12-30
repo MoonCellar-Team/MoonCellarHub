@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
+import { PathPicker } from "./PathPicker";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Button,
-  Input,
   Modal,
   Scrollbar,
   SectionTitle,
@@ -436,7 +436,8 @@ export function ImportModal({
           )}
 
           <div className="mc-row">
-            <Input
+            <PathPicker
+              mode="dir"
               value={faugusDataDir}
               onChange={(v) => {
                 setFaugusDataDir(v);
@@ -562,7 +563,8 @@ export function ImportModal({
           )}
 
           <div className="mc-row">
-            <Input
+            <PathPicker
+              mode="dir"
               value={lutrisDataDir}
               onChange={(val) => {
                 setLutrisDataDir(val);
@@ -691,7 +693,8 @@ export function ImportModal({
           </p>
 
           <div className="mc-row">
-            <Input
+            <PathPicker
+              mode="dir"
               value={legacyDir}
               onChange={setLegacyDir}
               placeholder="~/.local/share/Hist"
@@ -836,7 +839,8 @@ export function ImportModal({
           )}
 
           <div className="mc-row">
-            <Input
+            <PathPicker
+              mode="dir"
               value={wlibDataDir}
               onChange={setWlibDataDir}
               placeholder={t("import.wlibDir")}

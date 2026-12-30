@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { PathPicker } from "../components/PathPicker";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import {
@@ -396,7 +397,13 @@ export function LegendaryPage({
 
       <div className="mch-field-col">
         <span className="mch-field-label">{t("legendary.installDirLabel")}</span>
-        <Input value={installDir} onChange={setInstallDir} placeholder="/path/to/EpicGames" />
+        <PathPicker
+          mode="dir"
+          value={installDir}
+          onChange={setInstallDir}
+          placeholder="/path/to/EpicGames"
+          title={t("legendary.installDirLabel")}
+        />
       </div>
 
       <div className="mc-row mc-row--between">

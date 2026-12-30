@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { PathPicker } from "../components/PathPicker";
 import {
   emulatorExecPlaceholderArgs,
   emulatorRomPlaceholder,
@@ -599,7 +600,9 @@ export function EditorPage({
               </div>
             </div>
             <div className="mc-row mch-artwork-card__footer">
-              <Input
+              <PathPicker
+                mode="file"
+                compact
                 value={localIconPath}
                 onChange={setLocalIconPath}
                 placeholder={t("editor.iconPathPlaceholder")}
@@ -640,7 +643,9 @@ export function EditorPage({
               </div>
             </div>
             <div className="mc-row mch-artwork-card__footer">
-              <Input
+              <PathPicker
+                mode="file"
+                compact
                 value={localPosterPath}
                 onChange={setLocalPosterPath}
                 placeholder={t("artwork.posterPathPlaceholder")}
@@ -681,7 +686,9 @@ export function EditorPage({
               </div>
             </div>
             <div className="mc-row mch-artwork-card__footer">
-              <Input
+              <PathPicker
+                mode="file"
+                compact
                 value={localBannerPath}
                 onChange={setLocalBannerPath}
                 placeholder={t("artwork.bannerPathPlaceholder")}
@@ -824,21 +831,25 @@ export function EditorPage({
           <div className="mch-grid-2">
             <div className="mch-field-col">
               <span className="mch-field-label">{t("editor.execLabel")}</span>
-              <Input
+              <PathPicker
+                mode="file"
                 value={draft.info.exec ?? ""}
                 placeholder={
                   draft.info.type === "linux"
                     ? t("editor.execPlaceholderLinux")
                     : t("editor.execPlaceholderWindows")
                 }
+                title={t("editor.execLabel")}
                 onChange={(exec) => onChange({ ...draft, info: { ...draft.info, exec } })}
               />
             </div>
             <div className="mch-field-col">
               <span className="mch-field-label">{t("editor.workingDirLabel")}</span>
-              <Input
+              <PathPicker
+                mode="dir"
                 value={draft.info.workingDir ?? ""}
                 placeholder={t("editor.workingDirPlaceholder")}
+                title={t("editor.workingDirLabel")}
                 onChange={(workingDir) =>
                   onChange({
                     ...draft,
@@ -1083,7 +1094,8 @@ export function EditorPage({
             <div className="mch-grid-2">
               <div className="mch-field-col">
                 <span className="mch-field-label">{t("mc.emulatorExecLabel")}</span>
-                <Input
+                <PathPicker
+                  mode="file"
                   value={draft.info.executable ?? ""}
                   placeholder={
                     defaultLauncherExecutables[draft.info.type] ||
@@ -1092,6 +1104,7 @@ export function EditorPage({
                       emulatorExecPlaceholderArgs(draft.info.type),
                     )
                   }
+                  title={t("mc.emulatorExecLabel")}
                   onChange={(executable) =>
                     onChange({ ...draft, info: { ...draft.info, executable } })
                   }
@@ -1099,9 +1112,11 @@ export function EditorPage({
               </div>
               <div className="mch-field-col">
                 <span className="mch-field-label">{t("editor.romFileLabel")}</span>
-                <Input
+                <PathPicker
+                  mode="file"
                   value={draft.info.rom ?? ""}
                   placeholder={emulatorRomPlaceholder(draft.info.type)}
+                  title={t("editor.romFileLabel")}
                   onChange={(rom) => onChange({ ...draft, info: { ...draft.info, rom } })}
                 />
               </div>

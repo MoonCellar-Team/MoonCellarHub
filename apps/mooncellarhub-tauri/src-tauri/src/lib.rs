@@ -2261,7 +2261,8 @@ async fn legacy_preview_import(
     .map_err(|e| e.to_string())?
 }
 
-fn resolve_picker_start_path(initial_path: Option<&str>, is_dir: bool) -> PathBuf {
+fn resolve_picker_start_path(initial_path: Option<&str>, is_dir: bool) -> std::path::PathBuf {
+    use std::path::PathBuf;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));

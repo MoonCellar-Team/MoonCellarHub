@@ -6,16 +6,37 @@ import { invokeOrFallback } from "../../lib/tauri";
 import {
   Box,
   Button,
-  Input,
   LoadingState,
   Modal,
   ProgressBar,
   StatusBadge,
 } from "../../mooncellar-ui";
 import type { DownloadSource, DownloadTask, MatchedRelease, MoonCellarGame } from "../../types";
+import { PathPicker } from "../PathPicker";
 import { ForumResultsList } from "./ForumResultsList";
 import { mooncellarStatusLabel } from "./helpers";
 import { TorrentApiResultsList } from "./TorrentApiResultsList";
+
+function DownloadGlyph({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
 
 type SelectedPane =
   | { kind: "all" }
@@ -206,12 +227,27 @@ export function GameDetailModal({
       footer={
         game && (
           <div className="mch-modal-footer-row">
+            <span className="mc-caption mch-mc-footer-summary">
+              {releases.length > 0
+                ? t("mc.releasesSummary", {
+                    count: releases.length,
+                    sources: matchedSourceGroups.length,
+                  })
+                : ""}
+            </span>
             <div className="mc-row">
-              <Button kind="ghost" onClick={() => onOpenOnWeb(game.slug)}>
+              <button
+                type="button"
+                data-mc-focusable=""
+                className="mch-mc-footer-btn mch-mc-footer-btn--outline-accent"
+                onClick={() => onOpenOnWeb(game.slug)}
+              >
                 {t("mc.openOnSite")}
-              </Button>
-              <Button
-                kind={downloadedDir ? "accent" : "ghost"}
+              </button>
+              <button
+                type="button"
+                data-mc-focusable=""
+                className={`mch-mc-footer-btn${downloadedDir ? " mch-mc-footer-btn--accent" : ""}`}
                 disabled={!downloadedDir || startingDownload || busy}
                 title={
                   downloadedDir
@@ -225,11 +261,17 @@ export function GameDetailModal({
                 }}
               >
                 {t("mc.createLauncherDirect")}
-              </Button>
+              </button>
+              <button
+                type="button"
+                data-mc-focusable=""
+                className="mch-mc-footer-btn"
+                disabled={startingDownload}
+                onClick={onClose}
+              >
+                {t("common.close")}
+              </button>
             </div>
-            <Button kind="ghost" disabled={startingDownload} onClick={onClose}>
-              {t("common.close")}
-            </Button>
           </div>
         )
       }
@@ -279,11 +321,14 @@ export function GameDetailModal({
               </div>
             </div>
             <div className="mch-mc-detail__install">
-              <span className="mch-field-label">{t("mc.installDirLabel")}</span>
-              <Input
+              <PathPicker
+                mode="dir"
+                compact
+                prefixLabel={t("mc.installToPrefix")}
                 value={customInstallDir}
                 onChange={setCustomInstallDir}
                 placeholder={defaultDownloadDir || t("mc.defaultDownloadDirPlaceholder")}
+                title={t("mc.installDirLabel")}
               />
             </div>
           </div>
@@ -373,9 +418,11 @@ export function GameDetailModal({
                               uri.toLowerCase().startsWith("magnet:") ||
                               uri.toLowerCase().includes(".torrent");
                             return (
-                              <Button
+                              <button
                                 key={uIdx}
-                                kind="accent"
+                                type="button"
+                                data-mc-focusable=""
+                                className="mch-mc-dl-btn"
                                 disabled={startingDownload || activeForGame || busy}
                                 onClick={() =>
                                   void startJsonDownload(
@@ -386,12 +433,15 @@ export function GameDetailModal({
                                   )
                                 }
                               >
-                                {activeForGame
-                                  ? t("mc.downloading")
-                                  : isMagnet
-                                    ? "Torrent"
-                                    : "HTTP"}
-                              </Button>
+                                <DownloadGlyph size={14} />
+                                <span>
+                                  {activeForGame
+                                    ? t("mc.downloading")
+                                    : isMagnet
+                                      ? "Torrent"
+                                      : "HTTP"}
+                                </span>
+                              </button>
                             );
                           })}
                         </div>

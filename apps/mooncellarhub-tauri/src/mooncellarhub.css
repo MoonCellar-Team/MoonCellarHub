@@ -1712,6 +1712,114 @@
   gap: 10px;
 }
 
+/* Universal PathPicker (matches mockup inline folder/file pill + Change button) */
+.mch-path-picker {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mch-path-picker__field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  min-height: 36px;
+  border-radius: var(--radius-x2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.mch-path-picker__field:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+.mch-path-picker__icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.mch-path-picker__prefix {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mch-path-picker__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 0;
+  text-overflow: ellipsis;
+}
+
+.mch-path-picker__input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.75;
+}
+
+.mch-path-picker__btn {
+  appearance: none;
+  -webkit-appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  min-height: 36px;
+  border-radius: var(--radius-x2);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) ease,
+    border-color var(--duration-fast) ease;
+}
+
+.mch-path-picker__btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border-primary));
+}
+
+.mch-path-picker__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mch-path-picker--compact .mch-path-picker__field,
+.mch-path-picker--compact .mch-path-picker__btn {
+  min-height: 32px;
+}
+
+.mch-path-picker--compact .mch-path-picker__input {
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.mch-path-picker--compact .mch-path-picker__btn {
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .mch-mc-detail {
   display: flex;
   flex-direction: column;
@@ -1783,14 +1891,16 @@
 }
 
 .mch-mc-detail__install {
-  flex: 0 1 250px;
-  min-width: 170px;
+  flex: 0 1 340px;
+  min-width: 240px;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
 }
 
 .mch-mc-detail__summary {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
   max-height: 84px;
   overflow-y: auto;
   margin: 0;
@@ -1917,6 +2027,98 @@
 
 .mch-mc-release-actions {
   flex-shrink: 0;
+}
+
+.mch-mc-dl-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 84px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 85%, #fff 15%);
+  border-radius: var(--radius-x2);
+  background: var(--color-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    filter var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
+}
+
+.mch-mc-dl-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.mch-mc-dl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mch-mc-footer-summary {
+  max-width: none;
+  white-space: nowrap;
+}
+
+.mch-mc-footer-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--radius-x2);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    filter var(--duration-fast) ease;
+}
+
+.mch-mc-footer-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border-primary));
+}
+
+.mch-mc-footer-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mch-mc-footer-btn--outline-accent {
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-primary));
+  border-color: color-mix(in srgb, var(--color-accent) 65%, transparent);
+}
+
+.mch-mc-footer-btn--outline-accent:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 24%, var(--color-bg-primary));
+  border-color: var(--color-accent);
+}
+
+.mch-mc-footer-btn--accent {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.mch-mc-footer-btn--accent:hover:not(:disabled) {
+  background: var(--color-accent);
+  filter: brightness(1.1);
 }
 
 @media (max-width: 720px) {

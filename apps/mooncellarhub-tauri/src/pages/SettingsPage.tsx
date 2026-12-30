@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PathPicker } from "../components/PathPicker";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -1101,10 +1102,12 @@ export function SettingsPage({
           <div className="mch-field-col">
             <span className="mch-field-label">{t("mc.defaultDownloadDir")}</span>
             <div className="mc-row">
-              <Input
+              <PathPicker
+                mode="dir"
                 value={defaultDownloadDir}
                 onChange={setDefaultDownloadDir}
                 placeholder={t("mc.defaultDownloadDirPlaceholder")}
+                title={t("mc.defaultDownloadDir")}
               />
               <Button
                 kind="ghost"
@@ -1158,14 +1161,26 @@ export function SettingsPage({
             onChange={setNewSourceName}
             placeholder={t("mc.sourceNamePlaceholder")}
           />
-          <Input
-            value={newSourceLocation}
-            onChange={setNewSourceLocation}
-            placeholder={t("mc.sourceLocationPlaceholder")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void addSource();
-            }}
-          />
+          {newSourceKindIdx === 1 ? (
+            <PathPicker
+              mode="file"
+              value={newSourceLocation}
+              onChange={setNewSourceLocation}
+              placeholder={t("mc.sourceLocationPlaceholder")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void addSource();
+              }}
+            />
+          ) : (
+            <Input
+              value={newSourceLocation}
+              onChange={setNewSourceLocation}
+              placeholder={t("mc.sourceLocationPlaceholder")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void addSource();
+              }}
+            />
+          )}
           <Button
             kind="accent"
             disabled={mcBusy || !newSourceLocation.trim()}
