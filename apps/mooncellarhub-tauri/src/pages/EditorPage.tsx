@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
-import { SubTabs } from "../components/SubTabs";
 import {
   emulatorExecPlaceholderArgs,
   emulatorRomPlaceholder,
@@ -14,12 +13,16 @@ import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
+  Chip,
+  ChipList,
   Input,
+  LoadingState,
   Modal,
   SectionTitle,
   Segmented,
   Select,
   StatusBadge,
+  SubTabs,
   ToggleSwitch,
   type SelectOption,
 } from "../mooncellar-ui";
@@ -925,25 +928,22 @@ export function EditorPage({
                     onChange={(runner) => onChange({ ...draft, info: { ...draft.info, runner } })}
                   />
                   {runnerList.length > 0 && (
-                    <div className="mch-chip-list">
+                    <ChipList>
                       {runnerList.slice(0, 4).map((r) => {
                         const isActive = (draft.info.runner ?? "").trim() === r.path.trim();
                         return (
-                          <button
-                            type="button"
+                          <Chip
                             key={r.path}
-                            className={`mch-chip${isActive ? " mch-chip--active" : ""}`}
+                            active={isActive}
+                            check
                             title={r.path}
                             onClick={() => onChange({ ...draft, info: { ...draft.info, runner: r.path } })}
                           >
-                            {isActive && (
-                              <span className="mch-chip__check" aria-hidden="true">✓</span>
-                            )}
-                            <span className="mch-chip__label">{r.name}</span>
-                          </button>
+                            {r.name}
+                          </Chip>
                         );
                       })}
-                    </div>
+                    </ChipList>
                   )}
                 </>
               )}
@@ -1313,10 +1313,7 @@ export function EditorPage({
         </div>
 
         {umuDbLoading ? (
-          <div className="mch-loading-state" role="status" aria-live="polite">
-            <span className="mch-spinner" aria-hidden="true" />
-            <span>{t("common.loading")}</span>
-          </div>
+          <LoadingState label={t("common.loading")} />
         ) : umuDbError ? (
           <p className="mc-caption">{umuDbError}</p>
         ) : umuDbResults.length === 0 ? (

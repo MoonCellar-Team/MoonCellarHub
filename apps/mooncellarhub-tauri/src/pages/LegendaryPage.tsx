@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
-import { SubTabs } from "../components/SubTabs";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, Modal, ProgressBar, StatusBadge } from "../mooncellar-ui";
+import {
+  Box,
+  Button,
+  Input,
+  LoadingState,
+  Modal,
+  ProgressBar,
+  StatusBadge,
+  SubTabs,
+} from "../mooncellar-ui";
 import type { DownloadTask, LegendGame, LegendaryStatus, LegendaryUpdateInfo } from "../types";
 
 const LEGENDARY_AUTH_URL = "https://legendary.gl/epiclogin";
@@ -407,12 +415,9 @@ export function LegendaryPage({
       </div>
 
       {isLoadingCurrent ? (
-        <div className="mch-loading-state" role="status" aria-live="polite">
-          <span className="mch-spinner" aria-hidden="true" />
-          <span>
-            {listTab === 0 ? t("legendary.loadingInstalled") : t("legendary.loadingLibrary")}
-          </span>
-        </div>
+        <LoadingState
+          label={listTab === 0 ? t("legendary.loadingInstalled") : t("legendary.loadingLibrary")}
+        />
       ) : listTab === 1 && !signedIn ? (
         <div className="mc-row mc-row--between">
           <p className="mc-caption">{t("legendary.signInToViewLibrary")}</p>
@@ -596,10 +601,7 @@ export function LegendaryPage({
         )}
 
         {infoLoading ? (
-          <div className="mch-loading-state" role="status" aria-live="polite">
-            <span className="mch-spinner" aria-hidden="true" />
-            <span>{t("legendary.loadingInfo")}</span>
-          </div>
+          <LoadingState label={t("legendary.loadingInfo")} />
         ) : infoError ? (
           <p className="mc-caption">{t("legendary.infoError", { error: infoError })}</p>
         ) : infoPayload && infoGame ? (

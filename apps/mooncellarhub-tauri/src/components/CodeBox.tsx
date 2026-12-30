@@ -1,5 +1,5 @@
 import { useI18n } from "../lib/i18n";
-import { Button } from "../mooncellar-ui";
+import { CodeBox as UiCodeBox } from "../mooncellar-ui";
 
 export function CodeBox({
   value,
@@ -13,15 +13,12 @@ export function CodeBox({
   copyLabel?: string;
 }) {
   const { t } = useI18n();
-  const hasValue = Boolean(value.trim());
   return (
-    <div className="mch-code-wrap">
-      <div className="mch-code-box">{hasValue ? value : placeholder}</div>
-      {onCopy && (
-        <Button onClick={() => onCopy(value)} disabled={!hasValue}>
-          {copyLabel ?? t("common.copy")}
-        </Button>
-      )}
-    </div>
+    <UiCodeBox
+      value={value}
+      placeholder={placeholder}
+      onCopy={onCopy}
+      copyLabel={copyLabel ?? t("common.copy")}
+    />
   );
 }

@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
-import { SubTabs } from "../components/SubTabs";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
+  Chip,
+  ChipList,
   Input,
   Modal,
   SectionTitle,
   Segmented,
   Select,
   StatusBadge,
+  SubTabs,
+  Textarea,
   ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
@@ -759,46 +762,39 @@ export function SettingsPage({
                   }
                 />
                 {(detected || quickOptions.length > 0) && (
-                  <div className="mch-chip-list">
+                  <ChipList>
                     {detected && (
-                      <button
-                        type="button"
-                        className={`mch-chip mch-chip--detected${
-                          value.trim() === detected.trim() ? " mch-chip--active" : ""
-                        }`}
+                      <Chip
+                        detected
+                        dot
+                        check
+                        mono
+                        active={value.trim() === detected.trim()}
                         title={t("settings.defaultExecDetectedHint", { value: detected })}
                         onClick={() =>
                           setExecDraft((prev) => ({ ...prev, [spec.key]: detected }))
                         }
                       >
-                        {value.trim() === detected.trim() ? (
-                          <span className="mch-chip__check" aria-hidden="true">✓</span>
-                        ) : (
-                          <span className="mch-chip__dot" aria-hidden="true" />
-                        )}
-                        <span className="mch-chip__label mch-chip__mono">{detected}</span>
-                      </button>
+                        {detected}
+                      </Chip>
                     )}
                     {quickOptions.map((opt) => {
                       const isActive = value.trim() === opt.value.trim();
                       return (
-                        <button
-                          type="button"
+                        <Chip
                           key={opt.value}
-                          className={`mch-chip${isActive ? " mch-chip--active" : ""}`}
+                          active={isActive}
+                          check
                           title={opt.value}
                           onClick={() =>
                             setExecDraft((prev) => ({ ...prev, [spec.key]: opt.value }))
                           }
                         >
-                          {isActive && (
-                            <span className="mch-chip__check" aria-hidden="true">✓</span>
-                          )}
-                          <span className="mch-chip__label">{opt.label}</span>
-                        </button>
+                          {opt.label}
+                        </Chip>
                       );
                     })}
-                  </div>
+                  </ChipList>
                 )}
               </div>
             );
@@ -1093,12 +1089,11 @@ export function SettingsPage({
 
         <div className="mch-field-col">
           <span className="mch-field-label">{t("siteAuth.cookieLabel")}</span>
-          <textarea
-            className="mch-textarea"
+          <Textarea
             rows={5}
             spellCheck={false}
             value={authCookie}
-            onChange={(e) => setAuthCookie(e.target.value)}
+            onChange={setAuthCookie}
             placeholder={t("siteAuth.cookiePlaceholder")}
           />
         </div>
@@ -1229,11 +1224,11 @@ export function SettingsPage({
       >
         <div className="mch-field-col">
           <p className="mc-caption">{t("mc.importSourcesHint")}</p>
-          <textarea
-            className="mch-textarea"
+          <Textarea
             rows={9}
+            spellCheck={false}
             value={importSourcesText}
-            onChange={(e) => setImportSourcesText(e.target.value)}
+            onChange={setImportSourcesText}
             placeholder={t("mc.importSourcesPlaceholder")}
           />
         </div>

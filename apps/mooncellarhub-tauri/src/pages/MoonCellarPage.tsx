@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SubTabs } from "../components/SubTabs";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import {
   defaultEmulatorExecutable,
@@ -22,6 +21,7 @@ import {
   Segmented,
   Select,
   StatusBadge,
+  SubTabs,
 } from "../mooncellar-ui";
 import type {
   ArtworkSyncResult,

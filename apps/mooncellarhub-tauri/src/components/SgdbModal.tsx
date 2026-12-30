@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
-import { Button, Input, Modal, Scrollbar, Segmented } from "../mooncellar-ui";
+import { Button, Input, LoadingState, Modal, Scrollbar, Segmented } from "../mooncellar-ui";
 import type {
   ArtworkKind,
   ArtworkUpdateResult,
@@ -239,10 +239,7 @@ export function SgdbModal({
             onChange={handleKindChange}
           />
           {loading ? (
-            <div className="mch-loading-state" role="status" aria-live="polite">
-              <span className="mch-spinner" aria-hidden="true" />
-              <span>{t("common.loading")}</span>
-            </div>
+            <LoadingState label={t("common.loading")} />
           ) : assets.length === 0 ? (
             <span className="mc-caption">{t("artwork.sgdbAssetsEmpty")}</span>
           ) : (

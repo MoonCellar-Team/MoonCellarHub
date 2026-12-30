@@ -242,33 +242,19 @@ export function DownloadsPage({
               return (
                 <div
                   key={task.id}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    padding: 14,
-                    borderRadius: 10,
-                    background: "var(--color-bg-secondary)",
-                    border: "1px solid var(--color-border-primary)",
-                  }}
+                  className={`mch-download-card${active ? " mch-download-card--active" : ""}`}
                 >
-                  <div className="mc-row mc-row--between" style={{ alignItems: "flex-start" }}>
-                    <div className="mc-row" style={{ alignItems: "flex-start", gap: 12, flex: 1 }}>
+                  <div className="mch-download-card__top">
+                    <div className="mch-download-card__lead">
                       {task.gameCover && (
                         <img
                           src={task.gameCover}
                           alt={task.gameName}
-                          style={{
-                            width: 48,
-                            height: 64,
-                            objectFit: "cover",
-                            borderRadius: 6,
-                            flexShrink: 0,
-                          }}
+                          className="mch-download-card__cover"
                         />
                       )}
-                      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
-                        <div className="mc-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <div className="mch-download-card__info">
+                        <div className="mch-download-card__title-row">
                           <span className="mch-list-row__title">{task.gameName}</span>
                           <StatusBadge tone={statusTone(task.status)}>
                             {statusLabel(task.status)}
@@ -276,13 +262,13 @@ export function DownloadsPage({
                           <StatusBadge tone="neutral">{task.kind.toUpperCase()}</StatusBadge>
                         </div>
                         <span className="mch-list-row__sub">{task.releaseTitle}</span>
-                        <span className="mc-caption" style={{ wordBreak: "break-all" }}>
+                        <span className="mc-caption mch-download-card__dir">
                           {task.installDir}
                         </span>
                       </div>
                     </div>
 
-                    <div className="mc-row" style={{ flexShrink: 0 }}>
+                    <div className="mc-row mch-download-card__actions">
                       {active ? (
                         <Button kind="danger" onClick={() => void onCancel(task.id)}>
                           {t("downloads.cancel")}
@@ -322,12 +308,9 @@ export function DownloadsPage({
                   </div>
 
                   {(active || task.status === "completed") && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div className="mch-download-card__progress">
                       <ProgressBar fraction={task.progress} />
-                      <div
-                        className="mc-row mc-row--between"
-                        style={{ flexWrap: "wrap", gap: 8, fontSize: 12 }}
-                      >
+                      <div className="mch-download-card__stats">
                         <span className="mc-caption">
                           {pct.toFixed(1)}%
                           {task.totalBytes > 0

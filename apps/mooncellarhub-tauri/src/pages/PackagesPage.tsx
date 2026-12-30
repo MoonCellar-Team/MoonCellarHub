@@ -1,16 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
-import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
   Input,
+  LoadingState,
   Modal,
   SectionTitle,
   Segmented,
   StatusBadge,
+  SubTabs,
 } from "../mooncellar-ui";
 import type {
   LegendaryInstallResult,
@@ -665,10 +666,7 @@ export function PackagesPage({
           </div>
 
           {retroLoading && !retroCatalog ? (
-            <div className="mch-loading-state" role="status" aria-live="polite">
-              <span className="mch-spinner" aria-hidden="true" />
-              <span>{t("packages.retroCoresLoading")}</span>
-            </div>
+            <LoadingState label={t("packages.retroCoresLoading")} />
           ) : filteredRetroCores.length === 0 ? (
             <p className="mc-caption">{t("common.nothingFound")}</p>
           ) : (
@@ -763,10 +761,7 @@ export function PackagesPage({
         }
       >
         {loadingProton ? (
-          <div className="mch-loading-state" role="status" aria-live="polite">
-            <span className="mch-spinner" aria-hidden="true" />
-            <span>{t("common.loading")}</span>
-          </div>
+          <LoadingState label={t("common.loading")} />
         ) : protonModalSource && protonReleases[protonModalSource.id]?.length ? (
           <div className="mch-list">
             {protonReleases[protonModalSource.id].map((rel) => (

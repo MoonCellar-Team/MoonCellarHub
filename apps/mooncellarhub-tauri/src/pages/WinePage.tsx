@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
-import { Box, Button, Input, SectionTitle, Segmented, StatusBadge } from "../mooncellar-ui";
+import {
+  Box,
+  Button,
+  Input,
+  SectionTitle,
+  Segmented,
+  StatusBadge,
+  SubTabs,
+} from "../mooncellar-ui";
 import type { PrefixLists, UmuStatus } from "../types";
 
 const QUICK_UMU_COMMANDS = ["winecfg", "regedit", "taskmgr", "explorer", "wineserver -k"];

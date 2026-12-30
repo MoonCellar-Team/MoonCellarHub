@@ -1,17 +1,18 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { ImportModal } from "../components/ImportModal";
 import { SteamExportModal } from "../components/SteamExportModal";
-import { SubTabs } from "../components/SubTabs";
 import { useI18n } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
   Icon,
+  IconButton,
   Input,
   Modal,
   Segmented,
   StatusBadge,
+  SubTabs,
   ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
@@ -69,84 +70,6 @@ function formatPlaytime(
     return t("launchers.playtimeSeconds", { seconds: safe });
   }
   return t("launchers.playtimeMinutes", { minutes: 0 });
-}
-
-function ActionGlyph({
-  kind,
-  size = 15,
-}: {
-  kind: "play" | "stop" | "edit" | "export" | "delete" | "mooncellar";
-  size?: number;
-}) {
-  if (kind === "play") {
-    return <Icon name="play" size={size} />;
-  }
-  if (kind === "stop") {
-    return <Icon name="stop" size={size} />;
-  }
-  const path =
-    kind === "edit"
-      ? "M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
-      : kind === "export"
-        ? "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"
-        : kind === "mooncellar"
-          ? "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"
-        : "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6";
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={path} />
-    </svg>
-  );
-}
-
-function IconActionButton({
-  icon,
-  label,
-  tone = "default",
-  active = false,
-  disabled,
-  onClick,
-}: {
-  icon: "play" | "stop" | "edit" | "export" | "delete" | "mooncellar";
-  label: string;
-  tone?: "default" | "accent" | "danger";
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  const cls = [
-    "mc-btn",
-    tone !== "default" ? `mc-btn--${tone}` : "",
-    "mch-icon-btn",
-    active ? "mch-icon-btn--active" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <button
-      type="button"
-      data-mc-focusable=""
-      className={cls}
-      title={label}
-      aria-label={label}
-      aria-expanded={active || undefined}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <ActionGlyph kind={icon} size={15} />
-    </button>
-  );
 }
 
 const ZOOM_STORAGE_KEY = "mooncellarhub.launchers.zoom";
@@ -491,42 +414,43 @@ export function LaunchersPage({
     return (
     <>
       {running ? (
-        <IconActionButton
+        <IconButton
           key="stop"
           icon="stop"
-          tone="danger"
+          kind="danger"
           label={running.stopping ? t("launchers.stoppingHint") : t("launchers.stop")}
           onClick={() => onStop(launcher.name)}
         />
       ) : (
-        <IconActionButton
+        <IconButton
           key="play"
           icon="play"
-          tone="accent"
+          kind="accent"
           label={t("launchers.run")}
           disabled={busy}
           onClick={() => onRun(launcher.name)}
         />
       )}
-      <IconActionButton
+      <IconButton
         icon="edit"
         label={t("launchers.edit")}
         disabled={busy}
         onClick={() => onEdit(launcher)}
       />
       {launcher.info.mooncellarSlug && (
-        <IconActionButton
-          icon="mooncellar"
+        <IconButton
+          icon="check-square"
           label={t("launchers.logPlaythrough")}
           disabled={busy}
           onClick={() => openMooncellarPlaythrough(launcher, running)}
         />
       )}
       <div className="mch-popover-anchor mch-export-popover-anchor">
-        <IconActionButton
+        <IconButton
           icon="export"
           label={t("launchers.build")}
           active={exportOpen}
+          ariaExpanded={exportOpen || undefined}
           disabled={busy}
           onClick={() => {
             setOpenMenu(null);
@@ -600,9 +524,9 @@ export function LaunchersPage({
           </div>
         )}
       </div>
-      <IconActionButton
-        icon="delete"
-        tone="danger"
+      <IconButton
+        icon="trash"
+        kind="danger"
         label={t("common.delete")}
         disabled={busy}
         onClick={() => {
@@ -762,29 +686,14 @@ export function LaunchersPage({
           />
         )}
 
-        <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: 10 }}>
+        <div className="mch-launchers-bar">
           <span className="mc-caption">
             {t("launchers.countLabel", { count: filtered.length })}
           </span>
-          <div className="mc-row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="mch-launchers-bar__controls">
             {viewMode !== "list" && (
               <div className="mch-zoom-control" title={t("launchers.zoom")}>
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  width={14}
-                  height={14}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  style={{ opacity: 0.7 }}
-                >
-                  <circle cx="11" cy="11" r="7" />
-                  <path d="m20 20-3.5-3.5M11 8v6M8 11h6" />
-                </svg>
+                <Icon name="zoom-in" size={14} className="mch-zoom-icon" />
                 <input
                   type="range"
                   className="mch-zoom-slider"
@@ -941,7 +850,7 @@ export function LaunchersPage({
                       </div>
                     </div>
                   </div>
-                  <div className="mch-banner-card__footer">
+                  <div className="mch-banner-card__footer mch-card-actions">
                     {renderLauncherActions(launcher, running)}
                   </div>
                 </div>
