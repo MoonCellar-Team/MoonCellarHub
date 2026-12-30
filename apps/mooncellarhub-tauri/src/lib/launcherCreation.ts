@@ -171,7 +171,7 @@ export function buildLauncherDraft(
           id: input.legendaryId || undefined,
           runnerType,
           runner,
-          category: input.category ?? "Games",
+          category: input.category ?? "Game",
           ...mcInfo,
         },
         settings: [],
@@ -208,7 +208,7 @@ export function buildLauncherDraft(
           workingDir: emu ? undefined : installDir || parentDirOf(initialExec) || undefined,
           executable: emu ? emuBin : undefined,
           rom: emu ? initialExec : undefined,
-          category: input?.category ?? "Games",
+          category: input?.category ?? "Game",
           ...mcInfo,
         },
         settings: [],
@@ -231,7 +231,7 @@ export function buildLauncherDraft(
         type: fallbackType,
         runner: defaultRunnerFor(fallbackType, defaultLauncherExecutables),
         workingDir: installDir,
-        category: input?.category ?? (installDir ? "Games" : "Game"),
+        category: input?.category ?? "Game",
         ...mcInfo,
       },
       settings: [],
@@ -254,7 +254,7 @@ export function inputFromMoonCellarGame(
   return {
     name: game.name,
     installDir: installDir || undefined,
-    category: "Games",
+    category: "Game",
     hint: `${game.name} ${platforms} ${installDir ?? ""}`.trim(),
     cover: game.cover ?? null,
     mooncellar: {
@@ -274,7 +274,7 @@ export function inputFromDownloadTask(task: DownloadTask): LauncherCreationInput
       type: "legendary",
       legendaryId: task.gameId ?? task.gameSlug ?? undefined,
       installDir: task.installDir || undefined,
-      category: "Games",
+      category: "Game",
       cover: task.gameCover ?? null,
     };
   }
@@ -283,7 +283,7 @@ export function inputFromDownloadTask(task: DownloadTask): LauncherCreationInput
     name: task.gameName,
     installDir: task.installDir || undefined,
     initialExec: task.executables[0] || undefined,
-    category: "Games",
+    category: "Game",
     hint: `${task.gameName} ${task.releaseTitle} ${task.installDir}`.trim(),
     cover: task.gameCover ?? null,
     mooncellar:
@@ -304,7 +304,7 @@ export function inputFromLegendaryGame(game: LegendGame): LauncherCreationInput 
     name: game.appTitle,
     type: "legendary",
     legendaryId: game.appName,
-    category: "Games",
+    category: "Game",
     cover: game.posterUrl ?? game.bannerUrl ?? null,
   };
 }

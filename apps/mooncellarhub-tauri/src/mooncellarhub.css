@@ -115,6 +115,28 @@
   min-width: 220px;
 }
 
+.mch-inline-field-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--gap-x2);
+  width: 100%;
+  min-width: 0;
+}
+
+.mch-inline-field-row > .mc-select,
+.mch-inline-field-row > .mc-dropdown,
+.mch-inline-field-row > .mc-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.mch-inline-field-row > .mc-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .mch-auth-step {
   display: flex;
   flex-direction: column;
@@ -920,12 +942,6 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform var(--duration-base) var(--easing-out);
-}
-
-.mch-poster-card:hover .mch-poster-card__art > img,
-.mch-poster-card:focus-within .mch-poster-card__art > img {
-  transform: scale(1.03);
 }
 
 .mch-poster-card__fallback {
@@ -1268,11 +1284,6 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform var(--duration-base) var(--easing-out);
-}
-
-.mch-banner-card:hover .mch-banner-card__media > img {
-  transform: scale(1.03);
 }
 
 .mch-banner-card__fallback {
@@ -1396,11 +1407,6 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform var(--duration-base) var(--easing-out);
-}
-
-.mch-mc-card:hover .mch-mc-card__cover img {
-  transform: scale(1.03);
 }
 
 .mch-mc-card__scrim {
@@ -1834,6 +1840,36 @@
 .mc-modal:has(.mch-mc-detail) {
   width: min(1080px, calc(100vw - 48px));
   max-width: 1080px;
+  height: min(82vh, 720px);
+}
+
+/* Keep GameDetailModal single-scroll: only the inner results pane scrolls, never the outer modal */
+.mc-modal:has(.mch-mc-detail) > .mc-modal__scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+.mc-modal:has(.mch-mc-detail) > .mc-modal__scroll > .mc-scrollbar__rail {
+  display: none;
+}
+
+.mc-modal:has(.mch-mc-detail) > .mc-modal__scroll > .mc-scrollbar__content {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mc-modal:has(.mch-mc-detail) .mc-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mc-modal:has(.mch-mc-detail) .mc-modal__body > .mch-mc-detail {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .mch-mc-detail {
@@ -1930,8 +1966,8 @@
   display: grid;
   grid-template-columns: 185px minmax(0, 1fr);
   gap: 12px;
-  min-height: 380px;
-  max-height: min(58vh, 520px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .mch-mc-source-rail {

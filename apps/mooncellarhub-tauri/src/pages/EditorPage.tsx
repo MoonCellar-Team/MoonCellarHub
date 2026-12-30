@@ -194,7 +194,6 @@ export function EditorPage({
     );
   }, [draft]);
 
-  const typeIdx = Math.max(0, TYPES.indexOf(draft.info.type));
   const prefixKind =
     draft.info.type === "proton" ||
     draft.info.type === "umu" ||
@@ -234,7 +233,9 @@ export function EditorPage({
     ? selectedPrefix.name
     : normalizedPrefix
       ? normalizedPrefix.split("/").filter(Boolean).pop() || normalizedPrefix
-      : t("editor.prefixEmptyLabel");
+      : previousName
+        ? t("editor.prefixEmptyLabel")
+        : t("editor.prefixAutoCreateLabel");
 
   const filteredPrefixes = useMemo(() => {
     const q = prefixFilter.trim().toLowerCase();
@@ -824,7 +825,7 @@ export function EditorPage({
                 <div className="mch-field-col">
                   <span className="mch-field-label">{t("editor.categoryLabel")}</span>
                   {creatingCategory ? (
-                    <div className="mc-row">
+                    <div className="mch-inline-field-row">
                       <Input
                         value={draft.info.category ?? ""}
                         placeholder={t("editor.categoryNewPlaceholder")}
@@ -840,7 +841,7 @@ export function EditorPage({
                       </Button>
                     </div>
                   ) : (
-                    <div className="mc-row">
+                    <div className="mch-inline-field-row">
                       <Select
                         value={(draft.info.category ?? "").trim()}
                         options={categoryOptions}
@@ -863,12 +864,17 @@ export function EditorPage({
 
             <Box>
         <SectionTitle>{t("editor.launchTypeSection")}</SectionTitle>
-        <Segmented
-          items={TYPES}
-          current={typeIdx}
-          onChange={(idx) => {
+        <Select
+          value={draft.info.type}
+          options={TYPES.map((item) => ({ value: item, label: item }))}
+          placeholder={t("editor.launchTypeSection")}
+          searchPlaceholder={t("common.search")}
+          resetLabel={t("common.reset")}
+          emptyLabel={t("common.nothingFound")}
+          onChange={(val) => {
+            const nextType = TYPES.find((item) => item === val);
+            if (!nextType) return;
             const prevType = draft.info.type;
-            const nextType = TYPES[idx];
             const nextInfo = { ...draft.info, type: nextType };
             if (isEmulatorType(nextType)) {
               const curExec = (draft.info.executable ?? "").trim();

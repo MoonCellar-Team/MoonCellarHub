@@ -465,10 +465,102 @@ fn preview_steam_options(selected: Vec<LauncherSetting>) -> Result<String, Strin
     Ok(command::steam_launch_options(&selected, &paths))
 }
 
+fn prefix_kind_for_launcher(info: &mooncellarhub_core::model::LauncherInfo) -> Option<&'static str> {
+    match info.kind.as_str() {
+        "wine" => Some("wine"),
+        "proton" => Some("proton"),
+        "umu" => {
+            if info.runtime.as_deref() == Some("umu-sniper") {
+                None
+            } else {
+                Some("umu")
+            }
+        }
+        "legendary" => match info.runner_type.as_deref().unwrap_or("umu") {
+            "wine" => Some("wine"),
+            "proton" => Some("proton"),
+            "umu" => Some("umu"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn slugify_prefix_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut last_dash = true;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "game".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn ensure_dedicated_prefix_for_new_launcher(
+    paths: &HubPaths,
+    launcher: &mut Launcher,
+) -> Result<Option<String>, String> {
+    let Some(kind) = prefix_kind_for_launcher(&launcher.info) else {
+        return Ok(None);
+    };
+    if launcher
+        .info
+        .prefix
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Ok(None);
+    }
+
+    let base_dir = paths.prefixes_dir();
+    std::fs::create_dir_all(&base_dir)
+        .map_err(|e| format!("Failed to create prefixes directory: {e}"))?;
+
+    let mut lists = store::load_prefixes(paths).unwrap_or_default();
+    let existing_paths: std::collections::HashSet<String> = lists
+        .wine
+        .iter()
+        .chain(lists.proton.iter())
+        .map(|item| item.path.trim_end_matches('/').to_string())
+        .collect();
+
+    let base_slug = slugify_prefix_name(&launcher.name);
+    let mut chosen = base_dir.join(&base_slug);
+    let mut suffix = 2usize;
+    loop {
+        let candidate_str = chosen.to_string_lossy().trim_end_matches('/').to_string();
+        if !chosen.exists() && !existing_paths.contains(&candidate_str) {
+            break;
+        }
+        chosen = base_dir.join(format!("{base_slug}-{suffix}"));
+        suffix += 1;
+    }
+
+    std::fs::create_dir_all(&chosen)
+        .map_err(|e| format!("Failed to create prefix directory '{}': {e}", chosen.display()))?;
+
+    let prefix_path = chosen.to_string_lossy().into_owned();
+    launcher.info.prefix = Some(prefix_path.clone());
+    list_push(&mut lists, kind, &launcher.name, &prefix_path);
+    store::save_prefixes(paths, &lists).map_err(|e| e.to_string())?;
+    Ok(Some(prefix_path))
+}
+
 #[tauri::command]
 async fn save_launcher(
     app: AppHandle,
-    launcher: Launcher,
+    mut launcher: Launcher,
     previous_name: Option<String>,
 ) -> Result<String, String> {
     let rename_info = previous_name
@@ -478,6 +570,10 @@ async fn save_launcher(
     let message = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let is_new = previous_name.is_none() && !launchers.iter().any(|l| l.name == launcher.name);
+        if is_new {
+            let _ = ensure_dedicated_prefix_for_new_launcher(&paths, &mut launcher)?;
+        }
         launchers
             .retain(|l| Some(&l.name) != previous_name.as_ref() && l.name != launcher.name);
         let name = launcher.name.clone();

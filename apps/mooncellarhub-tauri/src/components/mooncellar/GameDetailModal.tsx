@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { formatPlatformShort } from "../../lib/platforms";
@@ -84,6 +84,11 @@ export function GameDetailModal({
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const gameRef = useRef(game);
+  gameRef.current = game;
+  const gameId = game?.id ?? null;
 
   const liveSources = useMemo(
     () =>
@@ -120,7 +125,8 @@ export function GameDetailModal({
     setActiveTaskId(null);
     setReleases([]);
 
-    if (!game) {
+    const currentGame = gameRef.current;
+    if (!gameId || !currentGame) {
       setMatchingLoading(false);
       return;
     }
@@ -129,7 +135,7 @@ export function GameDetailModal({
     setMatchingLoading(true);
     void invokeOrFallback<MatchedRelease[]>(
       "mooncellar_match_releases",
-      { game },
+      { game: currentGame },
       () => [],
     )
       .then((matched) => {
@@ -137,7 +143,7 @@ export function GameDetailModal({
       })
       .catch((err) => {
         if (!cancelled) {
-          onNotify("MoonCellar", String(err));
+          onNotifyRef.current("MoonCellar", String(err));
           setReleases([]);
         }
       })
@@ -148,7 +154,7 @@ export function GameDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [game, onNotify]);
+  }, [gameId]);
 
   const currentTask = useMemo(() => {
     if (!game) return null;

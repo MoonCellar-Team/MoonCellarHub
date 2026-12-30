@@ -166,7 +166,7 @@ pub fn winetricks_command(
     }
 }
 
-fn resolve_proton_executable(runner: &str) -> String {
+pub fn resolve_proton_executable(runner: &str) -> String {
     let p = Path::new(runner);
     if p.is_dir() {
         let candidate = p.join("proton");

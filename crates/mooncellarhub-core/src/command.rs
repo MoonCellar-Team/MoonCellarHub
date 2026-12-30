@@ -85,8 +85,17 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "proton" => {
             let exec = opt(&info.exec);
-            let runner =
-                resolve_with_default(&info.runner, app_cfg.default_executable_for("proton"));
+            let runner = crate::wine::resolve_proton_executable(&resolve_with_default(
+                &info.runner,
+                app_cfg.default_executable_for("proton"),
+            ));
+            let prefix = info
+                .prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
             let wd = effective_working_dir(info, &exec);
             if !wd.is_empty() {
                 complete.push(format!("cd \"{}\";", wd));
@@ -95,7 +104,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 "STEAM_COMPAT_CLIENT_INSTALL_PATH=\"{}\"",
                 steam_path
             ));
-            complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", opt(&info.prefix)));
+            complete.push(format!("STEAM_COMPAT_DATA_PATH=\"{}\"", prefix));
             complete.extend(pre.clone());
             complete.push(format!("\"{}\" run \"{}\"", runner, exec));
             complete.extend(mid.clone());
@@ -251,8 +260,10 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     umu_bin, id
                 ));
             } else {
-                let runner =
-                    resolve_with_default(&info.runner, app_cfg.default_executable_for("proton"));
+                let runner = crate::wine::resolve_proton_executable(&resolve_with_default(
+                    &info.runner,
+                    app_cfg.default_executable_for("proton"),
+                ));
                 let prefix = trimmed_prefix
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
@@ -604,6 +615,29 @@ mod tests {
         let cmd = build(&l, &paths());
         assert!(cmd.contains("STEAM_COMPAT_DATA_PATH=\"/prefixes/game\""));
         assert!(cmd.contains("\"/usr/bin/wine\" run \"/games/Game/Game.exe\""));
+    }
+
+    #[test]
+    fn proton_command_resolves_proton_directory_to_binary() {
+        let proton_dir = std::env::temp_dir().join(format!(
+            "mch-test-proton-dir-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&proton_dir).unwrap();
+        let proton_bin = proton_dir.join("proton");
+        std::fs::write(&proton_bin, b"#!/bin/sh\n").unwrap();
+
+        let mut l = launcher("proton");
+        l.info.runner = Some(proton_dir.to_string_lossy().into_owned());
+        let cmd = build(&l, &paths());
+        let _ = std::fs::remove_dir_all(&proton_dir);
+        assert!(
+            cmd.contains(&format!(
+                "\"{}\" run \"/games/Game/Game.exe\"",
+                proton_bin.display()
+            )),
+            "expected resolved proton binary in command, got: {cmd}"
+        );
     }
 
     #[test]
