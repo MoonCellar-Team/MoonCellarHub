@@ -730,6 +730,7 @@ export function App() {
           dataDir={state.dataDir}
           gpu={state.system.gpu}
           tray={tray}
+          steamAccounts={state.steamAccounts}
           isTauri={isTauriRuntime()}
           mooncellarConfig={mooncellarConfig}
           defaultLauncherExecutables={state.defaultLauncherExecutables}

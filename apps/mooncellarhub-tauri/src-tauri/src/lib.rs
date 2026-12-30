@@ -1924,6 +1924,38 @@ async fn remove_launcher_from_steam(
 }
 
 #[tauri::command]
+fn steam_self_status() -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
+    let paths = paths_or_err()?;
+    Ok(steam_shortcuts::check_self_in_steam(&paths))
+}
+
+#[tauri::command]
+async fn add_self_to_steam(
+    app: AppHandle,
+    account_id: Option<String>,
+) -> Result<steam_shortcuts::AddToSteamResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        steam_shortcuts::add_self_to_steam(&paths, account_id.as_deref(), &reporter)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn remove_self_from_steam(account_id: Option<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        steam_shortcuts::remove_self_from_steam(&paths, account_id.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn add_all_launchers_to_steam(
     app: AppHandle,
     options: steam_shortcuts::AddAllToSteamOptions,
@@ -2717,9 +2749,12 @@ pub fn run() {
             remove_launcher_artwork,
             steam_accounts,
             steam_shortcut_status,
+            steam_self_status,
             add_launcher_to_steam,
             add_all_launchers_to_steam,
             remove_launcher_from_steam,
+            add_self_to_steam,
+            remove_self_from_steam,
             remove_launcher_export,
             preview_command,
             save_launcher,

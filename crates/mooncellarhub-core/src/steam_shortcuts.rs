@@ -17,6 +17,13 @@ use std::path::{Path, PathBuf};
 
 const STEAM_ID64_BASE: u64 = 76561197960265728;
 const GRID_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "ico"];
+const SELF_APP_NAME: &str = "MoonCellarHub";
+
+const BRAND_POSTER_PNG: &[u8] = include_bytes!("../../../assets/steam-grid/poster.png");
+const BRAND_BANNER_PNG: &[u8] = include_bytes!("../../../assets/steam-grid/banner.png");
+const BRAND_HERO_PNG: &[u8] = include_bytes!("../../../assets/steam-grid/hero.png");
+const BRAND_LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo-full.png");
+const BRAND_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon.png");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1141,6 +1148,290 @@ pub fn remove_launcher_from_all_steam(paths: &HubPaths, launcher: &Launcher) -> 
     Ok(removed_any)
 }
 
+/// Resolves the executable path to register in Steam for MoonCellarHub itself.
+/// Prefers `$APPIMAGE` when running inside an AppImage bundle so the shortcut
+/// points to the persistent `.AppImage` file rather than the ephemeral `/tmp/.mount_*` path.
+pub fn resolve_self_executable() -> Result<PathBuf> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let p = PathBuf::from(appimage);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    std::env::current_exe().context("cannot determine MoonCellarHub executable path")
+}
+
+fn entry_matches_self(entry: &[(String, VdfValue)], exe_path: Option<&Path>) -> bool {
+    if let Some(name) = map_get_str(entry, "AppName") {
+        if name.eq_ignore_ascii_case(SELF_APP_NAME) {
+            return true;
+        }
+    }
+    if let Some(p) = exe_path {
+        let exe_str = p.to_string_lossy();
+        if let Some(exe) = map_get_str(entry, "Exe") {
+            if unquote(exe) == exe_str.as_ref() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn install_self_brand_artwork(grid_dir: &Path, app_id: u32) -> Result<(Vec<ArtworkKind>, PathBuf)> {
+    fs::create_dir_all(grid_dir)
+        .with_context(|| format!("cannot create {}", grid_dir.display()))?;
+    let slots: [(ArtworkKind, &[u8]); 5] = [
+        (ArtworkKind::Poster, BRAND_POSTER_PNG),
+        (ArtworkKind::Banner, BRAND_BANNER_PNG),
+        (ArtworkKind::Hero, BRAND_HERO_PNG),
+        (ArtworkKind::Logo, BRAND_LOGO_PNG),
+        (ArtworkKind::Icon, BRAND_ICON_PNG),
+    ];
+    let mut installed = Vec::with_capacity(slots.len());
+    let mut icon_dest = PathBuf::new();
+    for (kind, bytes) in slots {
+        remove_grid_slot(grid_dir, app_id, kind);
+        let stem = grid_filename_stem(app_id, kind);
+        let dest = grid_dir.join(format!("{}.png", stem));
+        fs::write(&dest, bytes).with_context(|| format!("cannot write {}", dest.display()))?;
+        if kind == ArtworkKind::Icon {
+            icon_dest = dest;
+        }
+        installed.push(kind);
+    }
+    Ok((installed, icon_dest))
+}
+
+fn build_self_shortcut_entry(
+    app_id: u32,
+    exe: &str,
+    start_dir: &str,
+    icon_path: &str,
+    existing: Option<&[(String, VdfValue)]>,
+) -> Vec<(String, VdfValue)> {
+    let mut map = existing.map(|e| e.to_vec()).unwrap_or_default();
+    let last_play = existing
+        .and_then(|e| map_get_i32(e, "LastPlayTime"))
+        .unwrap_or(0);
+
+    map_set(&mut map, "appid", VdfValue::Int32(app_id as i32));
+    map_set(&mut map, "AppName", VdfValue::String(SELF_APP_NAME.to_string()));
+    map_set(&mut map, "Exe", VdfValue::String(exe.to_string()));
+    map_set(&mut map, "StartDir", VdfValue::String(start_dir.to_string()));
+    map_set(&mut map, "icon", VdfValue::String(icon_path.to_string()));
+    if map_get_str(&map, "ShortcutPath").is_none() {
+        map_set(&mut map, "ShortcutPath", VdfValue::String(String::new()));
+    }
+    if map_get_str(&map, "LaunchOptions").is_none() {
+        map_set(&mut map, "LaunchOptions", VdfValue::String(String::new()));
+    }
+    if map_get_i32(&map, "IsHidden").is_none() {
+        map_set(&mut map, "IsHidden", VdfValue::Int32(0));
+    }
+    if map_get_i32(&map, "AllowDesktopConfig").is_none() {
+        map_set(&mut map, "AllowDesktopConfig", VdfValue::Int32(1));
+    }
+    if map_get_i32(&map, "AllowOverlay").is_none() {
+        map_set(&mut map, "AllowOverlay", VdfValue::Int32(1));
+    }
+    if map_get_i32(&map, "OpenVR").is_none() {
+        map_set(&mut map, "OpenVR", VdfValue::Int32(0));
+    }
+    if map_get_i32(&map, "Devkit").is_none() {
+        map_set(&mut map, "Devkit", VdfValue::Int32(0));
+    }
+    if map_get_str(&map, "DevkitGameID").is_none() {
+        map_set(&mut map, "DevkitGameID", VdfValue::String(String::new()));
+    }
+    if map_get_i32(&map, "DevkitOverrideAppID").is_none() {
+        map_set(&mut map, "DevkitOverrideAppID", VdfValue::Int32(0));
+    }
+    map_set(&mut map, "LastPlayTime", VdfValue::Int32(last_play));
+    if map_get_str(&map, "FlatpakAppID").is_none() {
+        map_set(&mut map, "FlatpakAppID", VdfValue::String(String::new()));
+    }
+    if !map.iter().any(|(k, _)| k.eq_ignore_ascii_case("tags")) {
+        map_set(&mut map, "tags", VdfValue::Map(Vec::new()));
+    }
+    map
+}
+
+/// Checks which Steam accounts currently contain a Non-Steam shortcut for MoonCellarHub itself.
+pub fn check_self_in_steam(paths: &HubPaths) -> Vec<SteamShortcutStatus> {
+    let self_exe = resolve_self_executable().ok();
+    let mut out = Vec::new();
+    for acc in list_steam_accounts(paths) {
+        let vdf_path = acc.shortcuts_vdf_path();
+        let Ok(root) = load_shortcuts_entries(&vdf_path) else {
+            continue;
+        };
+        let shortcuts = root
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
+            .and_then(|(_, v)| match v {
+                VdfValue::Map(m) => Some(m),
+                _ => None,
+            });
+        let found_app_id = shortcuts.and_then(|list| {
+            list.iter().find_map(|(_, entry)| match entry {
+                VdfValue::Map(fields) if entry_matches_self(fields, self_exe.as_deref()) => {
+                    let existing_id = map_get_i32(fields, "appid").map(|n| n as u32).unwrap_or(0);
+                    let app_id = if existing_id != 0 {
+                        existing_id
+                    } else {
+                        let exe = map_get_str(fields, "Exe").unwrap_or_default();
+                        shortcut_app_id(exe, SELF_APP_NAME)
+                    };
+                    Some(app_id)
+                }
+                _ => None,
+            })
+        });
+        out.push(SteamShortcutStatus {
+            account_id: acc.id,
+            app_id: found_app_id.unwrap_or(0),
+            present: found_app_id.is_some(),
+        });
+    }
+    out
+}
+
+/// Adds or updates MoonCellarHub itself as a Non-Steam game in Steam with official
+/// brand artworks (`poster`, `banner`, `hero`, `logo`, `icon`).
+pub fn add_self_to_steam(
+    paths: &HubPaths,
+    account_id: Option<&str>,
+    reporter: &dyn Reporter,
+) -> Result<AddToSteamResult> {
+    let exe_path = resolve_self_executable()?;
+    add_self_to_steam_with_exe(paths, &exe_path, account_id, reporter)
+}
+
+/// Same as [`add_self_to_steam`], using an explicit executable path.
+pub fn add_self_to_steam_with_exe(
+    paths: &HubPaths,
+    exe_path: &Path,
+    account_id: Option<&str>,
+    reporter: &dyn Reporter,
+) -> Result<AddToSteamResult> {
+    let account = resolve_account(paths, account_id)?;
+    let exe = format!("\"{}\"", exe_path.display());
+    let start_dir_path = exe_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| paths.root().to_path_buf());
+    let start_dir = format!("\"{}\"", start_dir_path.display());
+
+    reporter.progress(0.25, "Reading Steam shortcuts.vdf");
+    let vdf_path = account.shortcuts_vdf_path();
+    let mut root = load_shortcuts_entries(&vdf_path)?;
+    let shortcuts = shortcuts_map_mut(&mut root);
+
+    let existing_pos = shortcuts.iter().position(|(_, val)| match val {
+        VdfValue::Map(fields) => entry_matches_self(fields, Some(exe_path)),
+        _ => false,
+    });
+
+    let (app_id, existing_fields, updated_existing) = if let Some(pos) = existing_pos {
+        let fields = match &shortcuts[pos].1 {
+            VdfValue::Map(fields) => fields.clone(),
+            _ => Vec::new(),
+        };
+        let prev_id = map_get_i32(&fields, "appid")
+            .map(|n| n as u32)
+            .filter(|&id| id != 0)
+            .unwrap_or_else(|| shortcut_app_id(&exe, SELF_APP_NAME));
+        (prev_id, Some(fields), true)
+    } else {
+        (shortcut_app_id(&exe, SELF_APP_NAME), None, false)
+    };
+
+    reporter.progress(0.55, "Installing MoonCellarHub brand artworks");
+    let (installed_artworks, icon_dest) = install_self_brand_artwork(&account.grid_dir(), app_id)?;
+    let icon_path = icon_dest.to_string_lossy().into_owned();
+
+    reporter.progress(0.85, "Updating Steam shortcuts.vdf");
+    let entry = build_self_shortcut_entry(
+        app_id,
+        &exe,
+        &start_dir,
+        &icon_path,
+        existing_fields.as_deref(),
+    );
+    if let Some(pos) = existing_pos {
+        shortcuts[pos].1 = VdfValue::Map(entry);
+    } else {
+        let next_idx = shortcuts.len().to_string();
+        shortcuts.push((next_idx, VdfValue::Map(entry)));
+    }
+
+    save_shortcuts_entries(&vdf_path, &root)?;
+    reporter.log(&format!(
+        "{} Steam shortcut '{}' (AppID {}) in {}",
+        if updated_existing { "updated" } else { "added" },
+        SELF_APP_NAME,
+        app_id,
+        vdf_path.display()
+    ));
+    reporter.progress(1.0, "Added MoonCellarHub to Steam");
+
+    Ok(AddToSteamResult {
+        account_id: account.id.clone(),
+        account_label: account.display_label(),
+        app_id,
+        updated_existing,
+        sgdb_game_id: None,
+        installed_artworks,
+        downloaded_artworks: Vec::new(),
+    })
+}
+
+/// Removes MoonCellarHub's own shortcut from Steam's `shortcuts.vdf` and deletes its grid artwork.
+pub fn remove_self_from_steam(paths: &HubPaths, account_id: Option<&str>) -> Result<bool> {
+    let account = resolve_account(paths, account_id)?;
+    let vdf_path = account.shortcuts_vdf_path();
+    if !vdf_path.is_file() {
+        return Ok(false);
+    }
+    let self_exe = resolve_self_executable().ok();
+    let mut root = load_shortcuts_entries(&vdf_path)?;
+    let shortcuts = shortcuts_map_mut(&mut root);
+
+    let Some(pos) = shortcuts.iter().position(|(_, val)| match val {
+        VdfValue::Map(fields) => entry_matches_self(fields, self_exe.as_deref()),
+        _ => false,
+    }) else {
+        return Ok(false);
+    };
+
+    let removed_app_id = match &shortcuts[pos].1 {
+        VdfValue::Map(fields) => map_get_i32(fields, "appid")
+            .map(|n| n as u32)
+            .filter(|&id| id != 0)
+            .unwrap_or_else(|| {
+                let exe = map_get_str(fields, "Exe").unwrap_or_default();
+                shortcut_app_id(exe, SELF_APP_NAME)
+            }),
+        _ => 0,
+    };
+
+    shortcuts.remove(pos);
+    for (idx, (key, _)) in shortcuts.iter_mut().enumerate() {
+        *key = idx.to_string();
+    }
+    save_shortcuts_entries(&vdf_path, &root)?;
+
+    if removed_app_id != 0 {
+        let grid_dir = account.grid_dir();
+        for kind in ArtworkKind::ALL {
+            remove_grid_slot(&grid_dir, removed_app_id, kind);
+        }
+    }
+
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1370,6 +1661,52 @@ mod tests {
         let in_steam_after = list_launchers_in_steam(&paths, &launchers);
         assert!(!in_steam_after.contains("Celeste"));
         assert!(in_steam_after.contains("Hades"));
+
+        let _ = fs::remove_dir_all(paths.root());
+    }
+
+    #[test]
+    fn add_update_and_remove_self_in_steam_with_brand_artworks() {
+        let paths = temp_hub("self");
+        let acc_dir = paths.root().join("steam/userdata/987654");
+        fs::create_dir_all(acc_dir.join("config")).unwrap();
+
+        let fake_exe = paths.root().join("MoonCellarHub.AppImage");
+        fs::write(&fake_exe, b"fake-appimage").unwrap();
+
+        let res = add_self_to_steam_with_exe(&paths, &fake_exe, Some("987654"), &SilentReporter)
+            .unwrap();
+        assert!(!res.updated_existing);
+        assert_eq!(res.account_id, "987654");
+        assert_eq!(res.installed_artworks.len(), 5);
+
+        let grid = acc_dir.join("config/grid");
+        for kind in ArtworkKind::ALL {
+            let p = grid.join(format!("{}.png", grid_filename_stem(res.app_id, kind)));
+            assert!(p.is_file(), "missing brand artwork {}", p.display());
+            let data = fs::read(&p).unwrap();
+            assert!(data.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+
+        let status = check_self_in_steam(&paths);
+        assert_eq!(status.len(), 1);
+        assert!(status[0].present);
+        assert_eq!(status[0].app_id, res.app_id);
+
+        // Updating in place preserves AppID and does not duplicate
+        let res2 = add_self_to_steam_with_exe(&paths, &fake_exe, Some("987654"), &SilentReporter)
+            .unwrap();
+        assert!(res2.updated_existing);
+        assert_eq!(res2.app_id, res.app_id);
+
+        // Removing cleans up shortcut and all 5 brand grid files
+        assert!(remove_self_from_steam(&paths, Some("987654")).unwrap());
+        let status_after = check_self_in_steam(&paths);
+        assert!(!status_after[0].present);
+        for kind in ArtworkKind::ALL {
+            let p = grid.join(format!("{}.png", grid_filename_stem(res.app_id, kind)));
+            assert!(!p.exists(), "brand artwork not cleaned up: {}", p.display());
+        }
 
         let _ = fs::remove_dir_all(paths.root());
     }

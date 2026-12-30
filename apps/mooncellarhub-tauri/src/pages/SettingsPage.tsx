@@ -19,6 +19,7 @@ import {
   ToggleSwitch,
 } from "../mooncellar-ui";
 import type {
+  AddToSteamResult,
   BrowserCookieImportResult,
   CompatTool,
   DeviceCodeResponse,
@@ -31,6 +32,8 @@ import type {
   SiteAuthStore,
   SiteAuthTestResult,
   SourceKind,
+  SteamAccount,
+  SteamShortcutStatus,
   TorrentHandler,
   TrayStatus,
 } from "../types";
@@ -54,6 +57,7 @@ export function SettingsPage({
   dataDir,
   gpu,
   tray,
+  steamAccounts,
   isTauri,
   mooncellarConfig,
   defaultLauncherExecutables,
@@ -73,6 +77,7 @@ export function SettingsPage({
   dataDir: string;
   gpu: string;
   tray: TrayStatus;
+  steamAccounts: SteamAccount[];
   isTauri: boolean;
   mooncellarConfig: MoonCellarConfig;
   defaultLauncherExecutables: Record<string, string>;
@@ -93,6 +98,100 @@ export function SettingsPage({
   const { t } = useI18n();
   const exitOnClose = !tray.closeToTray;
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [steamAccountId, setSteamAccountId] = useState(() => steamAccounts[0]?.id ?? "");
+  const [steamSelfStatus, setSteamSelfStatus] = useState<SteamShortcutStatus[]>([]);
+  const [steamSelfBusy, setSteamSelfBusy] = useState(false);
+
+  useEffect(() => {
+    if (!steamAccountId && steamAccounts.length > 0) {
+      setSteamAccountId(steamAccounts[0].id);
+    }
+  }, [steamAccountId, steamAccounts]);
+
+  useEffect(() => {
+    if (!isTauri || steamAccounts.length === 0) {
+      setSteamSelfStatus([]);
+      return;
+    }
+    let cancelled = false;
+    void invokeOrFallback<SteamShortcutStatus[]>("steam_self_status", undefined, () => [])
+      .then((list) => {
+        if (!cancelled) setSteamSelfStatus(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isTauri, steamAccounts]);
+
+  const selectedSteamAccountId = steamAccountId || steamAccounts[0]?.id || "";
+  const steamSelfPresent = useMemo(
+    () =>
+      steamSelfStatus.some(
+        (s) => s.accountId === selectedSteamAccountId && s.present,
+      ),
+    [steamSelfStatus, selectedSteamAccountId],
+  );
+
+  const handleAddSelfToSteam = async () => {
+    setSteamSelfBusy(true);
+    try {
+      const res = await invokeOrFallback<AddToSteamResult>(
+        "add_self_to_steam",
+        { accountId: selectedSteamAccountId || null },
+        () => ({
+          accountId: selectedSteamAccountId || "0",
+          accountLabel: "Preview",
+          appId: 0,
+          updatedExisting: false,
+          installedArtworks: ["poster", "banner", "hero", "logo", "icon"],
+          downloadedArtworks: [],
+        }),
+      );
+      setSteamSelfStatus((prev) => {
+        const next = prev.filter((s) => s.accountId !== res.accountId);
+        next.push({ accountId: res.accountId, appId: res.appId, present: true });
+        return next;
+      });
+      onNotify(
+        t("steamExport.toastTitle"),
+        t(
+          res.updatedExisting
+            ? "settings.steamSelfUpdatedToast"
+            : "settings.steamSelfAddedToast",
+          {
+            account: res.accountLabel,
+            artCount: res.installedArtworks.length,
+          },
+        ),
+      );
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setSteamSelfBusy(false);
+    }
+  };
+
+  const handleRemoveSelfFromSteam = async () => {
+    setSteamSelfBusy(true);
+    try {
+      await invokeOrFallback<boolean>(
+        "remove_self_from_steam",
+        { accountId: selectedSteamAccountId || null },
+        () => true,
+      );
+      setSteamSelfStatus((prev) =>
+        prev.map((s) =>
+          s.accountId === selectedSteamAccountId ? { ...s, present: false, appId: 0 } : s,
+        ),
+      );
+      onNotify(t("steamExport.toastTitle"), t("settings.steamSelfRemovedToast"));
+    } catch (err) {
+      onNotify(t("common.error"), String(err));
+    } finally {
+      setSteamSelfBusy(false);
+    }
+  };
 
   const [mcBusy, setMcBusy] = useState(false);
   const [deviceAuth, setDeviceAuth] = useState<DeviceCodeResponse | null>(null);
@@ -885,6 +984,66 @@ export function SettingsPage({
               {t("settings.quitApp")}
             </Button>
           </div>
+        )}
+      </Box>
+
+      <Box>
+        <div className="mc-row mc-row--between">
+          <SectionTitle>{t("settings.steamSelfTitle")}</SectionTitle>
+          {steamAccounts.length > 0 && (
+            <StatusBadge tone={steamSelfPresent ? "positive" : "neutral"}>
+              {steamSelfPresent
+                ? t("settings.steamSelfPresent")
+                : t("settings.steamSelfNotPresent")}
+            </StatusBadge>
+          )}
+        </div>
+        <p className="mc-caption">{t("settings.steamSelfCaption")}</p>
+        {steamAccounts.length === 0 ? (
+          <p className="mc-caption">{t("steamExport.noAccounts")}</p>
+        ) : (
+          <>
+            {steamAccounts.length > 1 && (
+              <div className="mch-field-col">
+                <span className="mch-field-label">{t("steamExport.accountLabel")}</span>
+                <Select
+                  value={selectedSteamAccountId}
+                  options={steamAccounts.map((acc) => ({
+                    value: acc.id,
+                    label: acc.personaName
+                      ? `${acc.personaName} (${acc.id})`
+                      : acc.accountName
+                        ? `${acc.accountName} (${acc.id})`
+                        : acc.id,
+                    sub: acc.isFlatpak ? "Flatpak Steam" : "Steam",
+                  }))}
+                  onChange={setSteamAccountId}
+                />
+              </div>
+            )}
+            <div className="mc-row">
+              <Button
+                kind="accent"
+                onClick={() => void handleAddSelfToSteam()}
+                disabled={steamSelfBusy}
+              >
+                {steamSelfBusy
+                  ? t("common.loading")
+                  : steamSelfPresent
+                    ? t("settings.steamSelfUpdateBtn")
+                    : t("settings.steamSelfAddBtn")}
+              </Button>
+              {steamSelfPresent && (
+                <Button
+                  kind="danger"
+                  onClick={() => void handleRemoveSelfFromSteam()}
+                  disabled={steamSelfBusy}
+                >
+                  {t("settings.steamSelfRemoveBtn")}
+                </Button>
+              )}
+            </div>
+          </>
         )}
       </Box>
 

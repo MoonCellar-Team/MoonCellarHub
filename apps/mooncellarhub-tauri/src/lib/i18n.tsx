@@ -384,6 +384,16 @@ const en = {
   "settings.dataDir": "Data directory",
   "settings.copyPath": "Copy path",
   "settings.gpu": "GPU",
+  "settings.steamSelfTitle": "Add MoonCellarHub to Steam",
+  "settings.steamSelfCaption": "Registers MoonCellarHub itself as a Non-Steam game with official brand artwork (poster, banner, hero, logo, and icon). Restart Steam after adding to see it in your library.",
+  "settings.steamSelfPresent": "In Steam",
+  "settings.steamSelfNotPresent": "Not added",
+  "settings.steamSelfAddBtn": "Add MoonCellarHub to Steam",
+  "settings.steamSelfUpdateBtn": "Update Steam shortcut & artwork",
+  "settings.steamSelfRemoveBtn": "Remove from Steam",
+  "settings.steamSelfAddedToast": "Added MoonCellarHub to Steam ({account}) with {artCount} brand artworks. Restart Steam to see it.",
+  "settings.steamSelfUpdatedToast": "Updated MoonCellarHub in Steam ({account}) with {artCount} brand artworks. Restart Steam to apply.",
+  "settings.steamSelfRemovedToast": "Removed MoonCellarHub from Steam. Restart Steam to apply.",
 
   // Launchers page
   "launchers.title": "Launchers ({count})",
@@ -1130,6 +1140,16 @@ const ru: Record<MessageKey, string> = {
   "settings.dataDir": "Каталог данных",
   "settings.copyPath": "Копировать путь",
   "settings.gpu": "Видеокарта",
+  "settings.steamSelfTitle": "Добавить MoonCellarHub в Steam",
+  "settings.steamSelfCaption": "Добавляет сам MoonCellarHub в Steam как стороннюю игру с фирменными артами бренда (постер, баннер, hero, логотип и иконка). Перезапустите Steam, чтобы ярлык появился в библиотеке.",
+  "settings.steamSelfPresent": "В Steam",
+  "settings.steamSelfNotPresent": "Не добавлен",
+  "settings.steamSelfAddBtn": "Добавить MoonCellarHub в Steam",
+  "settings.steamSelfUpdateBtn": "Обновить ярлык и арты в Steam",
+  "settings.steamSelfRemoveBtn": "Удалить из Steam",
+  "settings.steamSelfAddedToast": "MoonCellarHub добавлен в Steam ({account}) с {artCount} фирменными артами. Перезапустите Steam.",
+  "settings.steamSelfUpdatedToast": "Ярлык MoonCellarHub в Steam обновлён ({account}, артов: {artCount}). Перезапустите Steam.",
+  "settings.steamSelfRemovedToast": "MoonCellarHub удалён из Steam. Перезапустите Steam.",
 
   // Launchers page
   "launchers.title": "Лаунчеры ({count})",
