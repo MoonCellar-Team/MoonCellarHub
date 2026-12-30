@@ -78,7 +78,7 @@ pub fn request_with_map(
 ) -> Result<HttpResponse> {
     let mut cmd = Command::new("curl");
     let timeout = timeout_secs.max(1).to_string();
-    cmd.args(["-sS", "--max-time", &timeout, "-X", method]);
+    cmd.args(["-sS", "--compressed", "--max-time", &timeout, "-X", method]);
     if follow_redirects {
         cmd.arg("-L");
     }
@@ -248,6 +248,7 @@ pub fn request_text(
     let timeout = timeout_secs.max(1).to_string();
     cmd.args([
         "-sSL",
+        "--compressed",
         "--fail-with-body",
         "--max-time",
         &timeout,

@@ -49,12 +49,12 @@ export function SteamPage({
   const [selectedGame, setSelectedGame] = useState<SteamLibraryGame | null>(null);
   const [creatingAppId, setCreatingAppId] = useState<number | null>(null);
 
-  const loadLibrary = useCallback(async () => {
+  const loadLibrary = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
       const res = await invokeOrFallback<SteamLibrarySnapshot>(
         "steam_get_library",
-        undefined,
+        { forceRefresh },
         () => ({
           steamAvailable: system.tools.steam,
           isFlatpak: false,
@@ -253,7 +253,7 @@ export function SteamPage({
                 placeholder={t("steam.searchGamesPlaceholder")}
               />
               <div className="mc-row" style={{ gap: "8px" }}>
-                <Button kind="ghost" onClick={() => void loadLibrary()} disabled={loading}>
+                <Button kind="ghost" onClick={() => void loadLibrary(true)} disabled={loading}>
                   {t("steam.refresh")}
                 </Button>
                 <Button kind="ghost" onClick={openSteamClient}>
