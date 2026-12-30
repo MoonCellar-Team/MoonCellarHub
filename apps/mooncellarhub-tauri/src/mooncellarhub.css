@@ -453,6 +453,32 @@
   cursor: not-allowed;
 }
 
+.mch-popover__item--check {
+  justify-content: flex-start;
+}
+
+.mch-popover__checkbox {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--color-border-strong, rgba(255, 255, 255, 0.28));
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffffff;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+.mch-popover__checkbox--checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
 .mch-popover__badge {
   font-size: 11px;
   font-weight: 700;

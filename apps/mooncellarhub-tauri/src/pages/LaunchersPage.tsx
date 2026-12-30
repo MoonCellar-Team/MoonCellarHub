@@ -21,6 +21,7 @@ import type {
   FaugusSource,
   Launcher,
   LauncherArtwork,
+  LauncherExportStatus,
   LegacyHluSource,
   LegacyImportOptions,
   LutrisImportOptions,
@@ -188,6 +189,7 @@ export function LaunchersPage({
   launchers,
   launcherIcons,
   launcherArtwork,
+  launcherExports,
   artworkRev,
   launcherPlaytime,
   runningLaunchers,
@@ -204,6 +206,7 @@ export function LaunchersPage({
   onStop,
   onForceKillAll,
   onGenerate,
+  onRemoveExport,
   onDelete,
   onImportFaugus,
   onImportLutris,
@@ -217,6 +220,7 @@ export function LaunchersPage({
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
   launcherArtwork: Record<string, LauncherArtwork>;
+  launcherExports: Record<string, LauncherExportStatus>;
   artworkRev: number;
   launcherPlaytime: Record<string, number>;
   runningLaunchers: RunningLauncher[];
@@ -233,6 +237,7 @@ export function LaunchersPage({
   onStop: (name: string) => void;
   onForceKillAll: () => void;
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
+  onRemoveExport: (kind: "scripts" | "desktop" | "steam", name: string) => void;
   onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLutris: (options: LutrisImportOptions) => Promise<void>;
@@ -432,6 +437,85 @@ export function LaunchersPage({
     });
   };
 
+  const renderExportPopover = (launcher: Launcher) => {
+    const status = launcherExports[launcher.name] ?? {
+      steam: false,
+      desktop: false,
+      script: false,
+    };
+    const items: Array<{
+      key: "steam" | "desktop" | "script";
+      label: string;
+      checked: boolean;
+      onToggle: () => void;
+    }> = [
+      {
+        key: "steam",
+        label: t("launchers.exportSteam"),
+        checked: status.steam,
+        onToggle: () => {
+          if (status.steam) {
+            onRemoveExport("steam", launcher.name);
+          } else {
+            setOpenExportName(null);
+            setSteamTarget(launcher);
+          }
+        },
+      },
+      {
+        key: "desktop",
+        label: t("launchers.exportDesktop"),
+        checked: status.desktop,
+        onToggle: () => {
+          if (status.desktop) {
+            onRemoveExport("desktop", launcher.name);
+          } else {
+            onGenerate("desktop", launcher.name);
+          }
+        },
+      },
+      {
+        key: "script",
+        label: t("launchers.exportScript"),
+        checked: status.script,
+        onToggle: () => {
+          if (status.script) {
+            onRemoveExport("scripts", launcher.name);
+          } else {
+            onGenerate("scripts", launcher.name);
+          }
+        },
+      },
+    ];
+
+    return (
+      <div className="mch-popover mch-popover--right mch-export-popover" role="menu">
+        {items.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={item.checked}
+            data-mc-focusable=""
+            disabled={busy}
+            className="mch-popover__item mch-popover__item--check"
+            onClick={item.onToggle}
+          >
+            <span className="mch-popover__item-label">
+              <span
+                className={`mch-popover__checkbox${item.checked ? " mch-popover__checkbox--checked" : ""}`}
+                aria-hidden="true"
+              >
+                {item.checked ? "✓" : ""}
+              </span>
+              <span>{item.label}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   const renderLauncherActions = (
     launcher: Launcher,
     running: RunningLauncher | undefined,
@@ -485,71 +569,7 @@ export function LaunchersPage({
             setOpenExportName((prev) => (prev === launcher.name ? null : launcher.name));
           }}
         />
-        {exportOpen && (
-          <div className="mch-popover mch-popover--right mch-export-popover" role="menu">
-            <button
-              type="button"
-              role="menuitem"
-              data-mc-focusable=""
-              className="mch-popover__item"
-              onClick={() => {
-                setOpenExportName(null);
-                setSteamTarget(launcher);
-              }}
-            >
-              <span>{t("launchers.exportSteam")}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-mc-focusable=""
-              className="mch-popover__item"
-              onClick={() => {
-                setOpenExportName(null);
-                onGenerate("scripts", launcher.name);
-              }}
-            >
-              <span>{t("launchers.exportScript")}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-mc-focusable=""
-              className="mch-popover__item"
-              onClick={() => {
-                setOpenExportName(null);
-                onGenerate("desktop", launcher.name);
-              }}
-            >
-              <span>{t("launchers.exportDesktop")}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-mc-focusable=""
-              className="mch-popover__item"
-              onClick={() => {
-                setOpenExportName(null);
-                onGenerate("all", launcher.name);
-              }}
-            >
-              <span>{t("launchers.exportScriptDesktop")}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              data-mc-focusable=""
-              className="mch-popover__item"
-              onClick={() => {
-                setOpenExportName(null);
-                onGenerate("all", launcher.name);
-                setSteamTarget(launcher);
-              }}
-            >
-              <span>{t("launchers.exportAll")}</span>
-            </button>
-          </div>
-        )}
+        {exportOpen && renderExportPopover(launcher)}
       </div>
       <IconButton
         icon="trash"
@@ -611,71 +631,7 @@ export function LaunchersPage({
               setOpenExportName((prev) => (prev === launcher.name ? null : launcher.name));
             }}
           />
-          {exportOpen && (
-            <div className="mch-popover mch-popover--right mch-export-popover" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                data-mc-focusable=""
-                className="mch-popover__item"
-                onClick={() => {
-                  setOpenExportName(null);
-                  setSteamTarget(launcher);
-                }}
-              >
-                <span>{t("launchers.exportSteam")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                data-mc-focusable=""
-                className="mch-popover__item"
-                onClick={() => {
-                  setOpenExportName(null);
-                  onGenerate("scripts", launcher.name);
-                }}
-              >
-                <span>{t("launchers.exportScript")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                data-mc-focusable=""
-                className="mch-popover__item"
-                onClick={() => {
-                  setOpenExportName(null);
-                  onGenerate("desktop", launcher.name);
-                }}
-              >
-                <span>{t("launchers.exportDesktop")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                data-mc-focusable=""
-                className="mch-popover__item"
-                onClick={() => {
-                  setOpenExportName(null);
-                  onGenerate("all", launcher.name);
-                }}
-              >
-                <span>{t("launchers.exportScriptDesktop")}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                data-mc-focusable=""
-                className="mch-popover__item"
-                onClick={() => {
-                  setOpenExportName(null);
-                  onGenerate("all", launcher.name);
-                  setSteamTarget(launcher);
-                }}
-              >
-                <span>{t("launchers.exportAll")}</span>
-              </button>
-            </div>
-          )}
+          {exportOpen && renderExportPopover(launcher)}
         </div>
         <div className="mch-popover-anchor mch-more-popover-anchor">
           <button
@@ -1251,6 +1207,7 @@ export function LaunchersPage({
         steamAccounts={steamAccounts}
         onClose={() => setSteamTarget(null)}
         onArtworkUpdated={onArtworkUpdated}
+        onSteamChanged={onRefreshState}
         onNotify={onNotify}
       />
 

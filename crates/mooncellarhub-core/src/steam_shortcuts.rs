@@ -11,7 +11,7 @@ use crate::sgdb::IconFetcher;
 use crate::Reporter;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -774,6 +774,48 @@ pub fn check_launcher_in_steam(paths: &HubPaths, launcher: &Launcher) -> Vec<Ste
     out
 }
 
+/// Returns the set of launcher names that currently have a shortcut in any Steam account.
+pub fn list_launchers_in_steam(paths: &HubPaths, launchers: &[Launcher]) -> HashSet<String> {
+    let mut present = HashSet::new();
+    if launchers.is_empty() {
+        return present;
+    }
+    let launcher_scripts: Vec<(&str, PathBuf)> = launchers
+        .iter()
+        .map(|l| (l.name.as_str(), launcher_ops::script_path(paths, l)))
+        .collect();
+
+    for acc in list_steam_accounts(paths) {
+        let vdf_path = acc.shortcuts_vdf_path();
+        let Ok(root) = load_shortcuts_entries(&vdf_path) else {
+            continue;
+        };
+        let Some(shortcuts) = root
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("shortcuts"))
+            .and_then(|(_, v)| match v {
+                VdfValue::Map(m) => Some(m),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        for (name, script) in &launcher_scripts {
+            if present.contains(*name) {
+                continue;
+            }
+            let found = shortcuts.iter().any(|(_, entry)| match entry {
+                VdfValue::Map(fields) => entry_matches_launcher(fields, script, name),
+                _ => false,
+            });
+            if found {
+                present.insert((*name).to_string());
+            }
+        }
+    }
+    present
+}
+
 /// Adds or updates `launcher` as a Non-Steam game in Steam, optionally downloading
 /// all SteamGridDB artworks (`icon`, `poster`, `banner`, `hero`, `logo`) and installing
 /// them into Steam's `config/grid/` directory.
@@ -1088,6 +1130,17 @@ pub fn remove_launcher_from_steam(
     Ok(true)
 }
 
+/// Removes `launcher` from all Steam accounts where a matching shortcut exists.
+pub fn remove_launcher_from_all_steam(paths: &HubPaths, launcher: &Launcher) -> Result<bool> {
+    let mut removed_any = false;
+    for acc in list_steam_accounts(paths) {
+        if remove_launcher_from_steam(paths, launcher, Some(&acc.id))? {
+            removed_any = true;
+        }
+    }
+    Ok(removed_any)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1307,6 +1360,16 @@ mod tests {
         assert_eq!(res2.added, 0);
         assert_eq!(res2.updated, 2);
         assert_eq!(res2.skipped, 1);
+
+        let in_steam = list_launchers_in_steam(&paths, &launchers);
+        assert!(in_steam.contains("Celeste"));
+        assert!(in_steam.contains("Hades"));
+        assert!(!in_steam.contains("Counter-Strike 2"));
+
+        assert!(remove_launcher_from_all_steam(&paths, &launchers[0]).unwrap());
+        let in_steam_after = list_launchers_in_steam(&paths, &launchers);
+        assert!(!in_steam_after.contains("Celeste"));
+        assert!(in_steam_after.contains("Hades"));
 
         let _ = fs::remove_dir_all(paths.root());
     }

@@ -63,6 +63,7 @@ const EMPTY_STATE: AppState = {
   launchers: [],
   launcherIcons: {},
   launcherArtwork: {},
+  launcherExports: {},
   launcherPlaytime: {},
   defaultLauncherExecutables: {},
   runningLaunchers: [],
@@ -784,6 +785,7 @@ export function App() {
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
           launcherArtwork={state.launcherArtwork}
+          launcherExports={state.launcherExports ?? {}}
           artworkRev={artworkRev}
           launcherPlaytime={state.launcherPlaytime}
           runningLaunchers={state.runningLaunchers}
@@ -805,6 +807,9 @@ export function App() {
           onForceKillAll={forceKillAll}
           onGenerate={(kind, only) =>
             runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })
+          }
+          onRemoveExport={(kind, name) =>
+            runTask(t("task.generate"), "remove_launcher_export", { kind, name })
           }
           onDelete={(name, scripts, desktop) =>
             runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })

@@ -416,6 +416,7 @@ export interface AppState {
   launchers: Launcher[];
   launcherIcons: Record<string, string>;
   launcherArtwork: Record<string, LauncherArtwork>;
+  launcherExports: Record<string, LauncherExportStatus>;
   launcherPlaytime: Record<string, number>;
   defaultLauncherExecutables: Record<string, string>;
   runningLaunchers: RunningLauncher[];
@@ -566,6 +567,12 @@ export interface AddAllToSteamResult {
   skipped: number;
   artworksInstalled: number;
   failed: string[];
+}
+
+export interface LauncherExportStatus {
+  steam: boolean;
+  desktop: boolean;
+  script: boolean;
 }
 
 export function isSettingInputBased(def: SettingDef): boolean {

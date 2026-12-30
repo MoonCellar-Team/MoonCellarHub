@@ -141,12 +141,21 @@ struct AddToSteamResponseDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct LauncherExportStatusDto {
+    steam: bool,
+    desktop: bool,
+    script: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AppStateDto {
     data_dir: String,
     language: String,
     launchers: Vec<Launcher>,
     launcher_icons: HashMap<String, String>,
     launcher_artwork: HashMap<String, LauncherArtworkDto>,
+    launcher_exports: HashMap<String, LauncherExportStatusDto>,
     launcher_playtime: BTreeMap<String, u64>,
     default_launcher_executables: BTreeMap<String, String>,
     running_launchers: Vec<process_manager::RunningLauncherDto>,
@@ -406,6 +415,8 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
 
         let mut launcher_icons = HashMap::new();
         let mut launcher_artwork = HashMap::new();
+        let mut launcher_exports = HashMap::new();
+        let launchers_in_steam = steam_shortcuts::list_launchers_in_steam(&paths, &launchers);
         for launcher in &launchers {
             if let Some(p) = launcher_ops::find_icon(&paths, &launcher.name) {
                 if let Some(url) = read_icon_data_url(&p) {
@@ -421,6 +432,14 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             {
                 launcher_artwork.insert(launcher.name.clone(), art);
             }
+            launcher_exports.insert(
+                launcher.name.clone(),
+                LauncherExportStatusDto {
+                    steam: launchers_in_steam.contains(&launcher.name),
+                    desktop: launcher_ops::desktop_path(&paths, launcher).is_file(),
+                    script: launcher_ops::script_path(&paths, launcher).is_file(),
+                },
+            );
         }
 
         let umu_status = umu::status(&paths);
@@ -443,6 +462,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             launchers,
             launcher_icons,
             launcher_artwork,
+            launcher_exports,
             launcher_playtime,
             default_launcher_executables,
             running_launchers,
@@ -1962,6 +1982,36 @@ async fn add_all_launchers_to_steam(
 }
 
 #[tauri::command]
+async fn remove_launcher_export(name: String, kind: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let launcher = launchers
+            .iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
+        match kind.as_str() {
+            "scripts" => {
+                launcher_ops::remove_generated(&paths, launcher, true, false);
+                Ok(format!("Removed script for {name}"))
+            }
+            "desktop" => {
+                launcher_ops::remove_generated(&paths, launcher, false, true);
+                Ok(format!("Removed .desktop entry for {name}"))
+            }
+            "steam" => {
+                steam_shortcuts::remove_launcher_from_all_steam(&paths, launcher)
+                    .map_err(|e| e.to_string())?;
+                Ok(format!("Removed {name} from Steam"))
+            }
+            other => Err(format!("Unknown export kind: {other}")),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn tray_status(state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
     TrayStatusDto {
         available: state.is_available(),
@@ -2700,6 +2750,7 @@ pub fn run() {
             add_launcher_to_steam,
             add_all_launchers_to_steam,
             remove_launcher_from_steam,
+            remove_launcher_export,
             steam_cmd::steam_get_library,
             steam_cmd::steam_install_game,
             steam_cmd::steam_uninstall_game,

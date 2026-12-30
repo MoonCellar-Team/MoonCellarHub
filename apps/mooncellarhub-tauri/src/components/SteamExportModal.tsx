@@ -23,6 +23,7 @@ export function SteamExportModal({
   steamAccounts,
   onClose,
   onArtworkUpdated,
+  onSteamChanged,
   onNotify,
 }: {
   open: boolean;
@@ -37,6 +38,7 @@ export function SteamExportModal({
     iconDataUrl?: string | null,
     sgdbGameId?: number | null,
   ) => void;
+  onSteamChanged?: () => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
@@ -127,6 +129,7 @@ export function SteamExportModal({
           artCount: res.result.installedArtworks.length,
         }),
       );
+      onSteamChanged?.();
       onClose();
     } catch (err) {
       onNotify(t("common.error"), String(err));
@@ -149,6 +152,7 @@ export function SteamExportModal({
           t("steamExport.toastTitle"),
           t("steamExport.removedMsg", { name: launcher.name }),
         );
+        onSteamChanged?.();
         onClose();
       }
     } catch (err) {
