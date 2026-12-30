@@ -737,6 +737,9 @@ const en = {
   "steam.uninstallOpened": "Opened Steam uninstall dialog for {name}",
   "steam.validateOpened": "Started Steam file verification for {name}",
   "steam.launcherCreated": "Created Steam launcher \"{name}\"",
+  "steam.pageOf": "Page {page} of {pages} · {total} games",
+  "steam.prevPage": "Previous",
+  "steam.nextPage": "Next",
 
   // Logs page
   "logs.title": "Execution log ({count})",
@@ -1532,6 +1535,9 @@ const ru: Record<MessageKey, string> = {
   "steam.uninstallOpened": "Открыто окно удаления Steam для {name}",
   "steam.validateOpened": "Запущена проверка файлов Steam для {name}",
   "steam.launcherCreated": "Создан Steam-лаунчер «{name}»",
+  "steam.pageOf": "Страница {page} из {pages} · всего {total}",
+  "steam.prevPage": "Назад",
+  "steam.nextPage": "Вперёд",
 
   // Logs page
   "logs.title": "Журнал выполнения ({count})",

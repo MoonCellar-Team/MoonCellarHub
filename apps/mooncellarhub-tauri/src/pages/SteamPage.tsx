@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { formatBytes, formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
@@ -21,6 +29,186 @@ import {
 } from "../types";
 
 type SteamSubTab = 0 | 1;
+
+const PAGE_SIZE = 48;
+
+const SteamGameCard = memo(function SteamGameCard({
+  game,
+  dl,
+  hasLauncher,
+  isCreating,
+  onSelect,
+  onOpenDownloads,
+  onOpenLaunchers,
+  onCreateLauncher,
+  onInstall,
+}: {
+  game: SteamLibraryGame;
+  dl: DownloadTask | undefined;
+  hasLauncher: boolean;
+  isCreating: boolean;
+  onSelect: (game: SteamLibraryGame) => void;
+  onOpenDownloads: () => void;
+  onOpenLaunchers: () => void;
+  onCreateLauncher: (game: SteamLibraryGame) => void;
+  onInstall: (game: SteamLibraryGame) => void;
+}) {
+  const { t } = useI18n();
+  const pct = dl ? Math.round(Math.max(0, Math.min(1, dl.progress)) * 100) : 0;
+  const isStaging = dl?.status === "extracting";
+  const isPaused = dl?.status === "queued";
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      className={`mch-mc-card${!game.installed && !dl ? " mch-steam-card--dim" : ""}${dl ? " mch-steam-card--downloading" : ""}`}
+      onClick={() => onSelect(game)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(game);
+        }
+      }}
+    >
+      <div className="mch-mc-card__cover">
+        {game.cover ? (
+          <img src={game.cover} alt={game.name} loading="lazy" decoding="async" />
+        ) : (
+          <span className="mc-caption mch-mc-card__fallback">{game.name}</span>
+        )}
+        <div className="mch-mc-card__scrim" />
+
+        <div className="mch-mc-card__top">
+          <div>
+            {dl ? (
+              <span
+                className={`mch-mc-chip ${isStaging ? "mch-steam-chip--patching" : "mch-steam-chip--downloading"}`}
+              >
+                {isPaused
+                  ? `${t("steam.statusPaused")} · ${pct}%`
+                  : isStaging
+                    ? `${t("steam.statusPatching")} ${pct}%`
+                    : `↓ ${pct}%`}
+              </span>
+            ) : hasLauncher ? (
+              <span className="mch-mc-chip mch-steam-chip--launcher">
+                ✓ {t("steam.statusInLaunchers")}
+              </span>
+            ) : game.installed ? (
+              <span className="mch-mc-chip mch-steam-chip--installed">
+                {t("steam.statusInstalled")}
+              </span>
+            ) : (
+              <span className="mch-mc-chip">{t("steam.statusNotInstalled")}</span>
+            )}
+          </div>
+          {game.mooncellarId && (
+            <span className="mch-mc-chip mch-steam-chip--mc">MC</span>
+          )}
+        </div>
+
+        <div className="mch-mc-card__bottom" style={{ flexDirection: "column", gap: "6px" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              width: "100%",
+              gap: "6px",
+            }}
+          >
+            <div>
+              {game.rating != null && (
+                <span className="mch-mc-chip">★ {game.rating.toFixed(1)}</span>
+              )}
+            </div>
+            <div>
+              {dl && dl.speedBps > 0 ? (
+                <span className="mch-mc-chip">{formatSpeed(dl.speedBps)}</span>
+              ) : game.totalAchievements != null && game.totalAchievements > 0 ? (
+                <span className="mch-mc-chip">
+                  🏆 {game.unlockedAchievements ?? 0}/{game.totalAchievements}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          {dl && (
+            <div className="mch-steam-mini-bar">
+              <div
+                className={`mch-steam-mini-bar__fill${isStaging ? " mch-steam-mini-bar__fill--patching" : ""}`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="mch-mc-card__body">
+        <div className="mch-list-row__title mch-mc-card__title" title={game.name}>
+          {game.name}
+        </div>
+        <div className="mch-list-row__sub mch-mc-card__sub mch-steam-card__meta">
+          <span>
+            {game.releaseYear ? `${game.releaseYear}` : `AppID ${game.appId}`}
+            {game.genres.length > 0 ? ` · ${game.genres[0]}` : ""}
+          </span>
+          {game.sizeOnDisk > 0 && <span>{formatBytes(game.sizeOnDisk)}</span>}
+        </div>
+
+        {dl && (
+          <div
+            className={`mch-steam-short-status${isStaging ? " mch-steam-short-status--patching" : ""}`}
+          >
+            <span>
+              {isPaused
+                ? t("steam.statusPaused")
+                : isStaging
+                  ? `${t("steam.statusPatching")} · ${pct}%`
+                  : `${t("steam.statusDownloading")} · ${pct}%`}
+            </span>
+            <span>
+              {dl.etaSecs != null && dl.etaSecs > 0
+                ? formatEta(dl.etaSecs)
+                : isStaging
+                  ? "Disk"
+                  : ""}
+            </span>
+          </div>
+        )}
+
+        <div
+          className="mch-mc-card__actions"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {dl ? (
+            <Button kind="ghost" onClick={onOpenDownloads}>
+              {t("steam.viewInDownloads")}
+            </Button>
+          ) : game.installed ? (
+            hasLauncher ? (
+              <Button kind="ghost" onClick={onOpenLaunchers}>
+                {t("steam.statusInLaunchers")}
+              </Button>
+            ) : (
+              <Button
+                kind="accent"
+                disabled={isCreating}
+                onClick={() => onCreateLauncher(game)}
+              >
+                {t("steam.createLauncherBtn")}
+              </Button>
+            )
+          ) : (
+            <Button kind="ghost" onClick={() => onInstall(game)}>
+              ↓ {t("steam.downloadBtn")}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export function SteamPage({
   system,
@@ -46,8 +234,22 @@ export function SteamPage({
   const [snapshot, setSnapshot] = useState<SteamLibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [page, setPage] = useState(1);
   const [selectedGame, setSelectedGame] = useState<SteamLibraryGame | null>(null);
   const [creatingAppId, setCreatingAppId] = useState<number | null>(null);
+  const gridTopRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep callback refs stable so inline callbacks from App don't re-trigger
+  // library fetches or bust SteamGameCard memoization.
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onOpenDownloadsRef = useRef(onOpenDownloads);
+  onOpenDownloadsRef.current = onOpenDownloads;
+  const onOpenLaunchersRef = useRef(onOpenLaunchers);
+  onOpenLaunchersRef.current = onOpenLaunchers;
+  const onRefreshStateRef = useRef(onRefreshState);
+  onRefreshStateRef.current = onRefreshState;
 
   const loadLibrary = useCallback(async (forceRefresh = false) => {
     setLoading(true);
@@ -64,11 +266,11 @@ export function SteamPage({
       );
       setSnapshot(res);
     } catch (err) {
-      onNotify(t("common.error"), String(err));
+      onNotifyRef.current(t("common.error"), String(err));
     } finally {
       setLoading(false);
     }
-  }, [onNotify, system.tools.steam, t]);
+  }, [system.tools.steam, t]);
 
   useEffect(() => {
     void loadLibrary();
@@ -123,7 +325,7 @@ export function SteamPage({
 
   const visibleGames = useMemo(() => {
     const base = subTab === 0 ? installedGames : allGames;
-    const needle = query.trim().toLowerCase();
+    const needle = deferredQuery.trim().toLowerCase();
     if (!needle) return base;
     return base.filter(
       (g) =>
@@ -131,7 +333,23 @@ export function SteamPage({
         String(g.appId).includes(needle) ||
         g.genres.some((genre) => genre.toLowerCase().includes(needle)),
     );
-  }, [allGames, installedGames, query, subTab]);
+  }, [allGames, installedGames, deferredQuery, subTab]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [subTab, deferredQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleGames.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pagedGames = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return visibleGames.slice(start, start + PAGE_SIZE);
+  }, [visibleGames, currentPage]);
+
+  const goToPage = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    gridTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   // Keep selectedGame synchronized with refreshed snapshot.
   const currentModalGame = useMemo(() => {
@@ -139,34 +357,42 @@ export function SteamPage({
     return allGames.find((g) => g.appId === selectedGame.appId) ?? selectedGame;
   }, [allGames, selectedGame]);
 
-  const handleInstall = async (game: SteamLibraryGame) => {
+  const handleOpenDownloads = useCallback(() => {
+    onOpenDownloadsRef.current();
+  }, []);
+
+  const handleOpenLaunchers = useCallback(() => {
+    onOpenLaunchersRef.current();
+  }, []);
+
+  const handleInstall = useCallback(async (game: SteamLibraryGame) => {
     try {
       await invokeOrFallback("steam_install_game", { appId: game.appId }, () => {});
-      onNotify("Steam", t("steam.installOpened", { name: game.name }));
+      onNotifyRef.current("Steam", t("steam.installOpened", { name: game.name }));
     } catch (err) {
-      onNotify(t("common.error"), String(err));
+      onNotifyRef.current(t("common.error"), String(err));
     }
-  };
+  }, [t]);
 
-  const handleUninstall = async (game: SteamLibraryGame) => {
+  const handleUninstall = useCallback(async (game: SteamLibraryGame) => {
     try {
       await invokeOrFallback("steam_uninstall_game", { appId: game.appId }, () => {});
-      onNotify("Steam", t("steam.uninstallOpened", { name: game.name }));
+      onNotifyRef.current("Steam", t("steam.uninstallOpened", { name: game.name }));
     } catch (err) {
-      onNotify(t("common.error"), String(err));
+      onNotifyRef.current(t("common.error"), String(err));
     }
-  };
+  }, [t]);
 
-  const handleValidate = async (game: SteamLibraryGame) => {
+  const handleValidate = useCallback(async (game: SteamLibraryGame) => {
     try {
       await invokeOrFallback("steam_validate_game", { appId: game.appId }, () => {});
-      onNotify("Steam", t("steam.validateOpened", { name: game.name }));
+      onNotifyRef.current("Steam", t("steam.validateOpened", { name: game.name }));
     } catch (err) {
-      onNotify(t("common.error"), String(err));
+      onNotifyRef.current(t("common.error"), String(err));
     }
-  };
+  }, [t]);
 
-  const handleCreateLauncher = async (game: SteamLibraryGame) => {
+  const handleCreateLauncher = useCallback(async (game: SteamLibraryGame) => {
     setCreatingAppId(game.appId);
     try {
       const created = await invokeOrFallback<string>(
@@ -181,14 +407,14 @@ export function SteamPage({
         },
         () => game.name,
       );
-      onRefreshState();
-      onNotify("Steam", t("steam.launcherCreated", { name: created }));
+      onRefreshStateRef.current();
+      onNotifyRef.current("Steam", t("steam.launcherCreated", { name: created }));
     } catch (err) {
-      onNotify(t("common.error"), String(err));
+      onNotifyRef.current(t("common.error"), String(err));
     } finally {
       setCreatingAppId(null);
     }
-  };
+  }, [t]);
 
   const openOnMoonCellar = (slug: string) => {
     const base = (mooncellarWebUrl || "https://mooncellar.space").replace(/\/+$/, "");
@@ -220,6 +446,7 @@ export function SteamPage({
   return (
     <>
       <Box>
+        <div ref={gridTopRef} style={{ scrollMarginTop: "16px" }} />
         <div className="mc-row mc-row--between" style={{ gap: "12px", flexWrap: "wrap" }}>
           <SubTabs
             items={[
@@ -277,167 +504,52 @@ export function SteamPage({
                 {subTab === 0 ? t("steam.emptyInstalled") : t("steam.emptyAll")}
               </p>
             ) : (
-              <div className="mch-mc-grid" style={{ marginTop: "16px" }}>
-                {visibleGames.map((game) => {
-                  const dl = activeDownloadByApp.get(game.appId);
-                  const hasLauncher = steamLaunchersByApp.has(game.appId);
-                  const pct = dl ? Math.round(Math.max(0, Math.min(1, dl.progress)) * 100) : 0;
-                  const isStaging = dl?.status === "extracting";
-                  const isPaused = dl?.status === "queued";
-
-                  return (
-                    <div
+              <>
+                <div className="mch-mc-grid" style={{ marginTop: "16px" }}>
+                  {pagedGames.map((game) => (
+                    <SteamGameCard
                       key={game.appId}
-                      role="button"
-                      tabIndex={0}
-                      className={`mch-mc-card${!game.installed && !dl ? " mch-steam-card--dim" : ""}${dl ? " mch-steam-card--downloading" : ""}`}
-                      onClick={() => setSelectedGame(game)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedGame(game);
-                        }
-                      }}
-                    >
-                      <div className="mch-mc-card__cover">
-                        {game.cover ? (
-                          <img src={game.cover} alt={game.name} loading="lazy" />
-                        ) : (
-                          <span className="mc-caption mch-mc-card__fallback">{game.name}</span>
-                        )}
-                        <div className="mch-mc-card__scrim" />
+                      game={game}
+                      dl={activeDownloadByApp.get(game.appId)}
+                      hasLauncher={steamLaunchersByApp.has(game.appId)}
+                      isCreating={creatingAppId === game.appId}
+                      onSelect={setSelectedGame}
+                      onOpenDownloads={handleOpenDownloads}
+                      onOpenLaunchers={handleOpenLaunchers}
+                      onCreateLauncher={handleCreateLauncher}
+                      onInstall={handleInstall}
+                    />
+                  ))}
+                </div>
 
-                        <div className="mch-mc-card__top">
-                          <div>
-                            {dl ? (
-                              <span
-                                className={`mch-mc-chip ${isStaging ? "mch-steam-chip--patching" : "mch-steam-chip--downloading"}`}
-                              >
-                                {isPaused
-                                  ? `${t("steam.statusPaused")} · ${pct}%`
-                                  : isStaging
-                                    ? `${t("steam.statusPatching")} ${pct}%`
-                                    : `↓ ${pct}%`}
-                              </span>
-                            ) : hasLauncher ? (
-                              <span className="mch-mc-chip mch-steam-chip--launcher">
-                                ✓ {t("steam.statusInLaunchers")}
-                              </span>
-                            ) : game.installed ? (
-                              <span className="mch-mc-chip mch-steam-chip--installed">
-                                {t("steam.statusInstalled")}
-                              </span>
-                            ) : (
-                              <span className="mch-mc-chip">{t("steam.statusNotInstalled")}</span>
-                            )}
-                          </div>
-                          {game.mooncellarId && (
-                            <span className="mch-mc-chip mch-steam-chip--mc">MC</span>
-                          )}
-                        </div>
-
-                        <div className="mch-mc-card__bottom" style={{ flexDirection: "column", gap: "6px" }}>
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              width: "100%",
-                              gap: "6px",
-                            }}
-                          >
-                            <div>
-                              {game.rating != null && (
-                                <span className="mch-mc-chip">★ {game.rating.toFixed(1)}</span>
-                              )}
-                            </div>
-                            <div>
-                              {dl && dl.speedBps > 0 ? (
-                                <span className="mch-mc-chip">{formatSpeed(dl.speedBps)}</span>
-                              ) : game.totalAchievements != null && game.totalAchievements > 0 ? (
-                                <span className="mch-mc-chip">
-                                  🏆 {game.unlockedAchievements ?? 0}/{game.totalAchievements}
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-                          {dl && (
-                            <div className="mch-steam-mini-bar">
-                              <div
-                                className={`mch-steam-mini-bar__fill${isStaging ? " mch-steam-mini-bar__fill--patching" : ""}`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mch-mc-card__body">
-                        <div className="mch-list-row__title mch-mc-card__title" title={game.name}>
-                          {game.name}
-                        </div>
-                        <div className="mch-list-row__sub mch-mc-card__sub mch-steam-card__meta">
-                          <span>
-                            {game.releaseYear ? `${game.releaseYear}` : `AppID ${game.appId}`}
-                            {game.genres.length > 0 ? ` · ${game.genres[0]}` : ""}
-                          </span>
-                          {game.sizeOnDisk > 0 && <span>{formatBytes(game.sizeOnDisk)}</span>}
-                        </div>
-
-                        {dl && (
-                          <div
-                            className={`mch-steam-short-status${isStaging ? " mch-steam-short-status--patching" : ""}`}
-                          >
-                            <span>
-                              {isPaused
-                                ? t("steam.statusPaused")
-                                : isStaging
-                                  ? `${t("steam.statusPatching")} · ${pct}%`
-                                  : `${t("steam.statusDownloading")} · ${pct}%`}
-                            </span>
-                            <span>
-                              {dl.etaSecs != null && dl.etaSecs > 0
-                                ? formatEta(dl.etaSecs)
-                                : isStaging
-                                  ? "Disk"
-                                  : ""}
-                            </span>
-                          </div>
-                        )}
-
-                        <div
-                          className="mch-mc-card__actions"
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => e.stopPropagation()}
-                        >
-                          {dl ? (
-                            <Button kind="ghost" onClick={onOpenDownloads}>
-                              {t("steam.viewInDownloads")}
-                            </Button>
-                          ) : game.installed ? (
-                            hasLauncher ? (
-                              <Button kind="ghost" onClick={onOpenLaunchers}>
-                                {t("steam.statusInLaunchers")}
-                              </Button>
-                            ) : (
-                              <Button
-                                kind="accent"
-                                disabled={creatingAppId === game.appId}
-                                onClick={() => void handleCreateLauncher(game)}
-                              >
-                                {t("steam.createLauncherBtn")}
-                              </Button>
-                            )
-                          ) : (
-                            <Button kind="ghost" onClick={() => void handleInstall(game)}>
-                              ↓ {t("steam.downloadBtn")}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
+                {totalPages > 1 && (
+                  <div className="mc-row mc-row--between" style={{ marginTop: "16px" }}>
+                    <span className="mc-caption">
+                      {t("steam.pageOf", {
+                        page: currentPage,
+                        pages: totalPages,
+                        total: visibleGames.length,
+                      })}
+                    </span>
+                    <div className="mc-row" style={{ gap: "8px" }}>
+                      <Button
+                        kind="ghost"
+                        disabled={currentPage <= 1}
+                        onClick={() => goToPage(Math.max(1, currentPage - 1))}
+                      >
+                        {t("steam.prevPage")}
+                      </Button>
+                      <Button
+                        kind="ghost"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => goToPage(Math.min(totalPages, currentPage + 1))}
+                      >
+                        {t("steam.nextPage")}
+                      </Button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
+              </>
             )}
       </Box>
 
