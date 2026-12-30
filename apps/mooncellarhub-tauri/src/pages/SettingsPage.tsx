@@ -22,6 +22,7 @@ import type {
   CompatTool,
   DeviceCodeResponse,
   DeviceTokenPoll,
+  JackettTestResult,
   MoonCellarConfig,
   PrefixLists,
   SiteAuthEntry,
@@ -99,6 +100,9 @@ export function SettingsPage({
   const [defaultDownloadDir, setDefaultDownloadDir] = useState(
     mooncellarConfig.defaultDownloadDir ?? "",
   );
+  const [jackettUrl, setJackettUrl] = useState(mooncellarConfig.jackettUrl ?? "");
+  const [jackettApiKey, setJackettApiKey] = useState(mooncellarConfig.jackettApiKey ?? "");
+  const [jackettTesting, setJackettTesting] = useState(false);
   const [aria2cAvailable, setAria2cAvailable] = useState<boolean | null>(null);
 
   const [newSourceName, setNewSourceName] = useState("");
@@ -378,6 +382,8 @@ export function SettingsPage({
     setApiBaseUrl(mooncellarConfig.apiBaseUrl);
     setWebBaseUrl(mooncellarConfig.webBaseUrl);
     setDefaultDownloadDir(mooncellarConfig.defaultDownloadDir ?? "");
+    setJackettUrl(mooncellarConfig.jackettUrl ?? "");
+    setJackettApiKey(mooncellarConfig.jackettApiKey ?? "");
   }, [mooncellarConfig]);
 
   useEffect(() => {
@@ -442,6 +448,40 @@ export function SettingsPage({
       onNotify(t("common.error"), String(err));
     } finally {
       setMcBusy(false);
+    }
+  };
+
+  const saveJackettSettings = async () => {
+    const url = jackettUrl.trim();
+    const key = jackettApiKey.trim();
+    await saveMcConfig(
+      {
+        jackettUrl: url || undefined,
+        jackettApiKey: key || undefined,
+      },
+      true,
+    );
+    onNotify(t("jackett.title"), url && key ? t("jackett.saved") : t("jackett.cleared"));
+  };
+
+  const testJackett = async () => {
+    const url = jackettUrl.trim();
+    const key = jackettApiKey.trim();
+    if (!url || !key) return;
+    setJackettTesting(true);
+    try {
+      const res = await invokeOrFallback<JackettTestResult | null>(
+        "jackett_test",
+        { url, apiKey: key },
+        () => null,
+      );
+      if (res) {
+        onNotify(t("jackett.title"), res.message);
+      }
+    } catch (err) {
+      onNotify(t("jackett.title"), String(err));
+    } finally {
+      setJackettTesting(false);
     }
   };
 
@@ -1026,6 +1066,7 @@ export function SettingsPage({
       )}
 
       {activeTab === "sources" && (
+      <>
       <Box>
         <div className="mc-row mc-row--between">
           <div>
@@ -1181,6 +1222,59 @@ export function SettingsPage({
           </div>
         )}
       </Box>
+
+      <Box>
+        <div className="mc-row mc-row--between">
+          <div>
+            <SectionTitle>{t("jackett.title")}</SectionTitle>
+            <p className="mc-caption">{t("jackett.caption")}</p>
+          </div>
+          <StatusBadge
+            tone={
+              mooncellarConfig.jackettUrl?.trim() && mooncellarConfig.jackettApiKey?.trim()
+                ? "positive"
+                : "neutral"
+            }
+          >
+            {mooncellarConfig.jackettUrl?.trim() && mooncellarConfig.jackettApiKey?.trim()
+              ? t("jackett.active")
+              : t("jackett.inactive")}
+          </StatusBadge>
+        </div>
+
+        <div className="mch-grid-2">
+          <div className="mch-field-col">
+            <span className="mch-field-label">{t("jackett.urlLabel")}</span>
+            <Input
+              value={jackettUrl}
+              onChange={setJackettUrl}
+              placeholder={t("jackett.urlPlaceholder")}
+            />
+          </div>
+          <div className="mch-field-col">
+            <span className="mch-field-label">{t("jackett.apiKeyLabel")}</span>
+            <Input
+              value={jackettApiKey}
+              onChange={setJackettApiKey}
+              placeholder={t("jackett.apiKeyPlaceholder")}
+            />
+          </div>
+        </div>
+
+        <div className="mc-row">
+          <Button kind="accent" disabled={mcBusy} onClick={() => void saveJackettSettings()}>
+            {t("common.save")}
+          </Button>
+          <Button
+            kind="ghost"
+            disabled={jackettTesting || !jackettUrl.trim() || !jackettApiKey.trim()}
+            onClick={() => void testJackett()}
+          >
+            {jackettTesting ? t("shell.busy") : t("jackett.test")}
+          </Button>
+        </div>
+      </Box>
+      </>
       )}
 
       {activeTab === "siteAuth" && (

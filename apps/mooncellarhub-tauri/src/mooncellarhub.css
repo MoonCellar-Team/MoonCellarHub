@@ -380,6 +380,11 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
+}
+
+.mch-popover__item-label svg {
+  flex-shrink: 0;
 }
 
 .mch-popover__divider {

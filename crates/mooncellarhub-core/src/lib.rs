@@ -9,6 +9,7 @@ pub mod detect;
 pub mod faugus_import;
 pub mod http;
 pub mod init;
+pub mod jackett;
 pub mod launcher_ops;
 pub mod legacy_import;
 pub mod legendary;

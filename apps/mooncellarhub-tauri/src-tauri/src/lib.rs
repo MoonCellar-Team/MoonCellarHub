@@ -2299,6 +2299,7 @@ pub fn run() {
             mooncellar_cmd::mooncellar_sync_source,
             mooncellar_cmd::mooncellar_sync_all_sources,
             mooncellar_cmd::mooncellar_match_releases,
+            mooncellar_cmd::jackett_test,
             mooncellar_cmd::mooncellar_download_release,
             mooncellar_cmd::mooncellar_start_download,
             mooncellar_cmd::mooncellar_list_downloads,

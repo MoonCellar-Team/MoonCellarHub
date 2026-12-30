@@ -7,6 +7,7 @@ use crate::process_manager::ProcessManager;
 use crate::{
     collect_launcher_artwork, paths_or_err, read_icon_data_url, LauncherArtworkDto, TauriReporter,
 };
+use mooncellarhub_core::jackett::{self, JackettTestResult};
 use mooncellarhub_core::mooncellar::{
     self, ArtworkSyncResult, DeviceCodeResponse, DeviceTokenPoll, MoonCellarClient,
     MoonCellarConfig, MoonCellarGame, MoonCellarPlaythrough, MoonCellarSearchResult,
@@ -344,7 +345,39 @@ pub async fn mooncellar_match_releases(
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let cfg = mooncellar::load_config(&paths).unwrap_or_default();
-        Ok(sources::match_releases_for_game(&paths, &cfg.sources, &game))
+        let mut matches = sources::match_releases_for_game(&paths, &cfg.sources, &game);
+
+        if let (Some(j_url), Some(j_key)) = (
+            cfg.jackett_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            cfg.jackett_api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ) {
+            if let Ok(mut jackett_matches) = jackett::search_releases(j_url, j_key, &game) {
+                matches.append(&mut jackett_matches);
+                matches.sort_by(|a, b| {
+                    b.score
+                        .cmp(&a.score)
+                        .then_with(|| a.release.title.cmp(&b.release.title))
+                });
+                matches.truncate(80);
+            }
+        }
+
+        Ok(matches)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn jackett_test(url: String, api_key: String) -> Result<JackettTestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        jackett::test_connection(&url, &api_key).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

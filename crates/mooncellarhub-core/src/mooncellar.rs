@@ -49,6 +49,10 @@ pub struct MoonCellarConfig {
     pub default_download_dir: Option<String>,
     #[serde(default)]
     pub torrent_handler: TorrentHandler,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jackett_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jackett_api_key: Option<String>,
     #[serde(default)]
     pub sources: Vec<DownloadSource>,
 }
@@ -76,6 +80,8 @@ impl Default for MoonCellarConfig {
             adult_consent: false,
             default_download_dir: None,
             torrent_handler: TorrentHandler::System,
+            jackett_url: None,
+            jackett_api_key: None,
             sources: Vec::new(),
         }
     }

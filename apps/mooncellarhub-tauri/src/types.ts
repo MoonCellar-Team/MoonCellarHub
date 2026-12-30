@@ -592,7 +592,15 @@ export interface MoonCellarConfig {
   adultConsent: boolean;
   defaultDownloadDir?: string;
   torrentHandler: TorrentHandler;
+  jackettUrl?: string;
+  jackettApiKey?: string;
   sources: DownloadSource[];
+}
+
+export interface JackettTestResult {
+  ok: boolean;
+  indexersCount: number;
+  message: string;
 }
 
 export interface MoonCellarGame {
