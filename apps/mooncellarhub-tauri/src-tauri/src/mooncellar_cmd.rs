@@ -16,12 +16,12 @@ use mooncellarhub_core::mooncellar::{
 use mooncellarhub_core::sources::{
     self, DownloadOutcome, DownloadSource, MatchedRelease, SourceKind,
 };
-use mooncellarhub_core::{detect, launcher_ops, shell, store};
+use mooncellarhub_core::{detect, launcher_ops, shell, store, HubPaths};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -720,6 +720,192 @@ pub fn mooncellar_clear_finished_downloads(app: AppHandle) -> Vec<DownloadTask> 
     app.state::<DownloadManager>().clear_finished(&app)
 }
 
+fn is_deletable_download_kind(kind: &str) -> bool {
+    matches!(kind, "http" | "aria2c" | "system")
+}
+
+fn canonical_or_self(path: &std::path::Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Validates that `raw_path` is a safe downloaded game folder/file to delete from disk.
+/// Refuses filesystem roots, `$HOME`, top-level `$HOME/*` folders, MoonCellarHub root,
+/// download root folders themselves, and Steam/compatibility directories.
+fn validate_deletable_download_path(
+    paths: &HubPaths,
+    cfg: &MoonCellarConfig,
+    raw_path: &str,
+    require_under_download_root: bool,
+) -> Result<PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Download path is empty".to_string());
+    }
+    let raw = PathBuf::from(trimmed);
+    if !raw.exists() {
+        return Err("Downloaded path does not exist on disk".to_string());
+    }
+    let target = std::fs::canonicalize(&raw)
+        .map_err(|e| format!("Failed to resolve download path: {e}"))?;
+
+    if target.components().count() <= 2 {
+        return Err("Refusing to delete a top-level system directory".to_string());
+    }
+
+    let home = canonical_or_self(paths.home());
+    if target == home || home.starts_with(&target) || target.parent() == Some(home.as_path()) {
+        return Err("Refusing to delete home or top-level user directory".to_string());
+    }
+
+    let hub_root = canonical_or_self(paths.root());
+    if target == hub_root || hub_root.starts_with(&target) {
+        return Err("Refusing to delete MoonCellarHub data directory".to_string());
+    }
+
+    let mut download_roots: Vec<PathBuf> = vec![canonical_or_self(&paths.downloads_dir())];
+    if let Some(custom) = cfg
+        .default_download_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let custom_canon = canonical_or_self(std::path::Path::new(custom));
+        if !download_roots.iter().any(|r| r == &custom_canon) {
+            download_roots.push(custom_canon);
+        }
+    }
+    for root in &download_roots {
+        if target == *root || root.starts_with(&target) {
+            return Err("Refusing to delete the downloads root directory itself".to_string());
+        }
+    }
+
+    let steam_install = paths.steam_install_path();
+    if !steam_install.is_empty() {
+        let steam_canon = canonical_or_self(std::path::Path::new(&steam_install));
+        if target == steam_canon
+            || steam_canon.starts_with(&target)
+            || target.starts_with(&steam_canon)
+        {
+            return Err("Refusing to delete files inside the Steam directory".to_string());
+        }
+    }
+    for compat in paths.steam_compatibility_dirs() {
+        let compat_canon = canonical_or_self(&compat);
+        if target == compat_canon
+            || compat_canon.starts_with(&target)
+            || target.starts_with(&compat_canon)
+        {
+            return Err("Refusing to delete Steam compatibility tools directory".to_string());
+        }
+    }
+
+    if require_under_download_root {
+        let inside_download_root = download_roots
+            .iter()
+            .any(|root| target.starts_with(root) && target != *root);
+        if !inside_download_root {
+            return Err("Path is outside configured download directories".to_string());
+        }
+    }
+
+    Ok(target)
+}
+
+fn remove_path_on_disk(target: &std::path::Path) -> Result<(), String> {
+    if !target.exists() {
+        return Ok(());
+    }
+    if target.is_dir() {
+        std::fs::remove_dir_all(target)
+            .map_err(|e| format!("Failed to delete directory {}: {e}", target.display()))
+    } else {
+        std::fs::remove_file(target)
+            .map_err(|e| format!("Failed to delete file {}: {e}", target.display()))
+    }
+}
+
+#[tauri::command]
+pub async fn mooncellar_delete_download_files(
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<DownloadTask>, String> {
+    let task = app
+        .state::<DownloadManager>()
+        .get(&id)
+        .ok_or_else(|| "Download task not found".to_string())?;
+    if matches!(task.status.as_str(), "queued" | "downloading" | "extracting") {
+        return Err("Cannot delete files while download is active".to_string());
+    }
+    if !is_deletable_download_kind(&task.kind) {
+        return Err("Deleting files on disk is not supported for this download type".to_string());
+    }
+
+    let install_dir = task.install_dir.clone();
+    if !install_dir.trim().is_empty() && std::path::Path::new(install_dir.trim()).exists() {
+        tauri::async_runtime::spawn_blocking(move || {
+            let paths = paths_or_err()?;
+            let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+            let target = validate_deletable_download_path(&paths, &cfg, &install_dir, false)?;
+            remove_path_on_disk(&target)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+
+    let next = app.state::<DownloadManager>().remove(&app, &id);
+    let _ = app.emit("mooncellarhub-state-changed", "downloads");
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn mooncellar_delete_downloaded_dir(
+    app: AppHandle,
+    path: String,
+) -> Result<Vec<DownloadTask>, String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Download path is empty".to_string());
+    }
+    let target_probe = canonical_or_self(std::path::Path::new(&trimmed));
+    let tasks = app.state::<DownloadManager>().list();
+    for t in &tasks {
+        if matches!(t.status.as_str(), "queued" | "downloading" | "extracting")
+            && !t.install_dir.trim().is_empty()
+            && canonical_or_self(std::path::Path::new(t.install_dir.trim())) == target_probe
+        {
+            return Err("Cannot delete files while download is active".to_string());
+        }
+    }
+    let matches_finished_game_task = tasks.iter().any(|t| {
+        !matches!(t.status.as_str(), "queued" | "downloading" | "extracting")
+            && is_deletable_download_kind(&t.kind)
+            && !t.install_dir.trim().is_empty()
+            && canonical_or_self(std::path::Path::new(t.install_dir.trim())) == target_probe
+    });
+
+    let deleted_target = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let target = validate_deletable_download_path(
+            &paths,
+            &cfg,
+            &trimmed,
+            !matches_finished_game_task,
+        )?;
+        remove_path_on_disk(&target)?;
+        Ok::<PathBuf, String>(target)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let next = app
+        .state::<DownloadManager>()
+        .remove_by_install_dir(&app, &deleted_target);
+    let _ = app.emit("mooncellarhub-state-changed", "downloads");
+    Ok(next)
+}
+
 #[tauri::command]
 pub fn mooncellar_rescan_download(app: AppHandle, id: String) -> Result<DownloadTask, String> {
     app.state::<DownloadManager>().rescan_task(&app, &id)
@@ -1094,4 +1280,90 @@ pub async fn mooncellar_list_game_files(dir: String) -> Result<Vec<GameFileEntry
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_hub() -> (PathBuf, HubPaths) {
+        let base = std::env::temp_dir().join(format!(
+            "mch-delete-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let home = base.join("home");
+        let root = base.join("root");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let paths = HubPaths::detect_with(home, Some(root));
+        std::fs::create_dir_all(paths.downloads_dir()).unwrap();
+        (base, paths)
+    }
+
+    #[test]
+    fn validate_deletable_allows_game_subdir_under_downloads() {
+        let (base, paths) = temp_hub();
+        let game_dir = paths.downloads_dir().join("celeste");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        let cfg = MoonCellarConfig::default();
+
+        let res = validate_deletable_download_path(
+            &paths,
+            &cfg,
+            game_dir.to_str().unwrap(),
+            true,
+        );
+        assert!(res.is_ok(), "expected ok, got: {res:?}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn validate_deletable_rejects_roots_and_outside_dirs() {
+        let (base, paths) = temp_hub();
+        let cfg = MoonCellarConfig::default();
+
+        // Reject downloads_dir itself
+        assert!(validate_deletable_download_path(
+            &paths,
+            &cfg,
+            paths.downloads_dir().to_str().unwrap(),
+            false,
+        )
+        .is_err());
+
+        // Reject home dir and direct child of home dir
+        let top_user = paths.home().join("Downloads");
+        std::fs::create_dir_all(&top_user).unwrap();
+        assert!(validate_deletable_download_path(
+            &paths,
+            &cfg,
+            paths.home().to_str().unwrap(),
+            false,
+        )
+        .is_err());
+        assert!(validate_deletable_download_path(
+            &paths,
+            &cfg,
+            top_user.to_str().unwrap(),
+            false,
+        )
+        .is_err());
+
+        // Reject arbitrary dir outside downloads root when require_under_download_root = true
+        let outside = base.join("other/game");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(validate_deletable_download_path(
+            &paths,
+            &cfg,
+            outside.to_str().unwrap(),
+            true,
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

@@ -603,6 +603,24 @@ export function App() {
     }
   };
 
+  const deleteDownloadFiles = async (task: DownloadTask) => {
+    try {
+      const next = await invokeOrFallback<DownloadTask[]>(
+        "mooncellar_delete_download_files",
+        { id: task.id },
+        () => downloads.filter((d) => d.id !== task.id),
+      );
+      setDownloads(next);
+      pushToast(
+        t("downloads.title"),
+        t("downloads.deleteFilesDeleted", { name: task.gameName }),
+        "check",
+      );
+    } catch (err) {
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
   const clearFinishedDownloads = async () => {
     try {
       const next = await invokeOrFallback<DownloadTask[]>(
@@ -751,6 +769,7 @@ export function App() {
           downloads={downloads}
           onCancel={cancelDownload}
           onRemove={removeDownload}
+          onDeleteFiles={deleteDownloadFiles}
           onClearFinished={clearFinishedDownloads}
           onRescan={rescanDownload}
           onCreateLauncher={(task) =>

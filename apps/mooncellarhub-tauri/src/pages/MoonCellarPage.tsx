@@ -520,6 +520,7 @@ export function MoonCellarPage({
         onCreateLauncher={handleCreateLauncher}
         onCancelDownload={onCancelDownload}
         onRescanDownload={onRescanDownload}
+        onDeletedFiles={() => void refreshDownloadedDirs()}
         onNotify={onNotify}
       />
     </>

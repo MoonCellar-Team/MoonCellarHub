@@ -2776,6 +2776,8 @@ pub fn run() {
             mooncellar_cmd::mooncellar_list_downloads,
             mooncellar_cmd::mooncellar_cancel_download,
             mooncellar_cmd::mooncellar_remove_download,
+            mooncellar_cmd::mooncellar_delete_download_files,
+            mooncellar_cmd::mooncellar_delete_downloaded_dir,
             mooncellar_cmd::mooncellar_clear_finished_downloads,
             mooncellar_cmd::mooncellar_rescan_download,
             mooncellar_cmd::mooncellar_has_aria2c,

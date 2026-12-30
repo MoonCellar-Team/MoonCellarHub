@@ -1,4 +1,6 @@
+import { useState } from "react";
 import {
+  canDeleteDownloadFiles,
   formatBytes,
   formatEta,
   formatSpeed,
@@ -10,6 +12,7 @@ import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
   Button,
+  Modal,
   ProgressBar,
   SectionTitle,
   StatusBadge,
@@ -39,6 +42,7 @@ export function DownloadsPage({
   downloads,
   onCancel,
   onRemove,
+  onDeleteFiles,
   onClearFinished,
   onRescan,
   onCreateLauncher,
@@ -47,12 +51,15 @@ export function DownloadsPage({
   downloads: DownloadTask[];
   onCancel: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
+  onDeleteFiles: (task: DownloadTask) => Promise<void>;
   onClearFinished: () => Promise<void>;
   onRescan: (id: string) => Promise<DownloadTask | null>;
   onCreateLauncher: (task: DownloadTask) => void;
   onBack: () => void;
 }) {
   const { t } = useI18n();
+  const [deleteTarget, setDeleteTarget] = useState<DownloadTask | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const activeList = downloads.filter(isActiveDownload);
   const finishedCount = downloads.length - activeList.length;
@@ -85,6 +92,17 @@ export function DownloadsPage({
 
   const handleRescan = async (task: DownloadTask) => {
     await onRescan(task.id);
+  };
+
+  const handleConfirmDeleteFiles = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await onDeleteFiles(deleteTarget);
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -198,6 +216,11 @@ export function DownloadsPage({
                           <Button kind="ghost" onClick={() => void onRemove(task.id)}>
                             {t("downloads.remove")}
                           </Button>
+                          {canDeleteDownloadFiles(task) && (
+                            <Button kind="danger" onClick={() => setDeleteTarget(task)}>
+                              {t("downloads.deleteFiles")}
+                            </Button>
+                          )}
                         </>
                       )}
                     </div>
@@ -257,6 +280,37 @@ export function DownloadsPage({
           </div>
         )}
       </Box>
+
+      <Modal
+        open={deleteTarget !== null}
+        title={t("downloads.deleteFilesTitle")}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        footer={
+          <div className="mc-row">
+            <Button
+              kind="danger"
+              disabled={deleting}
+              onClick={() => void handleConfirmDeleteFiles()}
+            >
+              {deleting ? t("downloads.deleting") : t("downloads.deleteFiles")}
+            </Button>
+            <Button kind="ghost" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        }
+      >
+        {deleteTarget && (
+          <div className="mch-list">
+            <p className="mc-caption">
+              {t("downloads.deleteFilesPrompt", { name: deleteTarget.gameName })}
+            </p>
+            <span className="mc-caption mch-download-card__dir">{deleteTarget.installDir}</span>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

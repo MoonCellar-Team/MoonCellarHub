@@ -171,6 +171,13 @@ impl DownloadManager {
             .unwrap_or_default()
     }
 
+    pub fn get(&self, id: &str) -> Option<DownloadTask> {
+        self.tasks
+            .lock()
+            .ok()
+            .and_then(|g| g.iter().find(|t| t.id == id).cloned())
+    }
+
     pub fn start(&self, app: AppHandle, params: StartDownloadParams) -> Result<DownloadTask, String> {
         let uri = params.uri.trim().to_string();
         if uri.is_empty() {
@@ -404,6 +411,30 @@ impl DownloadManager {
                 }
                 // Keep active tasks until cancelled
                 matches!(t.status.as_str(), "queued" | "downloading" | "extracting")
+            });
+        }
+        emit_snapshot(app, &self.tasks);
+        self.list()
+    }
+
+    pub fn remove_by_install_dir(
+        &self,
+        app: &AppHandle,
+        target_dir: &std::path::Path,
+    ) -> Vec<DownloadTask> {
+        let target_canon = fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
+        if let Ok(mut list) = self.tasks.lock() {
+            list.retain(|t| {
+                if matches!(t.status.as_str(), "queued" | "downloading" | "extracting") {
+                    return true;
+                }
+                let dir = t.install_dir.trim();
+                if dir.is_empty() {
+                    return true;
+                }
+                let p = PathBuf::from(dir);
+                let p_canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+                p != target_dir && p_canon != target_canon
             });
         }
         emit_snapshot(app, &self.tasks);

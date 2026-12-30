@@ -58,6 +58,7 @@ export function GameDetailModal({
   onCreateLauncher,
   onCancelDownload,
   onRescanDownload,
+  onDeletedFiles,
   onNotify,
 }: {
   game: MoonCellarGame | null;
@@ -74,6 +75,7 @@ export function GameDetailModal({
   onCreateLauncher: (game: MoonCellarGame, installDir: string) => void;
   onCancelDownload: (id: string) => Promise<void>;
   onRescanDownload: (id: string) => Promise<DownloadTask | null>;
+  onDeletedFiles?: () => void;
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
@@ -84,6 +86,8 @@ export function GameDetailModal({
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingFiles, setDeletingFiles] = useState(false);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const gameRef = useRef(game);
@@ -221,8 +225,32 @@ export function GameDetailModal({
   };
 
   const communityRating = game ? (game.rating ?? game.averageRating) : null;
+  const isDownloadActive = currentTask ? isActiveDownload(currentTask) : false;
+
+  const handleOpenFolder = (dir: string) => {
+    void invokeOrFallback("open_folder_path", { path: dir }, () => {});
+  };
+
+  const handleConfirmDeleteDownloadedDir = async () => {
+    if (!game || !downloadedDir || deletingFiles) return;
+    setDeletingFiles(true);
+    try {
+      await invokeOrFallback("mooncellar_delete_downloaded_dir", { path: downloadedDir }, () => []);
+      setConfirmDeleteOpen(false);
+      onDeletedFiles?.();
+      onNotifyRef.current(
+        t("downloads.title"),
+        t("downloads.deleteFilesDeleted", { name: game.name }),
+      );
+    } catch (err) {
+      onNotifyRef.current(t("common.error"), String(err));
+    } finally {
+      setDeletingFiles(false);
+    }
+  };
 
   return (
+    <>
     <Modal
       open={Boolean(game)}
       title={game?.name ?? ""}
@@ -341,6 +369,22 @@ export function GameDetailModal({
 
           {summaryOpen && game.summary && (
             <p className="mc-caption mch-mc-detail__summary">{game.summary}</p>
+          )}
+
+          {downloadedDir && !isDownloadActive && (
+            <div className="mc-row mc-row--between" style={{ gap: "8px", flexWrap: "wrap" }}>
+              <span className="mc-caption mch-download-card__dir" title={downloadedDir}>
+                {t("mc.downloadedFolder")}: {downloadedDir}
+              </span>
+              <div className="mc-row" style={{ gap: "8px" }}>
+                <Button kind="ghost" onClick={() => handleOpenFolder(downloadedDir)}>
+                  {t("downloads.openFolder")}
+                </Button>
+                <Button kind="danger" onClick={() => setConfirmDeleteOpen(true)}>
+                  {t("downloads.deleteFiles")}
+                </Button>
+              </div>
+            </div>
           )}
 
           <div className="mch-mc-workspace">
@@ -589,5 +633,41 @@ export function GameDetailModal({
         </div>
       )}
     </Modal>
+
+    <Modal
+      open={confirmDeleteOpen && Boolean(game && downloadedDir)}
+      title={t("downloads.deleteFilesTitle")}
+      onClose={() => {
+        if (!deletingFiles) setConfirmDeleteOpen(false);
+      }}
+      footer={
+        <div className="mc-row">
+          <Button
+            kind="danger"
+            disabled={deletingFiles}
+            onClick={() => void handleConfirmDeleteDownloadedDir()}
+          >
+            {deletingFiles ? t("downloads.deleting") : t("downloads.deleteFiles")}
+          </Button>
+          <Button
+            kind="ghost"
+            disabled={deletingFiles}
+            onClick={() => setConfirmDeleteOpen(false)}
+          >
+            {t("common.cancel")}
+          </Button>
+        </div>
+      }
+    >
+      {game && downloadedDir && (
+        <div className="mch-list">
+          <p className="mc-caption">
+            {t("downloads.deleteFilesPrompt", { name: game.name })}
+          </p>
+          <span className="mc-caption mch-download-card__dir">{downloadedDir}</span>
+        </div>
+      )}
+    </Modal>
+    </>
   );
 }
