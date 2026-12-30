@@ -746,13 +746,11 @@ export function PackagesPage({
           </div>
 
           <div className="mc-row" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div style={{ flex: 1, minWidth: 220 }}>
-              <Input
-                value={retroQuery}
-                onChange={setRetroQuery}
-                placeholder={t("packages.retroCoresSearchPlaceholder")}
-              />
-            </div>
+            <Input
+              value={retroQuery}
+              onChange={setRetroQuery}
+              placeholder={t("packages.retroCoresSearchPlaceholder")}
+            />
             <Segmented
               items={[
                 `${t("packages.retroCoresAll")} (${retroCatalog?.cores.length ?? 0})`,
