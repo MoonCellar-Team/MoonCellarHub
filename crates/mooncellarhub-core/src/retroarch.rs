@@ -13,6 +13,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,9 +47,12 @@ pub struct RetroCoreCatalogItem {
     pub license: String,
     pub notes: String,
     pub build_date: String,
+    pub crc32: String,
     pub download_url: String,
     pub installed: bool,
     pub installed_path: Option<String>,
+    pub installed_crc32: Option<String>,
+    pub update_available: bool,
     pub removable: bool,
 }
 
@@ -58,15 +62,107 @@ pub struct RetroCoreCatalog {
     pub arch: String,
     pub cores_dir: String,
     pub info_dir: String,
+    pub checked_at: u64,
+    pub updates_available_count: usize,
     pub cores: Vec<RetroCoreCatalogItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IndexEntry {
+    pub id: String,
+    pub build_date: String,
+    pub crc32: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetroCoreUpdateFailure {
+    pub id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetroCoreBatchUpdateResult {
+    pub updated: Vec<String>,
+    pub failed: Vec<RetroCoreUpdateFailure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedCatalogData {
     fetched_at: u64,
     arch: String,
-    entries: Vec<(String, String)>, // (core_id, build_date)
+    entries: Vec<IndexEntry>,
     infos: HashMap<String, CoreInfoMeta>,
+}
+
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut j = 0;
+        while j < 8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+            j += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
+    for &b in bytes {
+        let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[idx];
+    }
+    crc
+}
+
+/// Computes lowercase 8-char hex IEEE 802.3 CRC32 for an in-memory byte slice.
+pub fn crc32_hex(bytes: &[u8]) -> String {
+    format!("{:08x}", !crc32_update(0xFFFF_FFFF, bytes))
+}
+
+/// Streams a file and computes its lowercase 8-char hex IEEE 802.3 CRC32.
+pub fn crc32_file_hex(path: &Path) -> Result<String> {
+    let file = fs::File::open(path)
+        .with_context(|| format!("Failed to open {} for CRC32 check", path.display()))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut buf = [0u8; 64 * 1024];
+    let mut crc = 0xFFFF_FFFFu32;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        crc = crc32_update(crc, &buf[..n]);
+    }
+    Ok(format!("{:08x}", !crc))
+}
+
+fn normalize_crc32(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() == 8 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
+fn is_update_available(remote_crc32: &str, installed_crc32: Option<&str>) -> bool {
+    if remote_crc32.is_empty() {
+        return false;
+    }
+    match installed_crc32 {
+        Some(local) if !local.is_empty() => !local.eq_ignore_ascii_case(remote_crc32),
+        _ => false,
+    }
 }
 
 fn unix_now() -> u64 {
@@ -131,22 +227,26 @@ fn catalog_cache_file(paths: &HubPaths) -> PathBuf {
 }
 
 /// Parses `.index-extended` lines (`<date> <crc32> <filename>.so.zip`).
-pub fn parse_index_extended(raw: &str) -> Vec<(String, String)> {
+pub fn parse_index_extended(raw: &str) -> Vec<IndexEntry> {
     let mut out = Vec::new();
     for line in raw.lines() {
         let mut parts = line.split_whitespace();
         let Some(date) = parts.next() else { continue };
-        let Some(_crc) = parts.next() else { continue };
+        let Some(crc) = parts.next() else { continue };
         let Some(file) = parts.next() else { continue };
         let Some(core_id) = file.strip_suffix(".so.zip") else {
             continue;
         };
         if is_valid_core_id(core_id) {
-            out.push((core_id.to_string(), date.to_string()));
+            out.push(IndexEntry {
+                id: core_id.to_string(),
+                build_date: date.to_string(),
+                crc32: normalize_crc32(crc),
+            });
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out.dedup_by(|a, b| a.0 == b.0);
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
     out
 }
 
@@ -277,17 +377,30 @@ pub fn fetch_catalog(paths: &HubPaths, force_refresh: bool) -> Result<RetroCoreC
     }
 
     let user_home = paths.home();
+    let checked_at = data.fetched_at;
     let mut cores: Vec<RetroCoreCatalogItem> = data
         .entries
         .into_iter()
-        .map(|(id, build_date)| {
+        .map(|entry| {
+            let id = entry.id;
+            let build_date = entry.build_date;
+            let crc32 = entry.crc32;
             let meta = data.infos.get(&id).cloned().unwrap_or_default();
             let filename = format!("{id}.so");
-            let installed_path = installed_by_id.get(&id).cloned().or_else(|| {
+            let installed_path = {
                 let cand = cores_dir.join(&filename);
-                cand.is_file().then(|| cand.to_string_lossy().into_owned())
-            });
+                if cand.is_file() {
+                    Some(cand.to_string_lossy().into_owned())
+                } else {
+                    installed_by_id.get(&id).cloned()
+                }
+            };
             let installed = installed_path.is_some();
+            let installed_crc32 = installed_path
+                .as_deref()
+                .and_then(|p| crc32_file_hex(Path::new(p)).ok());
+            let update_available =
+                installed && is_update_available(&crc32, installed_crc32.as_deref());
             let removable = installed_path
                 .as_deref()
                 .map(|p| Path::new(p).starts_with(user_home))
@@ -310,23 +423,31 @@ pub fn fetch_catalog(paths: &HubPaths, force_refresh: bool) -> Result<RetroCoreC
                 license: meta.license,
                 notes: meta.notes,
                 build_date,
+                crc32,
                 installed,
                 installed_path,
+                installed_crc32,
+                update_available,
                 removable,
             }
         })
         .collect();
 
     cores.sort_by(|a, b| {
-        b.installed
-            .cmp(&a.installed)
+        b.update_available
+            .cmp(&a.update_available)
+            .then_with(|| b.installed.cmp(&a.installed))
             .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
     });
+
+    let updates_available_count = cores.iter().filter(|c| c.update_available).count();
 
     Ok(RetroCoreCatalog {
         arch: arch.to_string(),
         cores_dir: cores_dir.to_string_lossy().into_owned(),
         info_dir: info_dir.to_string_lossy().into_owned(),
+        checked_at,
+        updates_available_count,
         cores,
     })
 }
@@ -391,6 +512,63 @@ pub fn install_core(paths: &HubPaths, core_id: &str, reporter: &dyn Reporter) ->
     Ok(dest_so.to_string_lossy().into_owned())
 }
 
+/// Updates all installed RetroArch cores that have an available update (or the explicit
+/// subset provided in `core_ids`), continuing past individual failures and returning a summary.
+pub fn update_outdated_cores(
+    paths: &HubPaths,
+    core_ids: Option<&[String]>,
+    reporter: &dyn Reporter,
+) -> Result<RetroCoreBatchUpdateResult> {
+    let targets: Vec<String> = match core_ids {
+        Some(ids) if !ids.is_empty() => {
+            let mut deduped = Vec::new();
+            for raw in ids {
+                let id = raw.trim().trim_end_matches(".so").to_string();
+                if !id.is_empty() && !deduped.contains(&id) {
+                    deduped.push(id);
+                }
+            }
+            deduped
+        }
+        _ => fetch_catalog(paths, true)?
+            .cores
+            .into_iter()
+            .filter(|c| c.update_available)
+            .map(|c| c.id)
+            .collect(),
+    };
+
+    let total = targets.len();
+    if total == 0 {
+        return Ok(RetroCoreBatchUpdateResult {
+            updated: Vec::new(),
+            failed: Vec::new(),
+        });
+    }
+
+    let mut updated = Vec::new();
+    let mut failed = Vec::new();
+    for (idx, id) in targets.into_iter().enumerate() {
+        reporter.progress(
+            idx as f32 / total as f32,
+            &format!("Updating RetroArch core {}/{}: {}", idx + 1, total, id),
+        );
+        match install_core(paths, &id, reporter) {
+            Ok(_) => updated.push(id),
+            Err(err) => {
+                let message = format!("{err:#}");
+                reporter.log(&format!("Failed to update RetroArch core {id}: {message}"));
+                failed.push(RetroCoreUpdateFailure { id, error: message });
+            }
+        }
+    }
+    reporter.progress(
+        1.0,
+        &format!("Updated {}/{} RetroArch cores", updated.len(), total),
+    );
+    Ok(RetroCoreBatchUpdateResult { updated, failed })
+}
+
 /// Removes a user-installed RetroArch core `.so` from user-writable RetroArch core directories.
 pub fn remove_core(paths: &HubPaths, core_id: &str) -> Result<()> {
     let id = core_id.trim().trim_end_matches(".so");
@@ -426,15 +604,53 @@ mod tests {
     #[test]
     fn parse_index_extended_extracts_so_zips_and_dates() {
         let sample = "\
-2026-12-28 a1b2c3d4 snes9x_libretro.so.zip
+2026-12-28 A1B2C3D4 snes9x_libretro.so.zip
 2026-12-27 deadbeef mgba_libretro.so.zip
 2026-12-27 11223344 README.txt
 2026-12-28 99887766 snes9x_libretro.so.zip
 ";
         let entries = parse_index_extended(sample);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0], ("mgba_libretro".to_string(), "2026-12-27".to_string()));
-        assert_eq!(entries[1], ("snes9x_libretro".to_string(), "2026-12-28".to_string()));
+        assert_eq!(
+            entries[0],
+            IndexEntry {
+                id: "mgba_libretro".to_string(),
+                build_date: "2026-12-27".to_string(),
+                crc32: "deadbeef".to_string(),
+            }
+        );
+        assert_eq!(
+            entries[1],
+            IndexEntry {
+                id: "snes9x_libretro".to_string(),
+                build_date: "2026-12-28".to_string(),
+                crc32: "a1b2c3d4".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn crc32_matches_standard_ieee_vectors() {
+        assert_eq!(crc32_hex(b""), "00000000");
+        assert_eq!(crc32_hex(b"123456789"), "cbf43926");
+    }
+
+    #[test]
+    fn crc32_file_matches_in_memory_hash() {
+        let tmp = std::env::temp_dir().join(format!("mch-crc32-test-{}.bin", unix_now()));
+        fs::write(&tmp, b"123456789").unwrap();
+        let file_crc = crc32_file_hex(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(file_crc, "cbf43926");
+    }
+
+    #[test]
+    fn update_available_compares_crc32_case_insensitively() {
+        assert!(!is_update_available("deadbeef", Some("DEADBEEF")));
+        assert!(!is_update_available("deadbeef", Some("deadbeef")));
+        assert!(is_update_available("deadbeef", Some("cafebabe")));
+        assert!(!is_update_available("", Some("cafebabe")));
+        assert!(!is_update_available("deadbeef", None));
     }
 
     #[test]

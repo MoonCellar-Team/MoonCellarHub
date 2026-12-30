@@ -918,6 +918,21 @@ async fn retroarch_install_core(app: AppHandle, core_id: String) -> Result<Strin
 }
 
 #[tauri::command]
+async fn retroarch_update_cores(
+    app: AppHandle,
+    core_ids: Option<Vec<String>>,
+) -> Result<retroarch::RetroCoreBatchUpdateResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let reporter = TauriReporter { app };
+        retroarch::update_outdated_cores(&paths, core_ids.as_deref(), &reporter)
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn retroarch_remove_core(core_id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
@@ -2228,6 +2243,7 @@ pub fn run() {
             winetricks_install,
             retroarch_list_cores_catalog,
             retroarch_install_core,
+            retroarch_update_cores,
             retroarch_remove_core,
             prefix_create,
             prefix_delete,

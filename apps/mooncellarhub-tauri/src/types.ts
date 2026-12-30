@@ -125,9 +125,12 @@ export interface RetroCoreCatalogItem {
   license: string;
   notes: string;
   buildDate: string;
+  crc32: string;
   downloadUrl: string;
   installed: boolean;
   installedPath?: string | null;
+  installedCrc32?: string | null;
+  updateAvailable: boolean;
   removable: boolean;
 }
 
@@ -135,7 +138,19 @@ export interface RetroCoreCatalog {
   arch: string;
   coresDir: string;
   infoDir: string;
+  checkedAt: number;
+  updatesAvailableCount: number;
   cores: RetroCoreCatalogItem[];
+}
+
+export interface RetroCoreUpdateFailure {
+  id: string;
+  error: string;
+}
+
+export interface RetroCoreBatchUpdateResult {
+  updated: string[];
+  failed: RetroCoreUpdateFailure[];
 }
 
 export interface SystemInfo {
