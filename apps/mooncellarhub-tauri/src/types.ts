@@ -108,6 +108,37 @@ export interface SteamWineApp {
   prefix: string;
 }
 
+export interface SteamLibraryGame {
+  appId: number;
+  name: string;
+  installed: boolean;
+  installPath?: string | null;
+  sizeOnDisk: number;
+  isProton: boolean;
+  stateFlags: number;
+  playtimeMinutes: number;
+  lastPlayed: number;
+  unlockedAchievements?: number | null;
+  totalAchievements?: number | null;
+  masteredAt?: string | null;
+  mooncellarId?: string | null;
+  mooncellarSlug?: string | null;
+  mooncellarName?: string | null;
+  cover?: string | null;
+  bannerImage?: string | null;
+  summary?: string | null;
+  releaseYear?: number | null;
+  genres: string[];
+  rating?: number | null;
+}
+
+export interface SteamLibrarySnapshot {
+  steamAvailable: boolean;
+  isFlatpak: boolean;
+  mooncellarLinked: boolean;
+  games: SteamLibraryGame[];
+}
+
 export interface RetroCore {
   name: string;
   path: string;
@@ -752,6 +783,7 @@ export interface DownloadTask {
     | "aria2c"
     | "system"
     | "legendary"
+    | "steam"
     | "retroarch"
     | "proton"
     | "umu"

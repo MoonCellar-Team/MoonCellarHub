@@ -206,6 +206,21 @@ pub struct MoonCellarUserLibrary {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct MoonCellarSteamEntry {
+    pub game_id: String,
+    pub app_id: u64,
+    pub playtime: u64,
+    pub last_played: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlocked: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastered_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct DeviceCodeResponse {
     pub device_code: String,
     pub user_code: String,
@@ -559,6 +574,24 @@ impl MoonCellarClient {
             playthroughs,
             ratings,
         })
+    }
+
+    /// Fetches the linked Steam library synced to a MoonCellar user profile via `POST /steam/library`.
+    pub fn get_steam_library(&self, user_name: &str) -> Result<Vec<MoonCellarSteamEntry>> {
+        let trimmed = user_name.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/steam/library", self.api_base_url);
+        let body = json!({
+            "userName": trimmed,
+            "sortBy": "lastPlayed",
+            "sortOrder": "desc",
+        });
+        let json = http::post_json(&url, &body, None, &[], API_TIMEOUT_SECS)
+            .context("Failed to load MoonCellar Steam library")?;
+        let arr = json["games"].as_array().cloned().unwrap_or_default();
+        Ok(arr.iter().filter_map(parse_steam_library_entry_json).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1049,6 +1082,23 @@ pub fn parse_user_rating_json(val: &Value) -> Option<MoonCellarUserRating> {
         game_id,
         user_id,
         rating,
+    })
+}
+
+pub fn parse_steam_library_entry_json(val: &Value) -> Option<MoonCellarSteamEntry> {
+    let game_id = val.get("gameId").and_then(Value::as_str)?.to_string();
+    let app_id = val.get("appId").and_then(Value::as_u64)?;
+    if app_id == 0 {
+        return None;
+    }
+    Some(MoonCellarSteamEntry {
+        game_id,
+        app_id,
+        playtime: val.get("playtime").and_then(Value::as_u64).unwrap_or(0),
+        last_played: val.get("lastPlayed").and_then(Value::as_u64).unwrap_or(0),
+        unlocked: val.get("unlocked").and_then(Value::as_u64).map(|n| n as u32),
+        total: val.get("total").and_then(Value::as_u64).map(|n| n as u32),
+        mastered_at: non_empty_str(val.get("masteredAt")),
     })
 }
 

@@ -13,7 +13,8 @@ export function isGameDownload(task: DownloadTask): boolean {
     task.kind === "http" ||
     task.kind === "aria2c" ||
     task.kind === "system" ||
-    task.kind === "legendary"
+    task.kind === "legendary" ||
+    task.kind === "steam"
   );
 }
 
