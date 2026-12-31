@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { formatSpeed, isActiveDownload } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { useDownloads } from "../../lib/liveStore";
@@ -55,6 +55,42 @@ export function TvShell({
 }) {
   const { t } = useI18n();
   const downloads = useDownloads();
+  const quickPanelRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  // Move gamepad focus into Quick Menu on open, and restore previous focus on close.
+  useEffect(() => {
+    if (quickOpen) {
+      const prev =
+        document.querySelector<HTMLElement>("[data-mc-focused='true']") ??
+        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      if (prev && !quickPanelRef.current?.contains(prev)) {
+        prevFocusRef.current = prev;
+      }
+      const raf = requestAnimationFrame(() => {
+        const panel = quickPanelRef.current;
+        if (!panel) return;
+        const first = panel.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])");
+        if (!first) return;
+        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
+          el.removeAttribute("data-mc-focused");
+        });
+        first.setAttribute("data-mc-focused", "true");
+        first.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+
+    const prev = prevFocusRef.current;
+    prevFocusRef.current = null;
+    if (prev && prev.isConnected && prev.hasAttribute("data-mc-focusable")) {
+      document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
+        el.removeAttribute("data-mc-focused");
+      });
+      prev.setAttribute("data-mc-focused", "true");
+      prev.focus({ preventScroll: true });
+    }
+  }, [quickOpen]);
 
   const { activeCount, activeSpeed } = useMemo(() => {
     let count = 0;
@@ -116,10 +152,6 @@ export function TvShell({
         </button>
       </header>
 
-      <main className="mch-tv-viewport">
-        <div className="mch-tv-content">{children}</div>
-      </main>
-
       {quickOpen && (
         <>
           <div
@@ -127,7 +159,12 @@ export function TvShell({
             style={{ background: "rgba(8, 10, 14, 0.35)" }}
             onClick={onCloseQuick}
           />
-          <div className="mch-tv-quick-panel mc-modal" role="dialog" aria-label={t("tv.quickUtilities")}>
+          <div
+            ref={quickPanelRef}
+            className="mch-tv-quick-panel mc-modal"
+            role="dialog"
+            aria-label={t("tv.quickUtilities")}
+          >
             <div className="mch-tv-quick-panel__head">
               <span>{t("tv.quickUtilities")}</span>
               <GamepadGlyph button="VIEW" />
@@ -225,6 +262,10 @@ export function TvShell({
           </div>
         </>
       )}
+
+      <main className="mch-tv-viewport">
+        <div className="mch-tv-content">{children}</div>
+      </main>
 
       <TvHud
         prompts={hudPrompts}

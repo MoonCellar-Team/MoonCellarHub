@@ -82,7 +82,7 @@ export function MoonCellarPage({
   const gridHostRef = useRef<HTMLDivElement | null>(null);
   const {
     columns,
-    pageSize,
+    pageSize: adaptivePageSize,
     ready: gridReady,
   } = useAdaptivePageSize(gridHostRef, {
     minItemWidth: GRID_MIN_CARD_WIDTH,
@@ -90,6 +90,8 @@ export function MoonCellarPage({
     targetCount: TARGET_PAGE_SIZE,
     maxCount: MAX_PAGE_SIZE,
   });
+  const effectiveReady = tvMode || gridReady;
+  const pageSize = tvMode ? TARGET_PAGE_SIZE : adaptivePageSize;
   const activeQueryRef = useRef("");
   const searchSeqRef = useRef(0);
   const prevPageSizeRef = useRef<number | null>(null);
@@ -382,7 +384,7 @@ export function MoonCellarPage({
   };
 
   useEffect(() => {
-    if (!gridReady) return;
+    if (!effectiveReady) return;
     prevPageSizeRef.current = pageSize;
     if (activeTab === "all") {
       void searchAll(query, 1, pageSize);
@@ -392,10 +394,10 @@ export function MoonCellarPage({
       void loadCategoryTab(activeTab, query);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridReady, activeTab, categoryGameIds, installedKey]);
+  }, [effectiveReady, tvMode, activeTab, categoryGameIds, installedKey]);
 
   useEffect(() => {
-    if (!gridReady) return;
+    if (!effectiveReady) return;
     const prevSize = prevPageSizeRef.current;
     if (prevSize === null || prevSize === pageSize) {
       prevPageSizeRef.current = pageSize;
@@ -410,7 +412,7 @@ export function MoonCellarPage({
     } else {
       setPage(nextPage);
     }
-  }, [gridReady, pageSize, activeTab, searchAll]);
+  }, [effectiveReady, pageSize, activeTab, searchAll]);
 
   const gridStyle = useMemo(
     () => ({ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }),

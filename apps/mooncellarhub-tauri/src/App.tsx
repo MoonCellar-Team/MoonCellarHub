@@ -669,6 +669,7 @@ export function App() {
   useGamepadNav({
     onPrevTab: () => {
       if (isTvMode) {
+        if (tvQuickOpen) return;
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
         const nextIdx =
           cur < 0 ? tvNavItems.length - 1 : (cur - 1 + tvNavItems.length) % tvNavItems.length;
@@ -681,6 +682,7 @@ export function App() {
     },
     onNextTab: () => {
       if (isTvMode) {
+        if (tvQuickOpen) return;
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
         const nextIdx = cur < 0 ? 0 : (cur + 1) % tvNavItems.length;
         const next = tvNavItems[nextIdx];
@@ -717,10 +719,18 @@ export function App() {
 
   useGamepadActions({
     enabled: isTvMode,
-    onActionX: () => emitTvAction("action_x"),
-    onActionY: () => emitTvAction("action_y"),
-    onPrevSubtab: () => emitTvAction("prev_subtab"),
-    onNextSubtab: () => emitTvAction("next_subtab"),
+    onActionX: () => {
+      if (!tvQuickOpen) emitTvAction("action_x");
+    },
+    onActionY: () => {
+      if (!tvQuickOpen) emitTvAction("action_y");
+    },
+    onPrevSubtab: () => {
+      if (!tvQuickOpen) emitTvAction("prev_subtab");
+    },
+    onNextSubtab: () => {
+      if (!tvQuickOpen) emitTvAction("next_subtab");
+    },
     onMenu: () => {
       if (tvQuickOpen) setTvQuickOpen(false);
       else emitTvAction("menu");
