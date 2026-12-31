@@ -30,7 +30,6 @@ import { TvShell, type TvNavItem } from "./components/tv/TvShell";
 import {
   BrandLogo,
   Button,
-  GamepadHints,
   Icon,
   Segmented,
   StatusBadge,
@@ -1586,7 +1585,6 @@ export function App() {
             if (next === 4) setPackagesInitialSection(0);
             setTab(next);
           }}
-          showShoulders
           ariaLabel={t("shell.sectionsAria")}
         />
       </div>
@@ -1594,19 +1592,6 @@ export function App() {
       {pageContent}
 
       <ToastHost items={toasts} />
-      <GamepadHints
-        gamepadName={gamepadName}
-        runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : t("shell.webMode")}
-        labels={{
-          navKeys: t("gamepad.navKeys"),
-          navAction: t("gamepad.navAction"),
-          selectKeys: t("gamepad.selectKeys"),
-          selectAction: t("gamepad.selectAction"),
-          tabsKeys: t("gamepad.tabsKeys"),
-          tabsAction: t("gamepad.tabsAction"),
-          connected: (name) => t("gamepad.connected", { name }),
-        }}
-      />
     </main>
   );
 }
