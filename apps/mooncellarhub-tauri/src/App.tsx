@@ -626,12 +626,6 @@ export function App() {
     { key: "B", label: t("tv.hudBack") },
     { key: "VIEW", label: t("tv.hudQuickMenu") },
   ]);
-  const downloadsForNav = useDownloads();
-  const activeDownloadsCount = useMemo(
-    () => downloadsForNav.filter(isActiveDownload).length,
-    [downloadsForNav],
-  );
-
   const emitTvAction = useCallback((type: string) => {
     setTvActionSignal((prev) => ({ type, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
@@ -643,30 +637,20 @@ export function App() {
       { id: "legendary", label: t("tab.legendary") },
       { id: "wine", label: t("tab.wineUmu") },
       { id: "packages", label: t("tab.packages"), badge: totalPackageUpdates || undefined },
-      { id: "downloads", label: t("downloads.navLabel"), badge: activeDownloadsCount || undefined },
-      { id: "settings", label: t("shell.settings") },
     ],
-    [t, totalPackageUpdates, activeDownloadsCount],
+    [t, totalPackageUpdates],
   );
 
   const activeTvNavId = useMemo(() => {
-    if (headerView === "downloads") return "downloads";
-    if (headerView === "settings" || headerView === "logs") return "settings";
+    if (headerView === "downloads" || headerView === "settings" || headerView === "logs") {
+      return "";
+    }
     if (headerView === "editor") return "launchers";
     return ["launchers", "mooncellar", "legendary", "wine", "packages"][tab] ?? "launchers";
   }, [headerView, tab]);
 
   const selectTvNav = useCallback((id: string) => {
     setTvQuickOpen(false);
-    if (id === "downloads") {
-      setHeaderView("downloads");
-      return;
-    }
-    if (id === "settings") {
-      setSettingsInitialTab("general");
-      setHeaderView("settings");
-      return;
-    }
     const idx = ["launchers", "mooncellar", "legendary", "wine", "packages"].indexOf(id);
     if (idx !== -1) {
       setHeaderView(null);
@@ -679,7 +663,9 @@ export function App() {
     onPrevTab: () => {
       if (isTvMode) {
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
-        const next = tvNavItems[(cur - 1 + tvNavItems.length) % tvNavItems.length];
+        const nextIdx =
+          cur < 0 ? tvNavItems.length - 1 : (cur - 1 + tvNavItems.length) % tvNavItems.length;
+        const next = tvNavItems[nextIdx];
         if (next) selectTvNav(next.id);
         return;
       }
@@ -689,7 +675,8 @@ export function App() {
     onNextTab: () => {
       if (isTvMode) {
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
-        const next = tvNavItems[(cur + 1) % tvNavItems.length];
+        const nextIdx = cur < 0 ? 0 : (cur + 1) % tvNavItems.length;
+        const next = tvNavItems[nextIdx];
         if (next) selectTvNav(next.id);
         return;
       }

@@ -139,7 +139,7 @@ const en = {
   "tv.playNow": "Play Now",
   "tv.stopGame": "Stop Game",
   "tv.actions": "Actions",
-  "tv.quickUtilities": "Quick Utilities",
+  "tv.quickUtilities": "Quick Menu",
   "tv.gameActions": "Game Actions",
   "tv.closeDrawer": "Close actions drawer",
   "tv.addNewGame": "Add New Game",
