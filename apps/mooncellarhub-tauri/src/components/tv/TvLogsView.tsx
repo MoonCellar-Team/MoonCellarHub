@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { useProgress, type ProgressState } from "../../lib/liveStore";
 import { isTauriRuntime } from "../../lib/tauri";
-import { ProgressBar, Scrollbar } from "../../mooncellar-ui";
-import type { TvHudPrompt } from "./TvShell";
+import { GamepadGlyph, ProgressBar, Scrollbar, type TvHudPrompt } from "../../mooncellar-ui";
 
 export function TvLogsView({
   progress: progressProp,
@@ -110,7 +109,7 @@ export function TvLogsView({
             disabled={logs.length === 0}
             onClick={() => onCopy(logText)}
           >
-            <span className="mch-gp-btn mch-gp-x">X</span>
+            <GamepadGlyph button="X" />
             <span>{t("logs.copyLog")}</span>
           </button>
           <button
@@ -120,7 +119,7 @@ export function TvLogsView({
             disabled={logs.length === 0}
             onClick={handleClear}
           >
-            <span className="mch-gp-btn mch-gp-y">Y</span>
+            <GamepadGlyph button="Y" />
             <span>{t("logs.clear")}</span>
           </button>
           <button
@@ -129,7 +128,7 @@ export function TvLogsView({
             data-mc-focusable=""
             onClick={onBack}
           >
-            <span className="mch-gp-btn mch-gp-b">B</span>
+            <GamepadGlyph button="B" />
             <span>{t("common.back")}</span>
           </button>
         </div>

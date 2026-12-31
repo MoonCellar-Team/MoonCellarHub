@@ -9,8 +9,8 @@ import {
 } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { useDownloads } from "../../lib/liveStore";
+import { GamepadGlyph, type TvHudPrompt } from "../../mooncellar-ui";
 import type { DownloadTask } from "../../types";
-import type { TvHudPrompt } from "./TvShell";
 
 export function TvDownloadsView({
   onCancel,
@@ -231,7 +231,7 @@ export function TvDownloadsView({
                   }}
                 >
                   <span>＋ {t("tv.hudCreateLauncher")}</span>
-                  <span className="mch-gp-btn mch-gp-a">A</span>
+                  <GamepadGlyph button="A" />
                 </button>
               )}
 
@@ -304,7 +304,7 @@ export function TvDownloadsView({
                 gap: 8,
               }}
             >
-              <span className="mch-gp-btn mch-gp-b">B</span>
+              <GamepadGlyph button="B" />
               <span>{t("tv.closeDrawer")}</span>
             </div>
           </div>

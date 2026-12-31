@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import type { TvHudPrompt } from "../components/tv/TvShell";
-import { TvTwoPane } from "../components/tv/TvTwoPane";
 import { useI18n } from "../lib/i18n";
+import { TvTwoPane, type TvHudPrompt } from "../mooncellar-ui";
 import {
   Box,
   Button,

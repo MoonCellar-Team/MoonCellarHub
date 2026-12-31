@@ -3,13 +3,10 @@ import { useMemo } from "react";
 import { formatSpeed, isActiveDownload } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { useDownloads } from "../../lib/liveStore";
-import { BrandLogo } from "../../mooncellar-ui";
+import { BrandLogo, GamepadGlyph, TvHud, type TvHudPrompt } from "../../mooncellar-ui";
 import "./tv.css";
 
-export interface TvHudPrompt {
-  key: "A" | "B" | "X" | "Y" | "MENU" | "VIEW" | "R3";
-  label: string;
-}
+export type { TvHudPrompt };
 
 export interface TvNavItem {
   id: string;
@@ -71,16 +68,6 @@ export function TvShell({
     return { activeCount: count, activeSpeed: speed };
   }, [downloads]);
 
-  const renderGlyph = (key: TvHudPrompt["key"]) => {
-    if (key === "A") return <span className="mch-gp-btn mch-gp-a">A</span>;
-    if (key === "B") return <span className="mch-gp-btn mch-gp-b">B</span>;
-    if (key === "X") return <span className="mch-gp-btn mch-gp-x">X</span>;
-    if (key === "Y") return <span className="mch-gp-btn mch-gp-y">Y</span>;
-    if (key === "MENU") return <span className="mch-gp-sys">☰</span>;
-    if (key === "R3") return <span className="mch-gp-sys">R3</span>;
-    return <span className="mch-gp-sys">VIEW</span>;
-  };
-
   return (
     <div className="mch-tv-app">
       <header className="mch-tv-topbar">
@@ -89,7 +76,7 @@ export function TvShell({
         </div>
 
         <nav className="mch-tv-nav-rail" aria-label={t("shell.sectionsAria")}>
-          <span className="mch-gp-shoulder">LB</span>
+          <GamepadGlyph button="LB" />
           <div className="mch-tv-nav-tabs" role="tablist">
             {navItems.map((item) => {
               const active = item.id === activeNavId;
@@ -110,7 +97,7 @@ export function TvShell({
               );
             })}
           </div>
-          <span className="mch-gp-shoulder">RB</span>
+          <GamepadGlyph button="RB" />
         </nav>
 
         <button
@@ -125,7 +112,7 @@ export function TvShell({
               ? formatSpeed(activeSpeed)
               : t("tv.quickUtilities")}
           </span>
-          <span className="mch-gp-sys">VIEW</span>
+          <GamepadGlyph button="VIEW" />
         </button>
       </header>
 
@@ -141,19 +128,9 @@ export function TvShell({
             onClick={onCloseQuick}
           />
           <div className="mch-tv-quick-panel mc-modal" role="dialog" aria-label={t("tv.quickUtilities")}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingBottom: 8,
-                borderBottom: "1px solid rgba(255,255,255,0.08)",
-              }}
-            >
-              <span style={{ fontWeight: 800, fontSize: 14.5, color: "#fff" }}>
-                {t("tv.quickUtilities")}
-              </span>
-              <span className="mch-gp-sys">VIEW</span>
+            <div className="mch-tv-quick-panel__head">
+              <span>{t("tv.quickUtilities")}</span>
+              <GamepadGlyph button="VIEW" />
             </div>
 
             <button
@@ -249,20 +226,11 @@ export function TvShell({
         </>
       )}
 
-      <footer className="mch-tv-hud">
-        <div className="mch-tv-hud__prompts">
-          {hudPrompts.map((p, idx) => (
-            <span key={`${p.key}-${idx}`} className="mch-tv-hud__item">
-              {renderGlyph(p.key)}
-              <span>{p.label}</span>
-            </span>
-          ))}
-        </div>
-        <div className="mch-tv-hud__device">
-          <span className="mch-tv-hud__dot" />
-          <span>{gamepadName ? gamepadName.slice(0, 32) : runtimeLabel}</span>
-        </div>
-      </footer>
+      <TvHud
+        prompts={hudPrompts}
+        deviceLabel={gamepadName ? gamepadName.slice(0, 32) : runtimeLabel}
+        connected={Boolean(gamepadName)}
+      />
     </div>
   );
 }

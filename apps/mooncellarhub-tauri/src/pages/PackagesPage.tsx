@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
-import type { TvHudPrompt } from "../components/tv/TvShell";
-import { TvTwoPane } from "../components/tv/TvTwoPane";
+import { TvTwoPane, type TvHudPrompt } from "../mooncellar-ui";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";

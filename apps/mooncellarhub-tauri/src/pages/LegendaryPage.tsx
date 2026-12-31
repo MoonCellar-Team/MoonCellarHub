@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { PathPicker } from "../components/PathPicker";
-import type { TvHudPrompt } from "../components/tv/TvShell";
+import { GamepadGlyph, type TvHudPrompt } from "../mooncellar-ui";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -369,7 +369,7 @@ export function LegendaryPage({
       {tvMode && (
         <div className="mch-tv-subbar">
           <div className="mch-tv-subtabs">
-            <span className="mch-gp-trigger">LT</span>
+            <GamepadGlyph button="LT" />
             {tabLabels.map((label, idx) => (
               <button
                 key={label}
@@ -380,7 +380,7 @@ export function LegendaryPage({
                 {label}
               </button>
             ))}
-            <span className="mch-gp-trigger">RT</span>
+            <GamepadGlyph button="RT" />
           </div>
           <div className="mch-tv-subbar-right">
             <Button

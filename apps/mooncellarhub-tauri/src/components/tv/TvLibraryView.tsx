@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { artworkSrc } from "../../lib/tauri";
 import type { TvLibraryViewMode } from "../../lib/uiMode";
+import { GamepadGlyph, type TvHudPrompt } from "../../mooncellar-ui";
 import type {
   Launcher,
   LauncherArtwork,
   LauncherExportStatus,
   RunningLauncher,
 } from "../../types";
-import type { TvHudPrompt } from "./TvShell";
 
 function formatHours(seconds: number): string {
   if (!seconds || seconds < 60) return "< 1m";
@@ -195,7 +195,7 @@ export function TvLibraryView({
     <>
       <div className="mch-tv-subbar">
         <div className="mch-tv-subtabs">
-          <span className="mch-gp-trigger">LT</span>
+          <GamepadGlyph button="LT" />
           {categories.map((cat, idx) => (
             <button
               key={cat.id}
@@ -206,7 +206,7 @@ export function TvLibraryView({
               {cat.label}
             </button>
           ))}
-          <span className="mch-gp-trigger">RT</span>
+          <GamepadGlyph button="RT" />
         </div>
 
         <div className="mch-tv-subbar-right">
@@ -216,7 +216,7 @@ export function TvLibraryView({
             data-mc-focusable=""
             onClick={() => onCycleViewMode(1)}
           >
-            <span className="mch-gp-sys">R3</span>
+            <GamepadGlyph button="R3" />
             <span className="mch-tv-view-switcher__arrow">◀</span>
             <span>{viewLabel}</span>
             <span className="mch-tv-view-switcher__arrow">▶</span>
@@ -266,7 +266,7 @@ export function TvLibraryView({
                 heroRunning ? onStop(focusedLauncher.name) : onRun(focusedLauncher.name)
               }
             >
-              <span className="mch-gp-btn mch-gp-a">A</span>
+              <GamepadGlyph button="A" />
               <span>{heroRunning ? t("tv.stopGame") : t("tv.playNow")}</span>
             </button>
             <button
@@ -274,7 +274,7 @@ export function TvLibraryView({
               className="mch-tv-cta mch-tv-cta--secondary"
               onClick={() => onEdit(focusedLauncher)}
             >
-              <span className="mch-gp-btn mch-gp-x">X</span>
+              <GamepadGlyph button="X" />
               <span>{t("tv.hudEdit")}</span>
             </button>
             <button
@@ -282,7 +282,7 @@ export function TvLibraryView({
               className="mch-tv-cta mch-tv-cta--secondary"
               onClick={() => setDrawerLauncher(focusedLauncher)}
             >
-              <span className="mch-gp-sys">☰</span>
+              <GamepadGlyph button="MENU" />
               <span>{t("tv.actions")}</span>
             </button>
           </div>
@@ -409,7 +409,7 @@ export function TvLibraryView({
                 <span>
                   {runningMap.has(drawerLauncher.name) ? `■ ${t("tv.stopGame")}` : `▶ ${t("tv.playNow")}`}
                 </span>
-                <span className="mch-gp-btn mch-gp-a">A</span>
+                <GamepadGlyph button="A" />
               </button>
 
               <button
@@ -423,7 +423,7 @@ export function TvLibraryView({
                 }}
               >
                 <span>✎ {t("tv.hudEdit")}</span>
-                <span className="mch-gp-btn mch-gp-x">X</span>
+                <GamepadGlyph button="X" />
               </button>
 
               <button
@@ -437,7 +437,7 @@ export function TvLibraryView({
                 }}
               >
                 <span>★ {t("tv.hudFavorite")}</span>
-                <span className="mch-gp-btn mch-gp-y">Y</span>
+                <GamepadGlyph button="Y" />
               </button>
 
               <button
@@ -490,7 +490,7 @@ export function TvLibraryView({
                 gap: 8,
               }}
             >
-              <span className="mch-gp-btn mch-gp-b">B</span>
+              <GamepadGlyph button="B" />
               <span>{t("tv.closeDrawer")}</span>
             </div>
           </div>

@@ -22,12 +22,11 @@ import {
   type Locale,
 } from "./lib/i18n";
 import { invokeOrFallback, isTauriRuntime } from "./lib/tauri";
-import { useTvGamepadActions } from "./lib/tvGamepad";
 import { useTvLibraryView, useUiMode } from "./lib/uiMode";
 import { TvDownloadsView } from "./components/tv/TvDownloadsView";
 import { TvLibraryView } from "./components/tv/TvLibraryView";
 import { TvLogsView } from "./components/tv/TvLogsView";
-import { TvShell, type TvHudPrompt, type TvNavItem } from "./components/tv/TvShell";
+import { TvShell, type TvNavItem } from "./components/tv/TvShell";
 import {
   BrandLogo,
   Button,
@@ -36,9 +35,11 @@ import {
   Segmented,
   StatusBadge,
   ToastHost,
+  useGamepadActions,
   useGamepadNav,
   type IconName,
   type ToastItem,
+  type TvHudPrompt,
 } from "./mooncellar-ui";
 import "./mooncellarhub.css";
 import { LaunchersPage } from "./pages/LaunchersPage";
@@ -720,7 +721,7 @@ export function App() {
     onGamepadChange: (_connected, name) => setGamepadName(name),
   });
 
-  useTvGamepadActions({
+  useGamepadActions({
     enabled: isTvMode,
     onActionX: () => emitTvAction("action_x"),
     onActionY: () => emitTvAction("action_y"),

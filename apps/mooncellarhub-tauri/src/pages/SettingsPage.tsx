@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PathPicker } from "../components/PathPicker";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
-import type { TvHudPrompt } from "../components/tv/TvShell";
-import { TvTwoPane } from "../components/tv/TvTwoPane";
+import { TvTwoPane, type TvHudPrompt } from "../mooncellar-ui";
 import type { UiModePreference } from "../lib/uiMode";
 import { invokeOrFallback } from "../lib/tauri";
 import {

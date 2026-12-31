@@ -3,8 +3,7 @@ import { CodeBox } from "../components/CodeBox";
 import { DiscInstallerCard } from "../components/DiscInstallerCard";
 import { LauncherFilesSidebar } from "../components/LauncherFilesSidebar";
 import { PathPicker } from "../components/PathPicker";
-import type { TvHudPrompt } from "../components/tv/TvShell";
-import { TvTwoPane } from "../components/tv/TvTwoPane";
+import { GamepadGlyph, TvTwoPane, type TvHudPrompt } from "../mooncellar-ui";
 import {
   defaultEmulatorExecutable,
   emulatorExecPlaceholderArgs,
@@ -1766,7 +1765,7 @@ export function EditorPage({
                   decoding="async"
                 />
               )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
                 <span className="mch-tv-banner__title">{draft.name || title}</span>
                 <span className="mch-tv-chip">
                   {(draft.info.type || "native").toUpperCase()}
@@ -1781,7 +1780,7 @@ export function EditorPage({
                 onClick={onCancel}
                 disabled={busy}
               >
-                <span className="mch-gp-btn mch-gp-b">B</span>
+                <GamepadGlyph button="B" />
                 <span>{t("common.cancel")}</span>
               </button>
               <button
@@ -1791,7 +1790,7 @@ export function EditorPage({
                 onClick={onSave}
                 disabled={busy || !draft.name.trim()}
               >
-                <span className="mch-gp-btn mch-gp-x">X</span>
+                <GamepadGlyph button="X" />
                 <span>{t("common.save")}</span>
               </button>
             </div>

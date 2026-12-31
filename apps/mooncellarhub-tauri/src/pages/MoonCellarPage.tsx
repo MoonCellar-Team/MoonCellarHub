@@ -6,7 +6,7 @@ import {
   primaryStatusKey,
 } from "../components/mooncellar/helpers";
 import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
-import type { TvHudPrompt } from "../components/tv/TvShell";
+import { GamepadGlyph, type TvHudPrompt } from "../mooncellar-ui";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -506,7 +506,7 @@ export function MoonCellarPage({
       {tvMode && (
         <div className="mch-tv-subbar">
           <div className="mch-tv-subtabs">
-            <span className="mch-gp-trigger">LT</span>
+            <GamepadGlyph button="LT" />
             {mcTabs.map((item) => (
               <button
                 key={item.key}
@@ -520,7 +520,7 @@ export function MoonCellarPage({
                 {item.label}
               </button>
             ))}
-            <span className="mch-gp-trigger">RT</span>
+            <GamepadGlyph button="RT" />
           </div>
           <div className="mch-tv-subbar-right">
             <StatusBadge tone={config.sources.some((s) => s.enabled) ? "positive" : "attention"}>
