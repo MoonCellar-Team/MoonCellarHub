@@ -49,6 +49,29 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             _ => split_env_and_wrappers(&setting.value, &mut pre_env, &mut pre_wrappers),
         }
     }
+    let is_proton_based = matches!(info.kind.as_str(), "proton" | "umu")
+        || (info.kind == "legendary"
+            && matches!(
+                info.runner_type.as_deref().unwrap_or("wine"),
+                "proton" | "umu"
+            ));
+    if is_proton_based {
+        let has_host_lc_all = pre_env.iter().any(|item| {
+            split_shell_tokens(item)
+                .iter()
+                .any(|tok| tok.starts_with("HOST_LC_ALL="))
+        });
+        if !has_host_lc_all {
+            let lc_all_val = pre_env.iter().find_map(|item| {
+                split_shell_tokens(item)
+                    .into_iter()
+                    .find_map(|tok| tok.strip_prefix("LC_ALL=").map(str::to_string))
+            });
+            if let Some(val) = lc_all_val {
+                pre_env.push(format!("HOST_LC_ALL={}", val));
+            }
+        }
+    }
     let mut pre: Vec<String> = Vec::with_capacity(pre_env.len() + pre_wrappers.len() + 2);
     pre.extend(pre_env.iter().cloned());
     pre.extend(pre_wrappers);
@@ -86,10 +109,11 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
         "proton" => {
             let exec = opt(&info.exec);
-            let runner = crate::wine::resolve_proton_executable(&resolve_with_default(
+            let runner = resolve_proton_runner(
                 &info.runner,
                 app_cfg.default_executable_for("proton"),
-            ));
+                paths,
+            );
             let prefix = info
                 .prefix
                 .as_deref()
@@ -261,10 +285,11 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     umu_bin, id
                 ));
             } else {
-                let runner = crate::wine::resolve_proton_executable(&resolve_with_default(
+                let runner = resolve_proton_runner(
                     &info.runner,
                     app_cfg.default_executable_for("proton"),
-                ));
+                    paths,
+                );
                 let prefix = trimmed_prefix
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
@@ -387,6 +412,25 @@ fn resolve_with_default(field: &Option<String>, default: Option<&str>) -> String
     } else {
         String::new()
     }
+}
+
+fn resolve_proton_runner(
+    field: &Option<String>,
+    default: Option<&str>,
+    paths: &HubPaths,
+) -> String {
+    let raw = resolve_with_default(field, default);
+    let candidate = if raw.is_empty() {
+        let normalized = crate::umu::normalize_proton_path("", paths);
+        if Path::new(&normalized).exists() {
+            normalized
+        } else {
+            String::new()
+        }
+    } else {
+        raw
+    };
+    crate::wine::resolve_proton_executable(&candidate)
 }
 
 /// Converts Flatpak export wrapper paths (e.g.
@@ -1135,6 +1179,68 @@ mod tests {
         assert!(
             !cmd.contains("PROTON_ENABLE_WAYLAND=1"),
             "Wineland should skip Enable Wayland: {cmd}"
+        );
+    }
+
+    #[test]
+    fn proton_and_umu_mirror_lc_all_to_host_lc_all() {
+        let mut umu_l = launcher("umu");
+        umu_l.settings.push(LauncherSetting {
+            name: "Add variables or commands".into(),
+            value: "LC_ALL=ru_RU.UTF-8".into(),
+        });
+        let umu_cmd = build(&umu_l, &paths());
+        assert!(
+            umu_cmd.contains("HOST_LC_ALL=ru_RU.UTF-8"),
+            "UMU should mirror LC_ALL to HOST_LC_ALL: {umu_cmd}"
+        );
+
+        let mut proton_l = launcher("proton");
+        proton_l.settings.push(LauncherSetting {
+            name: "Add variables or commands".into(),
+            value: "LC_ALL=ja_JP.UTF-8".into(),
+        });
+        let proton_cmd = build(&proton_l, &paths());
+        assert!(
+            proton_cmd.contains("HOST_LC_ALL=ja_JP.UTF-8"),
+            "Proton should mirror LC_ALL to HOST_LC_ALL: {proton_cmd}"
+        );
+
+        // Explicit HOST_LC_ALL must not be duplicated or overridden.
+        umu_l.settings.push(LauncherSetting {
+            name: "Set locale (HOST_LC_ALL)".into(),
+            value: "HOST_LC_ALL=en_US.UTF-8".into(),
+        });
+        let explicit_cmd = build(&umu_l, &paths());
+        assert!(explicit_cmd.contains("HOST_LC_ALL=en_US.UTF-8"));
+        assert!(!explicit_cmd.contains("HOST_LC_ALL=ru_RU.UTF-8"));
+    }
+
+    #[test]
+    fn proton_empty_runner_falls_back_to_installed_proton_tool() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-test-proton-fallback-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = HubPaths::with_root(&root);
+        let compat_dir = p.primary_compatibility_dir().join("Proton-GE Latest");
+        std::fs::create_dir_all(&compat_dir).unwrap();
+        let proton_bin = compat_dir.join("proton");
+        std::fs::write(&proton_bin, "#!/bin/sh\n").unwrap();
+
+        let mut info = LauncherInfo::new("proton");
+        info.exec = Some("/games/Game/Game.exe".into());
+        let l = Launcher {
+            name: "Fallback Proton".into(),
+            info,
+            settings: vec![],
+        };
+        let cmd = build(&l, &p);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            cmd.contains(&format!("\"{}\" run \"/games/Game/Game.exe\"", proton_bin.display())),
+            "proton with empty runner should fall back to detected Proton binary: {cmd}"
         );
     }
 }
