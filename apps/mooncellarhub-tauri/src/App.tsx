@@ -620,6 +620,7 @@ export function App() {
   } = useUiMode();
   const { viewMode: tvLibraryView, cycleViewMode: cycleTvLibraryView } = useTvLibraryView();
   const [tvQuickOpen, setTvQuickOpen] = useState(false);
+  const tvActionSeqRef = useRef(0);
   const [tvActionSignal, setTvActionSignal] = useState<{ type: string; seq: number } | null>(null);
   const [tvHudPrompts, setTvHudPrompts] = useState<TvHudPrompt[]>([
     { key: "A", label: t("tv.hudSelect") },
@@ -627,8 +628,15 @@ export function App() {
     { key: "VIEW", label: t("tv.hudQuickMenu") },
   ]);
   const emitTvAction = useCallback((type: string) => {
-    setTvActionSignal((prev) => ({ type, seq: (prev?.seq ?? 0) + 1 }));
+    tvActionSeqRef.current += 1;
+    setTvActionSignal({ type, seq: tvActionSeqRef.current });
   }, []);
+
+  // Consume one-shot TV action signals immediately after child effects run,
+  // so newly mounted pages (e.g. EditorPage) never replay a stale signal.
+  useEffect(() => {
+    if (tvActionSignal) setTvActionSignal(null);
+  }, [tvActionSignal]);
 
   const tvNavItems: TvNavItem[] = useMemo(
     () => [
