@@ -127,7 +127,7 @@ fn app_executable() -> String {
                 .ok()
                 .map(|path| path.to_string_lossy().into_owned())
         })
-        .unwrap_or_else(|| "mooncellarhub-gui".to_string())
+        .unwrap_or_else(|| "mooncellarhub-tauri".to_string())
 }
 
 #[cfg(test)]
@@ -139,7 +139,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mooncellarhub-layout-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let paths = HubPaths::with_root(&root);
-        std::env::set_var("MOONCELLARHUB_EXEC", "/usr/bin/mooncellarhub-gui");
+        std::env::set_var("MOONCELLARHUB_EXEC", "/usr/bin/mooncellarhub-tauri");
         ensure_layout(&paths).unwrap();
 
         assert!(paths.scripts().is_dir());
@@ -156,7 +156,7 @@ mod tests {
         ensure_layout(&paths).unwrap();
         let refreshed = fs::read_to_string(&entry).unwrap();
         assert!(
-            refreshed.contains("Exec=\"/usr/bin/mooncellarhub-gui\""),
+            refreshed.contains("Exec=\"/usr/bin/mooncellarhub-tauri\""),
             "{refreshed}"
         );
 

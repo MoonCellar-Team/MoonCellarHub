@@ -7,7 +7,7 @@
 
 Desktop game launcher manager for **Linux** and **Steam Deck** supporting **Wine**, **Proton / UMU**, **Legendary (Epic Games)**, **RetroArch**, standalone emulators (**PCSX2**, **Dolphin**, **RPCS3**, **Eden**), native **Linux** games, and **[MoonCellar](https://mooncellar.space)** integration.
 
-MoonCellarHub is built on a shared Rust core (`crates/mooncellarhub-core`) with a **Tauri 2 + React 19 + TypeScript** desktop interface styled with [`mooncellar-ui-kit`](https://github.com/MoonCellar-Team/mooncellar-ui-kit) (`apps/mooncellarhub-tauri`), plus a legacy `egui` frontend (`crates/mooncellarhub-gui`).
+MoonCellarHub is built on a shared Rust core (`crates/mooncellarhub-core`) with a **Tauri 2 + React 19 + TypeScript** desktop interface styled with [`mooncellar-ui-kit`](https://github.com/MoonCellar-Team/mooncellar-ui-kit) (`apps/mooncellarhub-tauri`).
 
 ![MoonCellarHub Launchers](docs/screenshots/launchers.png)
 
@@ -112,7 +112,7 @@ cd MoonCellarHub
 cargo test --workspace
 ```
 
-### Tauri 2 App (Primary)
+### Tauri 2 App
 
 ```bash
 cd apps/mooncellarhub-tauri
@@ -120,13 +120,6 @@ bun install
 bun run build                  # TypeScript check + Vite production bundle
 bunx tauri dev                 # Run in development mode
 bunx tauri build --bundles appimage
-```
-
-### Legacy `egui` Frontend
-
-```bash
-cargo build --release          # target/release/mooncellarhub-gui
-cargo run                      # Run from source
 ```
 
 ## Packaging & Releases
@@ -138,13 +131,7 @@ cargo run                      # Run from source
 # -> dist/MoonCellarHub_<version>_amd64.AppImage
 ```
 
-By default, `packaging/appimage/build.sh` delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` and builds the Tauri 2 AppImage inside the `localhost/mooncellar-tauri-build:latest` Podman image.
-
-Pass `--egui` to build the legacy `egui` AppImage instead:
-
-```bash
-./packaging/appimage/build.sh --egui
-```
+`packaging/appimage/build.sh` delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` and builds the Tauri 2 AppImage inside the `localhost/mooncellar-tauri-build:latest` Podman image.
 
 ### Automated GitHub Releases
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mooncellarhub-core", "crates/mooncellarhub-gui"]
+members = ["crates/mooncellarhub-core"]
 
 [workspace.package]
 version = "0.6.0"

@@ -140,22 +140,7 @@ pub fn shortcut_app_id(exe: &str, app_name: &str) -> u32 {
     let mut input = Vec::with_capacity(exe.len() + app_name.len());
     input.extend_from_slice(exe.as_bytes());
     input.extend_from_slice(app_name.as_bytes());
-    crc32_ieee(&input) | 0x8000_0000
-}
-
-fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
+    crate::retroarch::crc32_ieee(&input) | 0x8000_0000
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1451,7 +1436,7 @@ mod tests {
 
     #[test]
     fn crc32_matches_ieee_standard() {
-        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crate::retroarch::crc32_ieee(b"123456789"), 0xCBF4_3926);
     }
 
     #[test]

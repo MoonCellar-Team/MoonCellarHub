@@ -126,8 +126,13 @@ fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
 }
 
 /// Computes lowercase 8-char hex IEEE 802.3 CRC32 for an in-memory byte slice.
+pub fn crc32_ieee(bytes: &[u8]) -> u32 {
+    !crc32_update(0xFFFF_FFFF, bytes)
+}
+
+/// Computes lowercase 8-char hex IEEE 802.3 CRC32 for an in-memory byte slice.
 pub fn crc32_hex(bytes: &[u8]) -> String {
-    format!("{:08x}", !crc32_update(0xFFFF_FFFF, bytes))
+    format!("{:08x}", crc32_ieee(bytes))
 }
 
 /// Streams a file and computes its lowercase 8-char hex IEEE 802.3 CRC32.

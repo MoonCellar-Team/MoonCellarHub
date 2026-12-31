@@ -2,7 +2,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { ImportModal } from "../components/ImportModal";
 import { SteamBulkExportModal } from "../components/SteamBulkExportModal";
 import { SteamExportModal } from "../components/SteamExportModal";
-import { useI18n } from "../lib/i18n";
+import { type MessageKey, useI18n } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -58,7 +58,7 @@ function loadFavoritesCollapsed(): boolean {
 function formatPlaytime(
   totalSeconds: number,
   isRunning: boolean,
-  t: (key: any, vars?: Record<string, string | number>) => string,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
 ): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(safe / 3600);
