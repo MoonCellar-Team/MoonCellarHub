@@ -32,6 +32,7 @@ export interface LauncherInfo {
   mooncellarSlug?: string;
   mooncellarName?: string;
   mooncellarPrivate?: boolean;
+  favorite?: boolean;
 }
 
 export interface LauncherSetting {

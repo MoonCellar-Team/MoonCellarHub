@@ -631,6 +631,25 @@ async fn save_launcher(
 }
 
 #[tauri::command]
+async fn set_launcher_favorite(name: String, favorite: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
+        let target = launchers
+            .iter_mut()
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("Launcher not found: {name}"))?;
+        if target.info.favorite != favorite {
+            target.info.favorite = favorite;
+            store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
+        }
+        Ok::<_, String>(favorite)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn delete_launcher(
     app: AppHandle,
     name: String,
@@ -2764,6 +2783,7 @@ pub fn run() {
             remove_launcher_export,
             preview_command,
             save_launcher,
+            set_launcher_favorite,
             delete_launcher,
             generate_launchers,
             run_launcher,

@@ -2433,3 +2433,235 @@
   gap: var(--gap-x2);
   font-size: 12px;
 }
+
+/* Favorite launchers organization (Variant A, built strictly on --favorite-color tokens) */
+.mch-launchers-bar__summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-x2);
+}
+
+.mch-fav-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.mch-fav-chip svg {
+  color: var(--favorite-color);
+  flex-shrink: 0;
+}
+
+.mch-fav-chip:hover {
+  border-color: color-mix(in srgb, var(--favorite-color) 48%, var(--color-border-primary));
+  color: var(--color-text-primary);
+}
+
+.mch-fav-chip--active {
+  background: var(--favorite-color-tint);
+  border-color: color-mix(in srgb, var(--favorite-color) 55%, var(--color-border-primary));
+  color: var(--favorite-color);
+}
+
+.mch-fav-chip--active:hover {
+  color: var(--favorite-color);
+  border-color: var(--favorite-color);
+}
+
+.mch-fav-chip__count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--favorite-color) 20%, transparent);
+  color: var(--favorite-color);
+}
+
+.mch-launchers-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x3);
+}
+
+.mch-launchers-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x2);
+}
+
+.mch-section-header {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x2);
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mch-section-header--static {
+  cursor: default;
+}
+
+.mch-section-header--favorite .mch-section-header__left {
+  color: var(--favorite-color);
+}
+
+.mch-section-header__left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-x2);
+}
+
+.mch-section-header__pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text-muted);
+}
+
+.mch-section-header--favorite .mch-section-header__pill {
+  background: var(--favorite-color-tint);
+  color: var(--favorite-color);
+  border: 1px solid color-mix(in srgb, var(--favorite-color) 48%, var(--color-border-primary));
+}
+
+.mch-section-header__toggle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  transition: color var(--duration-fast) ease;
+}
+
+.mch-section-header:hover .mch-section-header__toggle {
+  color: var(--color-text-primary);
+}
+
+.mch-section-divider {
+  height: 1px;
+  background: var(--color-border-primary);
+}
+
+/* List view favorite button & row highlight */
+.mch-fav-btn {
+  color: var(--color-text-muted);
+}
+
+.mch-fav-btn:hover:not(:disabled) {
+  color: var(--favorite-color);
+  border-color: color-mix(in srgb, var(--favorite-color) 45%, var(--color-border-primary));
+}
+
+.mch-fav-btn--active,
+.mch-fav-btn--active:hover:not(:disabled) {
+  background: var(--favorite-color-tint);
+  border-color: color-mix(in srgb, var(--favorite-color) 52%, var(--color-border-primary));
+  color: var(--favorite-color);
+}
+
+.mch-list-row--favorite {
+  border-color: color-mix(in srgb, var(--favorite-color) 45%, var(--color-border-primary));
+  background: linear-gradient(90deg, var(--favorite-color-tint) 0%, var(--color-bg-tertiary) 32%);
+}
+
+.mch-list-row--favorite:hover {
+  border-color: color-mix(in srgb, var(--favorite-color) 65%, var(--color-border-primary));
+}
+
+/* Poster & Banner favorite badge button + card accent */
+.mch-fav-badge-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(12, 14, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0;
+  transform: scale(0.92);
+  transition:
+    opacity var(--duration-fast) ease,
+    transform var(--duration-fast) ease,
+    background var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.mch-fav-badge-btn:hover:not(:disabled) {
+  color: var(--favorite-color);
+  border-color: color-mix(in srgb, var(--favorite-color) 60%, transparent);
+}
+
+.mch-poster-card:hover .mch-fav-badge-btn,
+.mch-poster-card:focus-within .mch-fav-badge-btn,
+.mch-banner-card:hover .mch-fav-badge-btn,
+.mch-banner-card:focus-within .mch-fav-badge-btn,
+.mch-fav-badge-btn--active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.mch-fav-badge-btn--active {
+  background: color-mix(in srgb, var(--favorite-color) 24%, rgba(12, 14, 22, 0.86));
+  border-color: color-mix(in srgb, var(--favorite-color) 65%, transparent);
+  color: var(--favorite-color);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--favorite-color) 28%, transparent);
+}
+
+.mch-poster-card--favorite:not(.mch-poster-card--running),
+.mch-banner-card--favorite:not(.mch-banner-card--running) {
+  border-color: color-mix(in srgb, var(--favorite-color) 48%, var(--color-border-primary));
+}
+
+.mch-poster-card--favorite:not(.mch-poster-card--running):hover,
+.mch-banner-card--favorite:not(.mch-banner-card--running):hover {
+  border-color: color-mix(in srgb, var(--favorite-color) 72%, var(--color-border-primary));
+}
+
+.mch-banner-card__top {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+}
+
+.mch-popover__item--favorite {
+  color: var(--favorite-color);
+}

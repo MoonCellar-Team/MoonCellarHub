@@ -35,6 +35,7 @@ import type {
 type LaunchersViewMode = "list" | "posters" | "banners";
 const VIEW_MODES: LaunchersViewMode[] = ["list", "posters", "banners"];
 const VIEW_STORAGE_KEY = "mooncellarhub.launchersView";
+const FAVORITES_COLLAPSED_STORAGE_KEY = "mooncellarhub.launchers.favoritesCollapsed";
 
 function loadViewMode(): LaunchersViewMode {
   try {
@@ -44,6 +45,14 @@ function loadViewMode(): LaunchersViewMode {
     // ignore storage errors
   }
   return "list";
+}
+
+function loadFavoritesCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(FAVORITES_COLLAPSED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 function formatPlaytime(
@@ -184,6 +193,25 @@ function MoreDotsIcon({ size = 16 }: { size?: number }) {
   );
 }
 
+function HeartIcon({ size = 15, filled = false }: { size?: number; filled?: boolean }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+    </svg>
+  );
+}
+
 export function LaunchersPage({
   launchers,
   launcherIcons,
@@ -203,6 +231,7 @@ export function LaunchersPage({
   onEdit,
   onRun,
   onStop,
+  onToggleFavorite,
   onForceKillAll,
   onGenerate,
   onRemoveExport,
@@ -234,6 +263,7 @@ export function LaunchersPage({
   onEdit: (launcher: Launcher) => void;
   onRun: (name: string) => void;
   onStop: (name: string) => void;
+  onToggleFavorite: (name: string, favorite: boolean) => void;
   onForceKillAll: () => void;
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
   onRemoveExport: (kind: "scripts" | "desktop" | "steam", name: string) => void;
@@ -255,6 +285,8 @@ export function LaunchersPage({
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("__all__");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoritesCollapsed, setFavoritesCollapsed] = useState<boolean>(loadFavoritesCollapsed);
   const [viewMode, setViewMode] = useState<LaunchersViewMode>(loadViewMode);
   const [cardZoom, setCardZoom] = useState<number>(loadCardZoom);
   const [deleteTarget, setDeleteTarget] = useState<Launcher | null>(null);
@@ -289,6 +321,18 @@ export function LaunchersPage({
     } catch {
       // ignore storage errors
     }
+  };
+
+  const toggleFavoritesCollapsed = () => {
+    setFavoritesCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(FAVORITES_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const posterGridStyle = useMemo(
@@ -401,9 +445,15 @@ export function LaunchersPage({
     }
   }, [categoryTabs, selectedCategory]);
 
+  const totalFavoriteCount = useMemo(
+    () => launchers.reduce((acc, l) => acc + (l.info.favorite ? 1 : 0), 0),
+    [launchers],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return launchers.filter((l) => {
+      if (favoritesOnly && !l.info.favorite) return false;
       const cat = (l.info.category ?? "").trim();
       if (selectedCategory === "__uncategorized__") {
         if (cat) return false;
@@ -417,7 +467,19 @@ export function LaunchersPage({
         cat.toLowerCase().includes(q)
       );
     });
-  }, [launchers, query, selectedCategory]);
+  }, [launchers, query, selectedCategory, favoritesOnly]);
+
+  const favoriteLaunchers = useMemo(
+    () => filtered.filter((l) => Boolean(l.info.favorite)),
+    [filtered],
+  );
+
+  const regularLaunchers = useMemo(
+    () => filtered.filter((l) => !l.info.favorite),
+    [filtered],
+  );
+
+  const showFavoritesSection = !favoritesOnly && favoriteLaunchers.length > 0;
 
   const openMooncellarPlaythrough = (launcher: Launcher, running?: RunningLauncher) => {
     const slug = launcher.info.mooncellarSlug?.trim();
@@ -520,8 +582,22 @@ export function LaunchersPage({
     running: RunningLauncher | undefined,
   ) => {
     const exportOpen = openExportName === launcher.name;
+    const isFav = Boolean(launcher.info.favorite);
+    const favLabel = isFav ? t("launchers.removeFavorite") : t("launchers.addFavorite");
     return (
     <>
+      <button
+        type="button"
+        data-mc-focusable=""
+        className={`mc-btn mc-icon-btn mch-fav-btn${isFav ? " mch-fav-btn--active" : ""}`}
+        aria-label={favLabel}
+        aria-pressed={isFav}
+        title={favLabel}
+        disabled={busy}
+        onClick={() => onToggleFavorite(launcher.name, !isFav)}
+      >
+        <HeartIcon size={15} filled={isFav} />
+      </button>
       {running ? (
         <IconButton
           key="stop"
@@ -588,6 +664,8 @@ export function LaunchersPage({
   const renderCardDockActions = (launcher: Launcher, running: RunningLauncher | undefined) => {
     const exportOpen = openExportName === launcher.name;
     const moreOpen = openMoreName === launcher.name;
+    const isFav = Boolean(launcher.info.favorite);
+    const favLabel = isFav ? t("launchers.removeFavorite") : t("launchers.addFavorite");
     return (
       <>
         {running ? (
@@ -652,6 +730,22 @@ export function LaunchersPage({
           </button>
           {moreOpen && (
             <div className="mch-popover mch-popover--right mch-more-popover" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                data-mc-focusable=""
+                className={`mch-popover__item${isFav ? " mch-popover__item--favorite" : ""}`}
+                onClick={() => {
+                  setOpenMoreName(null);
+                  onToggleFavorite(launcher.name, !isFav);
+                }}
+              >
+                <span className="mch-popover__item-label">
+                  <HeartIcon size={14} filled={isFav} />
+                  {favLabel}
+                </span>
+              </button>
+              <div className="mch-popover__divider" />
               {launcher.info.mooncellarSlug && (
                 <>
                   <button
@@ -856,9 +950,26 @@ export function LaunchersPage({
         )}
 
         <div className="mch-launchers-bar">
-          <span className="mc-caption">
-            {t("launchers.countLabel", { count: filtered.length })}
-          </span>
+          <div className="mch-launchers-bar__summary">
+            <span className="mc-caption">
+              {t("launchers.countLabel", { count: filtered.length })}
+            </span>
+            {launchers.length > 0 && (
+              <button
+                type="button"
+                data-mc-focusable=""
+                className={`mch-fav-chip${favoritesOnly ? " mch-fav-chip--active" : ""}`}
+                aria-pressed={favoritesOnly}
+                onClick={() => setFavoritesOnly((prev) => !prev)}
+              >
+                <HeartIcon size={13} filled={favoritesOnly || totalFavoriteCount > 0} />
+                <span>{t("launchers.favoritesOnly")}</span>
+                {totalFavoriteCount > 0 && (
+                  <span className="mch-fav-chip__count">{totalFavoriteCount}</span>
+                )}
+              </button>
+            )}
+          </div>
           <div className="mch-launchers-bar__controls">
             {viewMode !== "list" && (
               <div className="mch-zoom-control" title={t("launchers.zoom")}>
@@ -895,120 +1006,215 @@ export function LaunchersPage({
           </div>
         </div>
 
-        {filtered.length === 0 ? (
-          <p className="mc-caption">
-            {launchers.length === 0
-              ? t("launchers.empty")
-              : t("launchers.emptyFilter")}
-          </p>
-        ) : viewMode === "posters" ? (
-          <div className="mch-poster-grid" style={posterGridStyle}>
-            {filtered.map((launcher) => {
-              const art = launcherArtwork[launcher.name];
-              const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
-              const posterSrc =
-                artworkSrc(art?.poster, artworkRev) || artworkSrc(art?.banner, artworkRev);
-              const running = runningByName.get(launcher.name);
-              const totalPlaytimeSeconds = running
-                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                : (launcherPlaytime[launcher.name] ?? 0);
-              const popoverOpen =
-                openExportName === launcher.name || openMoreName === launcher.name;
-              const playtimeLabel = formatPlaytime(totalPlaytimeSeconds, Boolean(running), t);
+        {(() => {
+          const renderLaunchersCollection = (items: Launcher[]) => {
+            if (viewMode === "posters") {
               return (
-                <div
-                  key={launcher.name}
-                  className={`mch-poster-card${running ? " mch-poster-card--running" : ""}${popoverOpen ? " mch-poster-card--popover-open" : ""}`}
-                >
-                  <div className="mch-poster-card__media">
-                    <div className="mch-poster-card__art">
-                      {posterSrc ? (
-                        <img src={posterSrc} alt="" draggable={false} />
-                      ) : iconSrc ? (
-                        <div className="mch-poster-card__fallback">
-                          <img
-                            className="mch-icon-thumb mch-icon-thumb--lg"
-                            src={iconSrc}
-                            alt=""
-                            draggable={false}
-                          />
+                <div className="mch-poster-grid" style={posterGridStyle}>
+                  {items.map((launcher) => {
+                    const art = launcherArtwork[launcher.name];
+                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+                    const posterSrc =
+                      artworkSrc(art?.poster, artworkRev) || artworkSrc(art?.banner, artworkRev);
+                    const running = runningByName.get(launcher.name);
+                    const isFav = Boolean(launcher.info.favorite);
+                    const favLabel = isFav
+                      ? t("launchers.removeFavorite")
+                      : t("launchers.addFavorite");
+                    const totalPlaytimeSeconds = running
+                      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                      : (launcherPlaytime[launcher.name] ?? 0);
+                    const popoverOpen =
+                      openExportName === launcher.name || openMoreName === launcher.name;
+                    const playtimeLabel = formatPlaytime(totalPlaytimeSeconds, Boolean(running), t);
+                    return (
+                      <div
+                        key={launcher.name}
+                        className={`mch-poster-card${isFav ? " mch-poster-card--favorite" : ""}${running ? " mch-poster-card--running" : ""}${popoverOpen ? " mch-poster-card--popover-open" : ""}`}
+                      >
+                        <div className="mch-poster-card__media">
+                          <div className="mch-poster-card__art">
+                            {posterSrc ? (
+                              <img src={posterSrc} alt="" draggable={false} />
+                            ) : iconSrc ? (
+                              <div className="mch-poster-card__fallback">
+                                <img
+                                  className="mch-icon-thumb mch-icon-thumb--lg"
+                                  src={iconSrc}
+                                  alt=""
+                                  draggable={false}
+                                />
+                              </div>
+                            ) : (
+                              <div className="mch-poster-card__fallback">
+                                <div className="mch-icon-thumb mch-icon-thumb--lg">HUB</div>
+                              </div>
+                            )}
+                          </div>
+                          <div className="mch-poster-card__badges">
+                            <span className="mch-runner-pill">{launcher.info.type}</span>
+                            <div className="mch-poster-card__badges-right">
+                              {running && (
+                                <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                                  {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                                </StatusBadge>
+                              )}
+                              {launcher.info.mooncellarPrivate && (
+                                <StatusBadge tone="attention">{t("mc.privateBadge")}</StatusBadge>
+                              )}
+                              <button
+                                type="button"
+                                data-mc-focusable=""
+                                className={`mch-fav-badge-btn${isFav ? " mch-fav-badge-btn--active" : ""}`}
+                                aria-label={favLabel}
+                                aria-pressed={isFav}
+                                title={favLabel}
+                                disabled={busy}
+                                onClick={() => onToggleFavorite(launcher.name, !isFav)}
+                              >
+                                <HeartIcon size={14} filled={isFav} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="mch-poster-dock mch-card-actions">
+                            {renderCardDockActions(launcher, running)}
+                          </div>
                         </div>
-                      ) : (
-                        <div className="mch-poster-card__fallback">
-                          <div className="mch-icon-thumb mch-icon-thumb--lg">HUB</div>
+                        <div className="mch-poster-card__body">
+                          <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
+                            {launcher.name}
+                          </span>
+                          <div
+                            className="mch-poster-card__meta"
+                            title={`${launcher.info.type}${launcher.info.category ? ` · ${launcher.info.category}` : ""} · ${playtimeLabel}`}
+                          >
+                            <span>{launcher.info.type}</span>
+                            {launcher.info.category && (
+                              <>
+                                <span className="mch-meta-dot">·</span>
+                                <span>{launcher.info.category}</span>
+                              </>
+                            )}
+                            <span className="mch-meta-dot">·</span>
+                            <span className={running ? "mch-playtime--active" : undefined}>
+                              {playtimeLabel}
+                            </span>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                    <div className="mch-poster-card__badges">
-                      <span className="mch-runner-pill">{launcher.info.type}</span>
-                      <div className="mch-poster-card__badges-right">
-                        {running && (
-                          <StatusBadge tone={running.stopping ? "attention" : "positive"}>
-                            {running.stopping ? t("launchers.stopping") : t("launchers.running")}
-                          </StatusBadge>
-                        )}
-                        {launcher.info.mooncellarPrivate && (
-                          <StatusBadge tone="attention">{t("mc.privateBadge")}</StatusBadge>
-                        )}
                       </div>
-                    </div>
-                    <div className="mch-poster-dock mch-card-actions">
-                      {renderCardDockActions(launcher, running)}
-                    </div>
-                  </div>
-                  <div className="mch-poster-card__body">
-                    <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
-                      {launcher.name}
-                    </span>
-                    <div
-                      className="mch-poster-card__meta"
-                      title={`${launcher.info.type}${launcher.info.category ? ` · ${launcher.info.category}` : ""} · ${playtimeLabel}`}
-                    >
-                      <span>{launcher.info.type}</span>
-                      {launcher.info.category && (
-                        <>
-                          <span className="mch-meta-dot">·</span>
-                          <span>{launcher.info.category}</span>
-                        </>
-                      )}
-                      <span className="mch-meta-dot">·</span>
-                      <span className={running ? "mch-playtime--active" : undefined}>
-                        {playtimeLabel}
-                      </span>
-                    </div>
-                  </div>
+                    );
+                  })}
                 </div>
               );
-            })}
-          </div>
-        ) : viewMode === "banners" ? (
-          <div className="mch-banner-grid" style={bannerGridStyle}>
-            {filtered.map((launcher) => {
-              const art = launcherArtwork[launcher.name];
-              const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
-              const bannerSrc =
-                artworkSrc(art?.banner, artworkRev) ||
-                artworkSrc(art?.hero, artworkRev) ||
-                artworkSrc(art?.poster, artworkRev);
-              const running = runningByName.get(launcher.name);
-              const totalPlaytimeSeconds = running
-                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                : (launcherPlaytime[launcher.name] ?? 0);
-              const popoverOpen =
-                openExportName === launcher.name || openMoreName === launcher.name;
+            }
+
+            if (viewMode === "banners") {
               return (
-                <div
-                  key={launcher.name}
-                  className={`mch-banner-card${running ? " mch-banner-card--running" : ""}${popoverOpen ? " mch-banner-card--popover-open" : ""}`}
-                >
-                  <div className="mch-banner-card__media">
-                    {bannerSrc ? (
-                      <img src={bannerSrc} alt="" draggable={false} />
-                    ) : (
-                      <div className="mch-banner-card__fallback" />
-                    )}
-                    <div className="mch-banner-card__scrim" />
-                    <div className="mch-banner-card__overlay">
+                <div className="mch-banner-grid" style={bannerGridStyle}>
+                  {items.map((launcher) => {
+                    const art = launcherArtwork[launcher.name];
+                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+                    const bannerSrc =
+                      artworkSrc(art?.banner, artworkRev) ||
+                      artworkSrc(art?.hero, artworkRev) ||
+                      artworkSrc(art?.poster, artworkRev);
+                    const running = runningByName.get(launcher.name);
+                    const isFav = Boolean(launcher.info.favorite);
+                    const favLabel = isFav
+                      ? t("launchers.removeFavorite")
+                      : t("launchers.addFavorite");
+                    const totalPlaytimeSeconds = running
+                      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                      : (launcherPlaytime[launcher.name] ?? 0);
+                    const popoverOpen =
+                      openExportName === launcher.name || openMoreName === launcher.name;
+                    return (
+                      <div
+                        key={launcher.name}
+                        className={`mch-banner-card${isFav ? " mch-banner-card--favorite" : ""}${running ? " mch-banner-card--running" : ""}${popoverOpen ? " mch-banner-card--popover-open" : ""}`}
+                      >
+                        <div className="mch-banner-card__media">
+                          {bannerSrc ? (
+                            <img src={bannerSrc} alt="" draggable={false} />
+                          ) : (
+                            <div className="mch-banner-card__fallback" />
+                          )}
+                          <div className="mch-banner-card__scrim" />
+                          <div className="mch-banner-card__top">
+                            <button
+                              type="button"
+                              data-mc-focusable=""
+                              className={`mch-fav-badge-btn${isFav ? " mch-fav-badge-btn--active" : ""}`}
+                              aria-label={favLabel}
+                              aria-pressed={isFav}
+                              title={favLabel}
+                              disabled={busy}
+                              onClick={() => onToggleFavorite(launcher.name, !isFav)}
+                            >
+                              <HeartIcon size={14} filled={isFav} />
+                            </button>
+                          </div>
+                          <div className="mch-banner-card__overlay">
+                            {iconSrc ? (
+                              <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
+                            ) : (
+                              <div className="mch-icon-thumb">HUB</div>
+                            )}
+                            <div className="mch-list-row__main">
+                              <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
+                                {launcher.name}
+                              </span>
+                              <div className="mch-launcher-meta">
+                                {running && (
+                                  <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                                    {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                                  </StatusBadge>
+                                )}
+                                <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
+                                {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
+                                <span
+                                  className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
+                                  title={t("launchers.playtimeTitle")}
+                                >
+                                  <Icon name="clock" size={12} />
+                                  {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mch-banner-card__footer mch-card-actions">
+                          {renderCardDockActions(launcher, running)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
+
+            return (
+              <div className="mch-list">
+                {items.map((launcher) => {
+                  const iconSrc = launcherIcons[launcher.name];
+                  const running = runningByName.get(launcher.name);
+                  const isFav = Boolean(launcher.info.favorite);
+                  const totalPlaytimeSeconds = running
+                    ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+                    : (launcherPlaytime[launcher.name] ?? 0);
+                  const targetPath =
+                    launcher.info.exec ||
+                    launcher.info.rom ||
+                    launcher.info.id ||
+                    launcher.info.executable ||
+                    "";
+                  const infoOpen = openInfoName === launcher.name;
+                  const popoverOpen = infoOpen || openExportName === launcher.name;
+                  return (
+                    <div
+                      key={launcher.name}
+                      className={`mch-list-row mch-list-row--launcher${isFav ? " mch-list-row--favorite" : ""}${running ? " mch-list-row--running" : ""}${popoverOpen ? " mch-list-row--popover-open" : ""}`}
+                    >
                       {iconSrc ? (
                         <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
                       ) : (
@@ -1019,6 +1225,45 @@ export function LaunchersPage({
                           {launcher.name}
                         </span>
                         <div className="mch-launcher-meta">
+                          <div className="mch-popover-anchor mch-info-popover-anchor">
+                            <button
+                              type="button"
+                              data-mc-focusable=""
+                              className={`mch-info-btn${infoOpen ? " mch-info-btn--open" : ""}`}
+                              title={t("launchers.infoTitle")}
+                              aria-label={t("launchers.infoTitle")}
+                              aria-expanded={infoOpen}
+                              onClick={() =>
+                                setOpenInfoName((prev) =>
+                                  prev === launcher.name ? null : launcher.name,
+                                )
+                              }
+                            >
+                              <Icon name="info" size={14} />
+                            </button>
+                            {infoOpen && (
+                              <div className="mch-popover mch-info-popover" role="dialog">
+                                <div className="mch-info-popover__header">
+                                  <span className="mch-info-popover__label">
+                                    {t("launchers.pathLabel")}
+                                  </span>
+                                  {targetPath && (
+                                    <button
+                                      type="button"
+                                      data-mc-focusable=""
+                                      className="mch-info-popover__copy"
+                                      onClick={() => onCopy(targetPath)}
+                                    >
+                                      {t("common.copy")}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="mch-info-popover__path">
+                                  {targetPath || "—"}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                           {running && (
                             <StatusBadge tone={running.stopping ? "attention" : "positive"}>
                               {running.stopping ? t("launchers.stopping") : t("launchers.running")}
@@ -1026,6 +1271,11 @@ export function LaunchersPage({
                           )}
                           <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
                           {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
+                          {launcher.settings.length > 0 && (
+                            <StatusBadge tone="positive">
+                              {t("launchers.settingsCount", { count: launcher.settings.length })}
+                            </StatusBadge>
+                          )}
                           <span
                             className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
                             title={t("launchers.playtimeTitle")}
@@ -1035,114 +1285,76 @@ export function LaunchersPage({
                           </span>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                  <div className="mch-banner-card__footer mch-card-actions">
-                    {renderCardDockActions(launcher, running)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="mch-list">
-            {filtered.map((launcher) => {
-              const iconSrc = launcherIcons[launcher.name];
-              const running = runningByName.get(launcher.name);
-              const totalPlaytimeSeconds = running
-                ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                : (launcherPlaytime[launcher.name] ?? 0);
-              const targetPath =
-                launcher.info.exec ||
-                launcher.info.rom ||
-                launcher.info.id ||
-                launcher.info.executable ||
-                "";
-              const infoOpen = openInfoName === launcher.name;
-              const popoverOpen = infoOpen || openExportName === launcher.name;
-              return (
-                <div
-                  key={launcher.name}
-                  className={`mch-list-row mch-list-row--launcher${running ? " mch-list-row--running" : ""}${popoverOpen ? " mch-list-row--popover-open" : ""}`}
-                >
-                  {iconSrc ? (
-                    <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
-                  ) : (
-                    <div className="mch-icon-thumb">HUB</div>
-                  )}
-                  <div className="mch-list-row__main">
-                    <span className="mch-list-row__title mch-launcher-title" title={launcher.name}>
-                      {launcher.name}
-                    </span>
-                    <div className="mch-launcher-meta">
-                      <div className="mch-popover-anchor mch-info-popover-anchor">
-                        <button
-                          type="button"
-                          data-mc-focusable=""
-                          className={`mch-info-btn${infoOpen ? " mch-info-btn--open" : ""}`}
-                          title={t("launchers.infoTitle")}
-                          aria-label={t("launchers.infoTitle")}
-                          aria-expanded={infoOpen}
-                          onClick={() =>
-                            setOpenInfoName((prev) =>
-                              prev === launcher.name ? null : launcher.name,
-                            )
-                          }
-                        >
-                          <Icon name="info" size={14} />
-                        </button>
-                        {infoOpen && (
-                          <div className="mch-popover mch-info-popover" role="dialog">
-                            <div className="mch-info-popover__header">
-                              <span className="mch-info-popover__label">
-                                {t("launchers.pathLabel")}
-                              </span>
-                              {targetPath && (
-                                <button
-                                  type="button"
-                                  data-mc-focusable=""
-                                  className="mch-info-popover__copy"
-                                  onClick={() => onCopy(targetPath)}
-                                >
-                                  {t("common.copy")}
-                                </button>
-                              )}
-                            </div>
-                            <div className="mch-info-popover__path">
-                              {targetPath || "—"}
-                            </div>
-                          </div>
-                        )}
+                      <div className="mch-launcher-actions">
+                        {renderLauncherActions(launcher, running)}
                       </div>
-                      {running && (
-                        <StatusBadge tone={running.stopping ? "attention" : "positive"}>
-                          {running.stopping ? t("launchers.stopping") : t("launchers.running")}
-                        </StatusBadge>
-                      )}
-                      <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
-                      {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
-                      {launcher.settings.length > 0 && (
-                        <StatusBadge tone="positive">
-                          {t("launchers.settingsCount", { count: launcher.settings.length })}
-                        </StatusBadge>
-                      )}
-                      <span
-                        className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
-                        title={t("launchers.playtimeTitle")}
-                      >
-                        <Icon name="clock" size={12} />
-                        {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
-                      </span>
                     </div>
-                  </div>
-                  <div className="mch-launcher-actions">
-                    {renderLauncherActions(launcher, running)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                  );
+                })}
+              </div>
+            );
+          };
+
+          if (filtered.length === 0) {
+            return (
+              <p className="mc-caption">
+                {launchers.length === 0
+                  ? t("launchers.empty")
+                  : favoritesOnly && totalFavoriteCount === 0
+                    ? t("launchers.emptyFavorites")
+                    : t("launchers.emptyFilter")}
+              </p>
+            );
+          }
+
+          if (showFavoritesSection) {
+            return (
+              <div className="mch-launchers-sections">
+                <section className="mch-launchers-section" aria-label={t("launchers.favoritesSection")}>
+                  <button
+                    type="button"
+                    data-mc-focusable=""
+                    className="mch-section-header mch-section-header--favorite"
+                    aria-expanded={!favoritesCollapsed}
+                    onClick={toggleFavoritesCollapsed}
+                  >
+                    <span className="mch-section-header__left">
+                      <HeartIcon size={15} filled />
+                      <span>{t("launchers.favoritesSection")}</span>
+                      <span className="mch-section-header__pill">{favoriteLaunchers.length}</span>
+                    </span>
+                    <span className="mch-section-header__toggle">
+                      {favoritesCollapsed
+                        ? `▸ ${t("launchers.favoritesExpand")}`
+                        : `▾ ${t("launchers.favoritesCollapse")}`}
+                    </span>
+                  </button>
+                  {!favoritesCollapsed && renderLaunchersCollection(favoriteLaunchers)}
+                </section>
+
+                {regularLaunchers.length > 0 && (
+                  <>
+                    <div className="mch-section-divider" />
+                    <section
+                      className="mch-launchers-section"
+                      aria-label={t("launchers.allLaunchersSection")}
+                    >
+                      <div className="mch-section-header mch-section-header--static">
+                        <span className="mch-section-header__left">
+                          <span>{t("launchers.allLaunchersSection")}</span>
+                          <span className="mch-section-header__pill">{regularLaunchers.length}</span>
+                        </span>
+                      </div>
+                      {renderLaunchersCollection(regularLaunchers)}
+                    </section>
+                  </>
+                )}
+              </div>
+            );
+          }
+
+          return renderLaunchersCollection(filtered);
+        })()}
       </Box>
 
       <Modal
