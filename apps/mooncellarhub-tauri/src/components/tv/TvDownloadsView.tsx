@@ -138,9 +138,7 @@ export function TvDownloadsView({
               <button
                 key={task.id}
                 type="button"
-                className={`mch-tv-dl-card mch-tv-focusable${
-                  focusedTask?.id === task.id ? " is-focused" : ""
-                }`}
+                className="mch-tv-dl-card mch-tv-focusable"
                 data-mc-focusable=""
                 onFocus={() => setFocusedId(task.id)}
                 onMouseEnter={() => setFocusedId(task.id)}

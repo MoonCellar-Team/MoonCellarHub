@@ -212,8 +212,8 @@ export function TvLibraryView({
         <div className="mch-tv-subbar-right">
           <button
             type="button"
-            className="mch-tv-view-switcher mch-tv-focusable"
-            data-mc-focusable=""
+            className="mch-tv-view-switcher"
+            tabIndex={-1}
             onClick={() => onCycleViewMode(1)}
           >
             <GamepadGlyph button="R3" />
@@ -318,9 +318,7 @@ export function TvLibraryView({
             <button
               key={launcher.name}
               type="button"
-              className={`mch-tv-card mch-tv-focusable${
-                focusedLauncher?.name === launcher.name ? " is-focused" : ""
-              }`}
+              className="mch-tv-card mch-tv-focusable"
               data-mc-focusable=""
               onFocus={() => setFocusedName(launcher.name)}
               onMouseEnter={() => setFocusedName(launcher.name)}
