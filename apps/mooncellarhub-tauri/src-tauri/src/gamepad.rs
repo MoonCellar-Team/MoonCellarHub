@@ -29,14 +29,25 @@ pub fn spawn(app: tauri::AppHandle) {
         };
         emit_connected(&gilrs);
 
+        let mut any_connected = gilrs.gamepads().any(|(_, pad)| pad.is_connected());
         let mut last_dir: Option<&'static str> = None;
         let mut last_dir_at = Instant::now();
 
         loop {
-            let active = is_main_active(&app);
+            let mut active = if any_connected {
+                is_main_active(&app)
+            } else {
+                false
+            };
             while let Some(ev) = gilrs.next_event() {
                 match ev.event {
                     EventType::Connected | EventType::Disconnected => {
+                        any_connected = gilrs.gamepads().any(|(_, pad)| pad.is_connected());
+                        active = if any_connected {
+                            is_main_active(&app)
+                        } else {
+                            false
+                        };
                         emit_connected(&gilrs);
                     }
                     EventType::ButtonPressed(btn, _) => {
@@ -56,6 +67,12 @@ pub fn spawn(app: tauri::AppHandle) {
                     }
                     _ => {}
                 }
+            }
+
+            if !any_connected {
+                last_dir = None;
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
             }
 
             if !active {

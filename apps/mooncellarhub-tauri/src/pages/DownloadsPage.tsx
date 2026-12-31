@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   canDeleteDownloadFiles,
   formatBytes,
@@ -8,6 +8,7 @@ import {
   isGameDownload,
 } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
+import { useDownloads } from "../lib/liveStore";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -39,7 +40,7 @@ function statusTone(status: string): StatusTone {
 }
 
 export function DownloadsPage({
-  downloads,
+  downloads: downloadsProp,
   onCancel,
   onRemove,
   onDeleteFiles,
@@ -48,7 +49,7 @@ export function DownloadsPage({
   onCreateLauncher,
   onBack,
 }: {
-  downloads: DownloadTask[];
+  downloads?: DownloadTask[];
   onCancel: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onDeleteFiles: (task: DownloadTask) => Promise<void>;
@@ -58,12 +59,20 @@ export function DownloadsPage({
   onBack: () => void;
 }) {
   const { t } = useI18n();
+  const liveDownloads = useDownloads();
+  const downloads = downloadsProp ?? liveDownloads;
   const [deleteTarget, setDeleteTarget] = useState<DownloadTask | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const activeList = downloads.filter(isActiveDownload);
-  const finishedCount = downloads.length - activeList.length;
-  const totalSpeed = activeList.reduce((acc, item) => acc + (item.speedBps || 0), 0);
+  const { activeList, finishedCount, totalSpeed } = useMemo(() => {
+    const active = downloads.filter(isActiveDownload);
+    const speed = active.reduce((acc, item) => acc + (item.speedBps || 0), 0);
+    return {
+      activeList: active,
+      finishedCount: downloads.length - active.length,
+      totalSpeed: speed,
+    };
+  }, [downloads]);
 
   const statusLabel = (status: string) => {
     switch (status) {
@@ -156,6 +165,8 @@ export function DownloadsPage({
                           src={task.gameCover}
                           alt={task.gameName}
                           className="mch-download-card__cover"
+                          loading="lazy"
+                          decoding="async"
                         />
                       )}
                       <div className="mch-download-card__info">

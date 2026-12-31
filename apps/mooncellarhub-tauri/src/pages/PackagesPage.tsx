@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
+import { useDownloads } from "../lib/liveStore";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -43,7 +44,7 @@ export function PackagesPage({
   legendary,
   winetricks,
   busy,
-  downloads,
+  downloads: downloadsProp,
   retroCatalogRev = 0,
   initialSection = 0,
   onUpdateSettings,
@@ -75,7 +76,7 @@ export function PackagesPage({
   legendary: LegendaryStatus;
   winetricks: WinetricksStatus;
   busy: boolean;
-  downloads: DownloadTask[];
+  downloads?: DownloadTask[];
   retroCatalogRev?: number;
   initialSection?: number;
   onUpdateSettings: () => void;
@@ -102,6 +103,8 @@ export function PackagesPage({
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
+  const liveDownloads = useDownloads();
+  const downloads = downloadsProp ?? liveDownloads;
   const [sectionIdx, setSectionIdx] = useState(initialSection);
   const [releases, setReleases] = useState<Record<string, ReleaseAsset[]>>({});
   const [luxReleases, setLuxReleases] = useState<ReleaseAsset[] | null>(null);

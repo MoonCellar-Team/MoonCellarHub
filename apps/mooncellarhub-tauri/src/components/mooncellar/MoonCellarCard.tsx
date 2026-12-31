@@ -1,10 +1,11 @@
+import { memo } from "react";
 import { useI18n } from "../../lib/i18n";
 import { formatPlatformShort } from "../../lib/platforms";
 import { Button } from "../../mooncellar-ui";
 import type { MoonCellarGame } from "../../types";
 import { mooncellarStatusLabel } from "./helpers";
 
-export function MoonCellarCard({
+export const MoonCellarCard = memo(function MoonCellarCard({
   game,
   statusKey,
   userRating,
@@ -39,7 +40,7 @@ export function MoonCellarCard({
     >
       <div className="mch-mc-card__cover">
         {game.cover ? (
-          <img src={game.cover} alt={game.name} loading="lazy" />
+          <img src={game.cover} alt={game.name} loading="lazy" decoding="async" />
         ) : (
           <span className="mc-caption mch-mc-card__fallback">{game.name}</span>
         )}
@@ -133,4 +134,4 @@ export function MoonCellarCard({
       </div>
     </div>
   );
-}
+});

@@ -253,7 +253,13 @@ export function SgdbModal({
                   disabled={loading}
                   onClick={() => void pickAsset(asset)}
                 >
-                  <img src={asset.thumb || asset.url} alt="" draggable={false} loading="lazy" />
+                  <img
+                    src={asset.thumb || asset.url}
+                    alt=""
+                    draggable={false}
+                    loading="lazy"
+                    decoding="async"
+                  />
                   <span>
                     {asset.width}×{asset.height}
                   </span>

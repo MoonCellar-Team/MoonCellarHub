@@ -3,6 +3,7 @@ import { CodeBox } from "../components/CodeBox";
 import { PathPicker } from "../components/PathPicker";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
+import { useDownloads } from "../lib/liveStore";
 import {
   Box,
   Button,
@@ -61,7 +62,7 @@ export function LegendaryPage({
   accountId,
   defaultDir,
   busy,
-  downloads,
+  downloads: downloadsProp,
   onFetchGames,
   onFetchInfo,
   onCheckUpdates,
@@ -82,7 +83,7 @@ export function LegendaryPage({
   accountId: string | null;
   defaultDir: string;
   busy: boolean;
-  downloads: DownloadTask[];
+  downloads?: DownloadTask[];
   onFetchGames: (installed: boolean) => Promise<LegendGame[]>;
   onFetchInfo: (appName: string) => Promise<unknown>;
   onCheckUpdates: () => Promise<LegendaryUpdateInfo[]>;
@@ -102,6 +103,8 @@ export function LegendaryPage({
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
+  const liveDownloads = useDownloads();
+  const downloads = downloadsProp ?? liveDownloads;
   const [listTab, setListTab] = useState<ListTab>(0);
   const [gamesByTab, setGamesByTab] = useState<Record<ListTab, LegendGame[] | null>>({
     0: null,
@@ -603,6 +606,8 @@ export function LegendaryPage({
             <img
               src={infoGame.bannerUrl ?? infoGame.posterUrl ?? ""}
               alt={infoGame.appTitle}
+              loading="lazy"
+              decoding="async"
             />
           </div>
         )}

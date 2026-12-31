@@ -280,7 +280,10 @@ fn percent_decode_path(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub(crate) fn serve_artwork_protocol(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+pub(crate) fn serve_artwork_protocol(
+    uri_path: &str,
+    if_none_match: Option<&str>,
+) -> tauri::http::Response<Vec<u8>> {
     let error_response = |status: u16, msg: &str| {
         tauri::http::Response::builder()
             .status(status)
@@ -308,6 +311,28 @@ pub(crate) fn serve_artwork_protocol(uri_path: &str) -> tauri::http::Response<Ve
         return error_response(403, "Access denied");
     }
 
+    let etag = std::fs::metadata(&canon_file).ok().and_then(|meta| {
+        let len = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        Some(format!("\"{len:x}-{mtime:x}\""))
+    });
+    if let (Some(etag_val), Some(inm)) = (etag.as_deref(), if_none_match) {
+        if inm.trim() == etag_val {
+            return tauri::http::Response::builder()
+                .status(304)
+                .header("ETag", etag_val)
+                .header("Cache-Control", "no-cache")
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Vec::new())
+                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
+        }
+    }
+
     let Ok(bytes) = std::fs::read(&canon_file) else {
         return error_response(500, "Failed to read artwork");
     };
@@ -326,11 +351,15 @@ pub(crate) fn serve_artwork_protocol(uri_path: &str) -> tauri::http::Response<Ve
         _ => "application/octet-stream",
     };
 
-    tauri::http::Response::builder()
+    let mut builder = tauri::http::Response::builder()
         .status(200)
         .header("Content-Type", mime)
-        .header("Cache-Control", "no-store")
-        .header("Access-Control-Allow-Origin", "*")
+        .header("Cache-Control", "no-cache")
+        .header("Access-Control-Allow-Origin", "*");
+    if let Some(etag_val) = etag {
+        builder = builder.header("ETag", etag_val);
+    }
+    builder
         .body(bytes)
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }

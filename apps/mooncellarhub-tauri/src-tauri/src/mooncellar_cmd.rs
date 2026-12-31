@@ -651,53 +651,57 @@ pub async fn mooncellar_start_download(
     executable_hint: Option<String>,
     headers: Option<BTreeMap<String, String>>,
 ) -> Result<DownloadTask, String> {
-    let paths = paths_or_err()?;
-    let cfg = mooncellar::load_config(&paths).unwrap_or_default();
-    let base_dir = dest_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            cfg.default_download_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or_else(|| paths.downloads_dir());
-    let safe_slug: String = game_slug
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let target_dir = if safe_slug.is_empty() {
-        base_dir
-    } else {
-        base_dir.join(safe_slug)
-    };
-    let mgr = app.state::<DownloadManager>();
-    mgr.start(
-        app.clone(),
-        StartDownloadParams {
-            game_id,
-            game_slug,
-            game_name,
-            game_cover,
-            release_title,
-            uri,
-            target_dir,
-            torrent_handler: cfg.torrent_handler,
-            executable_hint,
-            headers: headers.unwrap_or_default(),
-            archive_password: None,
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+        let base_dir = dest_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                cfg.default_download_dir
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| paths.downloads_dir());
+        let safe_slug: String = game_slug
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let target_dir = if safe_slug.is_empty() {
+            base_dir
+        } else {
+            base_dir.join(safe_slug)
+        };
+        let mgr = app.state::<DownloadManager>();
+        mgr.start(
+            app.clone(),
+            StartDownloadParams {
+                game_id,
+                game_slug,
+                game_name,
+                game_cover,
+                release_title,
+                uri,
+                target_dir,
+                torrent_handler: cfg.torrent_handler,
+                executable_hint,
+                headers: headers.unwrap_or_default(),
+                archive_password: None,
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -907,8 +911,15 @@ pub async fn mooncellar_delete_downloaded_dir(
 }
 
 #[tauri::command]
-pub fn mooncellar_rescan_download(app: AppHandle, id: String) -> Result<DownloadTask, String> {
-    app.state::<DownloadManager>().rescan_task(&app, &id)
+pub async fn mooncellar_rescan_download(
+    app: AppHandle,
+    id: String,
+) -> Result<DownloadTask, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DownloadManager>().rescan_task(&app, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

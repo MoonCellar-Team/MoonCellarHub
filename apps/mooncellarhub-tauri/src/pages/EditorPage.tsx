@@ -541,6 +541,8 @@ export function EditorPage({
                 src={headerCoverSrc}
                 alt={draft.name || ""}
                 className="mch-editor-header-cover"
+                loading="lazy"
+                decoding="async"
               />
             )}
             <SectionTitle>
@@ -614,7 +616,7 @@ export function EditorPage({
             <div className="mch-artwork-card__stage">
               <div className="mch-artwork-preview mch-artwork-preview--icon">
                 {resolvedIconSrc ? (
-                  <img src={resolvedIconSrc} alt="" draggable={false} />
+                  <img src={resolvedIconSrc} alt="" draggable={false} loading="lazy" decoding="async" />
                 ) : (
                   <span>HUB</span>
                 )}
@@ -657,7 +659,7 @@ export function EditorPage({
             <div className="mch-artwork-card__stage">
               <div className="mch-artwork-preview mch-artwork-preview--poster">
                 {resolvedPosterSrc ? (
-                  <img src={resolvedPosterSrc} alt="" draggable={false} />
+                  <img src={resolvedPosterSrc} alt="" draggable={false} loading="lazy" decoding="async" />
                 ) : (
                   <span>600×900</span>
                 )}
@@ -700,7 +702,7 @@ export function EditorPage({
             <div className="mch-artwork-card__stage">
               <div className="mch-artwork-preview mch-artwork-preview--banner">
                 {resolvedBannerSrc ? (
-                  <img src={resolvedBannerSrc} alt="" draggable={false} />
+                  <img src={resolvedBannerSrc} alt="" draggable={false} loading="lazy" decoding="async" />
                 ) : (
                   <span>920×430</span>
                 )}

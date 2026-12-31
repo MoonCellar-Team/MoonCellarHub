@@ -101,9 +101,13 @@ pub(crate) async fn remove_launcher_from_steam(
 }
 
 #[tauri::command]
-pub(crate) fn steam_self_status() -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
-    let paths = paths_or_err()?;
-    Ok(steam_shortcuts::check_self_in_steam(&paths))
+pub(crate) async fn steam_self_status() -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(steam_shortcuts::check_self_in_steam(&paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -147,24 +147,49 @@ impl IconFetcher {
         overwrite: bool,
         kinds: &[ArtworkKind],
     ) -> Result<Vec<ArtworkKind>> {
+        let pending: Vec<ArtworkKind> = kinds
+            .iter()
+            .copied()
+            .filter(|&kind| {
+                overwrite || launcher_ops::find_artwork(paths, launcher_name, kind).is_none()
+            })
+            .collect();
+        if pending.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let results: Vec<(ArtworkKind, Result<bool>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = pending
+                .iter()
+                .map(|&kind| {
+                    s.spawn(move || {
+                        let outcome = match self.best_asset_url(game_id, kind) {
+                            Ok(Some(url)) => launcher_ops::save_artwork_from_url(
+                                paths,
+                                launcher_name,
+                                kind,
+                                &url,
+                            )
+                            .map(|_| true),
+                            Ok(None) => Ok(false),
+                            Err(err) => Err(err),
+                        };
+                        (kind, outcome)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| (ArtworkKind::Icon, Ok(false))))
+                .collect()
+        });
+
         let mut downloaded = Vec::new();
         let mut first_err: Option<anyhow::Error> = None;
-        for &kind in kinds {
-            if !overwrite && launcher_ops::find_artwork(paths, launcher_name, kind).is_some() {
-                continue;
-            }
-            match self.best_asset_url(game_id, kind) {
-                Ok(Some(url)) => {
-                    match launcher_ops::save_artwork_from_url(paths, launcher_name, kind, &url) {
-                        Ok(_) => downloaded.push(kind),
-                        Err(err) => {
-                            if first_err.is_none() {
-                                first_err = Some(err);
-                            }
-                        }
-                    }
-                }
-                Ok(None) => {}
+        for (kind, outcome) in results {
+            match outcome {
+                Ok(true) => downloaded.push(kind),
+                Ok(false) => {}
                 Err(err) => {
                     if first_err.is_none() {
                         first_err = Some(err);
