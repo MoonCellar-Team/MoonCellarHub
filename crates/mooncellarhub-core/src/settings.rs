@@ -259,6 +259,11 @@ pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGr
                 .unwrap_or(false)
         });
         for def in &mut group.settings {
+            if def.name == "Add variables or commands"
+                && def.text.contains("cyan_variables or cyan_commands_end")
+            {
+                def.text = "Enter cyan_variables_end or cyan_commands_end (Example: cyan_gamemoderun_end or cyan_WINEESYNC=1_end)".to_string();
+            }
             if def.name == "Enable gamescope" {
                 let needs_file_limit = def
                     .limitation

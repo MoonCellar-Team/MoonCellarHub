@@ -174,6 +174,8 @@ export function EditorPage({
   );
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [openInputSettings, setOpenInputSettings] = useState<Record<string, boolean>>({});
+  const [inputSettingDrafts, setInputSettingDrafts] = useState<Record<string, string>>({});
   const [localIconPath, setLocalIconPath] = useState("");
   const [localPosterPath, setLocalPosterPath] = useState("");
   const [localBannerPath, setLocalBannerPath] = useState("");
@@ -183,6 +185,8 @@ export function EditorPage({
 
   useEffect(() => {
     setBrowseDir(inferBrowseDir(draft, editorContext?.installDir));
+    setOpenInputSettings({});
+    setInputSettingDrafts({});
     // Reset browseDir when opening a new launcher draft or switching edited launcher.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorContext, previousName]);
@@ -1338,8 +1342,13 @@ export function EditorPage({
               </button>
               {isOpen && items.map((def) => {
                 const currentVal = getSettingValue(def.name);
-                const enabled = Boolean(currentVal);
                 const inputBased = isSettingInputBased(def);
+                const enabled =
+                  Boolean(currentVal) || (inputBased && Boolean(openInputSettings[def.name]));
+                const inputValue =
+                  def.name in inputSettingDrafts
+                    ? inputSettingDrafts[def.name]
+                    : extractSettingInput(def, currentVal);
                 return (
                   <div key={def.name} className="mch-list-row">
                     <div className="mch-list-row__main">
@@ -1348,7 +1357,26 @@ export function EditorPage({
                         checked={enabled}
                         onChange={(next) => {
                           if (!next) {
+                            if (inputBased) {
+                              setOpenInputSettings((prev) => {
+                                const copy = { ...prev };
+                                delete copy[def.name];
+                                return copy;
+                              });
+                              setInputSettingDrafts((prev) => {
+                                const copy = { ...prev };
+                                delete copy[def.name];
+                                return copy;
+                              });
+                            }
                             setSettingValue(def.name, "");
+                          } else if (inputBased) {
+                            const initial = (def.defaultValue ?? "").trim();
+                            setOpenInputSettings((prev) => ({ ...prev, [def.name]: true }));
+                            setInputSettingDrafts((prev) => ({ ...prev, [def.name]: initial }));
+                            if (initial) {
+                              setSettingValue(def.name, buildSettingValue(def, initial));
+                            }
                           } else {
                             setSettingValue(def.name, buildSettingValue(def));
                           }
@@ -1375,11 +1403,13 @@ export function EditorPage({
                     </div>
                     {enabled && inputBased && (
                       <Input
-                        value={extractSettingInput(def, currentVal)}
+                        value={inputValue}
                         placeholder={def.defaultValue || t("common.valuePlaceholder")}
-                        onChange={(raw) =>
-                          setSettingValue(def.name, buildSettingValue(def, raw))
-                        }
+                        onChange={(raw) => {
+                          setOpenInputSettings((prev) => ({ ...prev, [def.name]: true }));
+                          setInputSettingDrafts((prev) => ({ ...prev, [def.name]: raw }));
+                          setSettingValue(def.name, buildSettingValue(def, raw));
+                        }}
                       />
                     )}
                   </div>
