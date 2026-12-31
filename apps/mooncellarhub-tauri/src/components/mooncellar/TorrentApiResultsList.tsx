@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { invokeOrFallback } from "../../lib/tauri";
@@ -37,27 +37,50 @@ export function TorrentApiResultsList({
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<TorrentApiItem[]>([]);
   const [searched, setSearched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const sourceLabel = source.name || source.location;
 
   const search = useCallback(
     async (refresh = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      setSearched(true);
       setLoading(true);
+      setError(null);
       try {
         const items = await invokeOrFallback<TorrentApiItem[]>(
           "torrent_api_search",
           { baseUrl: source.location, query: game.name, refresh },
           () => [],
         );
+        if (!mountedRef.current) return;
         setResults(items);
-        setSearched(true);
       } catch (err) {
-        onNotify(sourceLabel, String(err));
+        if (!mountedRef.current) return;
+        const message = String(err);
+        setResults([]);
+        setError(message);
+        onNotifyRef.current(sourceLabel, message);
       } finally {
-        setLoading(false);
+        inFlightRef.current = false;
+        if (mountedRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [source.location, sourceLabel, game.name, onNotify],
+    [source.location, sourceLabel, game.name],
   );
 
   useEffect(() => {
@@ -110,6 +133,8 @@ export function TorrentApiResultsList({
       </div>
       {loading ? (
         <LoadingState label={t("shell.busy")} />
+      ) : error ? (
+        <p className="mc-caption">{error}</p>
       ) : results.length === 0 ? (
         <p className="mc-caption">{t("liveTorrent.noResults")}</p>
       ) : (
