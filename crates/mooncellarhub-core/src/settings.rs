@@ -310,15 +310,30 @@ fn limitation(
 /// Built-in UMU / modern Proton environment toggles matching Faugus Launcher.
 /// Appended to the loaded settings catalog without duplicating existing entries.
 pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGroup> {
+    // Drop obsolete legacy groups (abandoned libstrangle, legacy Wine FSR hack).
+    groups.retain(|g| {
+        !g.name.eq_ignore_ascii_case("Strangle settings")
+            && !g.name.eq_ignore_ascii_case("Wine FSR Settings")
+    });
+
     // Clean up broken / obsolete entries from legacy settings.json catalogs.
+    const OBSOLETE_VALUES: &[&str] = &[
+        "RADV_PERFTEST=aco",
+        "PROTON_USE_SECCOMP=1",
+        "PROTON_NO_FUTEX2=0",
+        "PROTON_NO_FUTEX2=1",
+        "PROTON_NO_D3D9=1",
+        "PROTON_FORCE_LARGE_ADDRESS_AWARE=1",
+        "DXVK_ASYNC=1",
+    ];
     for group in &mut groups {
         group.settings.retain(|s| {
-            s.example_value.as_deref() != Some("RADV_PERFTEST=aco")
+            !s.example_value
+                .as_deref()
+                .map(|v| OBSOLETE_VALUES.contains(&v))
+                .unwrap_or(false)
         });
         for def in &mut group.settings {
-            if def.example_value.as_deref() == Some("PROTON_NO_FUTEX2=0") {
-                def.example_value = Some("PROTON_NO_FUTEX2=1".to_string());
-            }
             if def.name == "Enable gamescope" {
                 let needs_file_limit = def
                     .limitation
@@ -331,6 +346,33 @@ pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGr
                         "/usr/bin/gamescope".to_string(),
                         "/usr/local/bin/gamescope".to_string(),
                     ];
+                }
+                if def
+                    .default_value
+                    .as_deref()
+                    .map(|v| v.contains("-U"))
+                    .unwrap_or(true)
+                {
+                    def.default_value = Some("-f -F fsr -h 720 -H 1080".to_string());
+                }
+                if def
+                    .additional_text
+                    .as_deref()
+                    .map(|t| t.contains("cyan_-U_end") || t.contains("cyan_-Y_end"))
+                    .unwrap_or(false)
+                {
+                    def.additional_text = Some(
+                        "\ncyan_-W_end, cyan_-H_end - set the output resolution used by gamescope.\n\
+cyan_-w_end, cyan_-h_end - set the internal game resolution.\n\
+cyan_-r_end - set the nested display refresh rate.\n\
+cyan_--framerate-limit_end - cap the game frame rate.\n\
+cyan_-F fsr_end - use AMD FidelityFX Super Resolution 1.0 upscaling (tune with cyan_--fsr-sharpness_end 0..20).\n\
+cyan_-F nis_end - use NVIDIA Image Scaling upscaling.\n\
+cyan_-S integer_end - use integer scaling.\n\
+cyan_-b_end - create a borderless window.\n\
+cyan_-f_end - create a fullscreen window.\n"
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -398,24 +440,39 @@ pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGr
             ..Default::default()
         },
         SettingDef {
+            name: "Set locale (HOST_LC_ALL)".to_string(),
+            example_value: Some("HOST_LC_ALL=input_value".to_string()),
+            default_value: Some("ja_JP.UTF-8".to_string()),
+            text: "Override locale in Proton without breaking Steam Runtime (Examples: cyan_ja_JP.UTF-8_end, cyan_ru_RU.UTF-8_end)".to_string(),
+            limitation: umu_proton(),
+            ..Default::default()
+        },
+        SettingDef {
             name: "Set locale (LC_ALL)".to_string(),
             example_value: Some("LC_ALL=input_value".to_string()),
             default_value: Some("ja_JP.UTF-8".to_string()),
-            text: "Override locale for non-Unicode games (Examples: cyan_ja_JP.UTF-8_end, cyan_ru_RU.UTF-8_end)".to_string(),
-            limitation: wine_proton_umu(),
+            text: "Override locale for non-Unicode Wine games (Examples: cyan_ja_JP.UTF-8_end, cyan_ru_RU.UTF-8_end)".to_string(),
+            limitation: limitation(&[], &["wine"], &[]),
             ..Default::default()
         },
         SettingDef {
             name: "Enable NTSYNC".to_string(),
             example_value: Some("PROTON_USE_NTSYNC=1".to_string()),
-            text: "Use Linux kernel NTSYNC synchronization primitive (cyan_PROTON_USE_NTSYNC=1_end)".to_string(),
+            text: "Opt in to Linux kernel NTSYNC on builds where it is off by default (cyan_PROTON_USE_NTSYNC=1_end)".to_string(),
             limitation: umu_proton(),
             ..Default::default()
         },
         SettingDef {
-            name: "Enable NVIDIA NVAPI".to_string(),
-            example_value: Some("PROTON_ENABLE_NVAPI=1".to_string()),
-            text: "Expose NVIDIA NVAPI, DLSS, and Reflex in Proton (cyan_PROTON_ENABLE_NVAPI=1_end)".to_string(),
+            name: "Disable NTSYNC".to_string(),
+            example_value: Some("PROTON_NO_NTSYNC=1".to_string()),
+            text: "Disable Linux kernel NTSYNC on builds where it is enabled by default (cyan_PROTON_NO_NTSYNC=1_end)".to_string(),
+            limitation: umu_proton(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Disable NVIDIA NVAPI".to_string(),
+            example_value: Some("PROTON_DISABLE_NVAPI=1".to_string()),
+            text: "Disable Proton's default NVIDIA NVAPI support library (cyan_PROTON_DISABLE_NVAPI=1_end)".to_string(),
             limitation: limitation(&[], &["umu", "proton"], &["NVIDIA"]),
             ..Default::default()
         },
@@ -795,7 +852,7 @@ mod tests {
     #[test]
     fn video_limitation_filters_gpu_case_insensitively() {
         let groups = augment_with_umu_defaults(vec![]);
-        let nvapi = find_def(&groups, "Enable NVIDIA NVAPI").unwrap();
+        let nvapi = find_def(&groups, "Disable NVIDIA NVAPI").unwrap();
         let fsr4 = find_def(&groups, "Enable FSR 4 upgrade").unwrap();
         let dri_prime = find_def(&groups, "Set DRI_PRIME GPU").unwrap();
 
@@ -826,14 +883,34 @@ mod tests {
 
     #[test]
     fn augment_cleans_legacy_entries_and_adds_new_builtin_options() {
+        let mut legacy_gamescope = def("Enable gamescope", "gamescope input_value --");
+        legacy_gamescope.default_value = Some("-f -U -h 720 -H 1080".into());
+        legacy_gamescope.additional_text = Some("cyan_-U_end - old FSR flag".into());
         let legacy = vec![
             SettingGroup {
                 name: "Main settings".into(),
-                settings: vec![def("Enable gamescope", "gamescope input_value --")],
+                settings: vec![legacy_gamescope],
+            },
+            SettingGroup {
+                name: "Wine FSR Settings".into(),
+                settings: vec![def("Enable Wine FSR", "WINE_FULLSCREEN_FSR=1")],
+            },
+            SettingGroup {
+                name: "Strangle settings".into(),
+                settings: vec![def("Enable libstrangle", "strangle")],
             },
             SettingGroup {
                 name: "Proton Settings".into(),
-                settings: vec![def("Disable FUTEX2", "PROTON_NO_FUTEX2=0")],
+                settings: vec![
+                    def("Enable Seccomp", "PROTON_USE_SECCOMP=1"),
+                    def("Disable FUTEX2", "PROTON_NO_FUTEX2=0"),
+                    def("Disable D3D9", "PROTON_NO_D3D9=1"),
+                    def("Enable large address aware", "PROTON_FORCE_LARGE_ADDRESS_AWARE=1"),
+                ],
+            },
+            SettingGroup {
+                name: "DXVK Settings".into(),
+                settings: vec![def("Enable Dxvk async", "DXVK_ASYNC=1")],
             },
             SettingGroup {
                 name: "AMD GPU Settings".into(),
@@ -845,17 +922,35 @@ mod tests {
         ];
 
         let groups = augment_with_umu_defaults(legacy);
-        assert_eq!(
-            find_def(&groups, "Disable FUTEX2")
-                .unwrap()
-                .example_value
-                .as_deref(),
-            Some("PROTON_NO_FUTEX2=1")
-        );
-        assert!(find_def(&groups, "Enable radeon ACO vulkan compiler").is_none());
+        for removed in [
+            "Enable Seccomp",
+            "Disable FUTEX2",
+            "Disable D3D9",
+            "Enable large address aware",
+            "Enable Dxvk async",
+            "Enable radeon ACO vulkan compiler",
+            "Enable Wine FSR",
+            "Enable libstrangle",
+        ] {
+            assert!(
+                find_def(&groups, removed).is_none(),
+                "obsolete setting should be removed: {removed}"
+            );
+        }
 
         let gamescope = find_def(&groups, "Enable gamescope").unwrap();
         assert!(!gamescope.limitation.as_ref().unwrap().file.is_empty());
+        assert_eq!(
+            gamescope.default_value.as_deref(),
+            Some("-f -F fsr -h 720 -H 1080")
+        );
+        assert!(
+            gamescope
+                .additional_text
+                .as_deref()
+                .unwrap()
+                .contains("cyan_-F fsr_end")
+        );
 
         let wayland = find_def(&groups, "Enable Wayland").unwrap();
         assert!(
@@ -868,11 +963,44 @@ mod tests {
                 .any(|l| l == "steam")
         );
 
+        let host_lc = find_def(&groups, "Set locale (HOST_LC_ALL)").unwrap();
+        let wine_lc = find_def(&groups, "Set locale (LC_ALL)").unwrap();
+        assert!(available(
+            host_lc,
+            &AvailabilityCtx {
+                launcher_type: Some("umu"),
+                ..Default::default()
+            }
+        ));
+        assert!(!available(
+            host_lc,
+            &AvailabilityCtx {
+                launcher_type: Some("wine"),
+                ..Default::default()
+            }
+        ));
+        assert!(available(
+            wine_lc,
+            &AvailabilityCtx {
+                launcher_type: Some("wine"),
+                ..Default::default()
+            }
+        ));
+        assert!(!available(
+            wine_lc,
+            &AvailabilityCtx {
+                launcher_type: Some("umu"),
+                ..Default::default()
+            }
+        ));
+
         for expected in [
             "Set Wine DLL overrides",
+            "Set locale (HOST_LC_ALL)",
             "Set locale (LC_ALL)",
             "Enable NTSYNC",
-            "Enable NVIDIA NVAPI",
+            "Disable NTSYNC",
+            "Disable NVIDIA NVAPI",
             "Enable DLSS upgrade",
             "Enable FSR 4 upgrade",
             "Hide NVIDIA GPU",

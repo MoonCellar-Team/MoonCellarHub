@@ -83,9 +83,7 @@ const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scou
 const SETTINGS_GROUP_LABELS: Record<string, MessageKey> = {
   "Main settings": "editor.settingsGroup.Main settings",
   "Wine Settings": "editor.settingsGroup.Wine Settings",
-  "Wine FSR Settings": "editor.settingsGroup.Wine FSR Settings",
   "Proton Settings": "editor.settingsGroup.Proton Settings",
-  "Strangle settings": "editor.settingsGroup.Strangle settings",
   "DXVK Settings": "editor.settingsGroup.DXVK Settings",
   "VKD3D Settings": "editor.settingsGroup.VKD3D Settings",
   "Nvidia GPU Settings": "editor.settingsGroup.Nvidia GPU Settings",
