@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { TvHudPrompt } from "../components/tv/TvShell";
+import { TvTwoPane } from "../components/tv/TvTwoPane";
 import { useI18n } from "../lib/i18n";
 import {
   Box,
@@ -28,6 +30,9 @@ export function WinePage({
   onAddRunner,
   onDeleteRunner,
   onOpenPackages,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   prefixes: PrefixLists;
   runners: PrefixLists;
@@ -43,6 +48,9 @@ export function WinePage({
   onAddRunner: (kind: string, name: string, path: string) => void;
   onDeleteRunner: (kind: string, index: number, removeDir: boolean) => void;
   onOpenPackages: () => void;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const [kindIdx, setKindIdx] = useState(0);
@@ -69,9 +77,29 @@ export function WinePage({
   const winetricksDisabled = busy || !winetricksAvailable || (kind === "umu" && !umu.installed);
   const useGitDxvk = dxvkSourceIdx === 1;
 
-  return (
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    if (tvActionSignal.type === "prev_subtab") {
+      setKindIdx((i) => (i - 1 + 3) % 3);
+    } else if (tvActionSignal.type === "next_subtab") {
+      setKindIdx((i) => (i + 1) % 3);
+    } else if (tvActionSignal.type === "action_y") {
+      onOpenPackages();
+    }
+  }, [tvActionSignal]);
+
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "Y", label: t("tab.packages") },
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, t]);
+
+  const body = (
     <Box>
-      <SubTabs items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />
+      {!tvMode && <SubTabs items={["Wine", "Proton", "UMU"]} current={kindIdx} onChange={setKindIdx} />}
 
       {kind === "umu" && (
         <>
@@ -293,4 +321,34 @@ export function WinePage({
       )}
     </Box>
   );
+
+  if (tvMode) {
+    return (
+      <TvTwoPane
+        title={t("tab.wineUmu")}
+        subtitle={activeRunner || undefined}
+        items={[
+          { id: "0", label: "Wine", badge: prefixes.wine.length || undefined },
+          { id: "1", label: "Proton", badge: prefixes.proton.length || undefined },
+          {
+            id: "2",
+            label: "UMU",
+            badge: prefixes.umu.length || undefined,
+            tone: umu.installed ? "positive" : "attention",
+          },
+        ]}
+        activeId={String(kindIdx)}
+        onSelect={(id) => setKindIdx(Number(id))}
+        railFooter={
+          <Button kind="ghost" onClick={onOpenPackages}>
+            {t("wine.openPackagesBtn")}
+          </Button>
+        }
+      >
+        {body}
+      </TvTwoPane>
+    );
+  }
+
+  return body;
 }

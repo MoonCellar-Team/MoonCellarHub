@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import type { TvHudPrompt } from "../components/tv/TvShell";
+import { TvTwoPane } from "../components/tv/TvTwoPane";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -78,6 +80,9 @@ export function PackagesPage({
   onReload,
   onCopy,
   onNotify,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   packages: PackagesFile;
   umu: UmuStatus;
@@ -117,6 +122,9 @@ export function PackagesPage({
   onReload: () => Promise<void>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const liveDownloads = useDownloads();
@@ -421,31 +429,64 @@ export function PackagesPage({
 
   const aria2cWarnDir = aria2c.installed && !aria2c.inPath ? aria2cBinaryDir : null;
 
-  return (
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    if (tvActionSignal.type === "prev_subtab") {
+      setSectionIdx((i) => (i - 1 + sections.length) % sections.length);
+    } else if (tvActionSignal.type === "next_subtab") {
+      setSectionIdx((i) => (i + 1) % sections.length);
+    } else if (tvActionSignal.type === "action_x") {
+      onOpenDownloads();
+    } else if (
+      tvActionSignal.type === "action_y" &&
+      onCheckPackageUpdates &&
+      !busy &&
+      !checkingPackageUpdates &&
+      !retroLoading
+    ) {
+      void handleCheckAllUpdates();
+    }
+  }, [tvActionSignal]);
+
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "X", label: t("downloads.title") },
+      ...(onCheckPackageUpdates
+        ? [{ key: "Y" as const, label: t("packages.checkUpdates") }]
+        : []),
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, onCheckPackageUpdates, t]);
+
+  const body = (
     <Box>
-      <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
-        <SubTabs items={sections} current={sectionIdx} onChange={setSectionIdx} />
-        <div className="mc-row" style={{ gap: "var(--gap-x2)" }}>
-          {totalUpdatesCount > 0 ? (
-            <StatusBadge tone="attention">
-              {t("packages.updatesAvailable", { count: totalUpdatesCount })}
-            </StatusBadge>
-          ) : packageUpdates ? (
-            <StatusBadge tone="positive">{t("packages.allUpToDate")}</StatusBadge>
-          ) : null}
-          {onCheckPackageUpdates && (
-            <Button
-              kind="ghost"
-              onClick={() => void handleCheckAllUpdates()}
-              disabled={busy || checkingPackageUpdates || retroLoading}
-            >
-              {checkingPackageUpdates
-                ? t("packages.checkingUpdates")
-                : t("packages.checkUpdates")}
-            </Button>
-          )}
+      {!tvMode && (
+        <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
+          <SubTabs items={sections} current={sectionIdx} onChange={setSectionIdx} />
+          <div className="mc-row" style={{ gap: "var(--gap-x2)" }}>
+            {totalUpdatesCount > 0 ? (
+              <StatusBadge tone="attention">
+                {t("packages.updatesAvailable", { count: totalUpdatesCount })}
+              </StatusBadge>
+            ) : packageUpdates ? (
+              <StatusBadge tone="positive">{t("packages.allUpToDate")}</StatusBadge>
+            ) : null}
+            {onCheckPackageUpdates && (
+              <Button
+                kind="ghost"
+                onClick={() => void handleCheckAllUpdates()}
+                disabled={busy || checkingPackageUpdates || retroLoading}
+              >
+                {checkingPackageUpdates
+                  ? t("packages.checkingUpdates")
+                  : t("packages.checkUpdates")}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {sectionIdx === 0 && (
         <>
@@ -1219,4 +1260,42 @@ export function PackagesPage({
       </Modal>
     </Box>
   );
+
+  if (tvMode) {
+    return (
+      <TvTwoPane
+        title={t("tab.packages")}
+        subtitle={
+          totalUpdatesCount > 0
+            ? t("packages.updatesAvailable", { count: totalUpdatesCount })
+            : packageUpdates
+              ? t("packages.allUpToDate")
+              : undefined
+        }
+        items={sections.map((label, idx) => ({
+          id: String(idx),
+          label,
+        }))}
+        activeId={String(sectionIdx)}
+        onSelect={(id) => setSectionIdx(Number(id))}
+        railFooter={
+          onCheckPackageUpdates ? (
+            <Button
+              kind="ghost"
+              onClick={() => void handleCheckAllUpdates()}
+              disabled={busy || checkingPackageUpdates || retroLoading}
+            >
+              {checkingPackageUpdates
+                ? t("packages.checkingUpdates")
+                : t("packages.checkUpdates")}
+            </Button>
+          ) : undefined
+        }
+      >
+        {body}
+      </TvTwoPane>
+    );
+  }
+
+  return body;
 }

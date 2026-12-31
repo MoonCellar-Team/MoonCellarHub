@@ -26,6 +26,7 @@ import { useTvGamepadActions } from "./lib/tvGamepad";
 import { useTvLibraryView, useUiMode } from "./lib/uiMode";
 import { TvDownloadsView } from "./components/tv/TvDownloadsView";
 import { TvLibraryView } from "./components/tv/TvLibraryView";
+import { TvLogsView } from "./components/tv/TvLogsView";
 import { TvShell, type TvHudPrompt, type TvNavItem } from "./components/tv/TvShell";
 import {
   BrandLogo,
@@ -673,17 +674,6 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => {
-    if (!isTvMode) return;
-    if (headerView !== "downloads" && (headerView !== null || tab !== 0)) {
-      setTvHudPrompts([
-        { key: "A", label: t("tv.hudSelect") },
-        { key: "B", label: t("tv.hudBack") },
-        { key: "VIEW", label: t("tv.hudQuickMenu") },
-      ]);
-    }
-  }, [isTvMode, headerView, tab, t]);
-
   useGamepadNav({
     onPrevTab: () => {
       if (isTvMode) {
@@ -714,7 +704,10 @@ export function App() {
         emitTvAction("back");
         return;
       }
-      if (isTvMode && headerView === "downloads") {
+      if (
+        isTvMode &&
+        (headerView === "downloads" || headerView === "editor" || headerView === "logs")
+      ) {
         emitTvAction("back");
         return;
       }
@@ -1020,18 +1013,29 @@ export function App() {
             setTab(4);
           }}
           onBack={() => setHeaderView(null)}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}
 
-      {headerView === "logs" && (
-        <Suspense fallback={null}>
-          <LogsPage
+      {headerView === "logs" &&
+        (isTvMode ? (
+          <TvLogsView
             onCopy={copyText}
             onBack={() => setHeaderView(null)}
+            onHudChange={setTvHudPrompts}
+            actionSignal={tvActionSignal}
           />
-        </Suspense>
-      )}
+        ) : (
+          <Suspense fallback={null}>
+            <LogsPage
+              onCopy={copyText}
+              onBack={() => setHeaderView(null)}
+            />
+          </Suspense>
+        ))}
 
       {headerView === "downloads" &&
         (isTvMode ? (
@@ -1255,6 +1259,9 @@ export function App() {
             await reload();
             setArtworkRev((r) => r + 1);
           }}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1325,6 +1332,9 @@ export function App() {
           onReload={reload}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1370,6 +1380,9 @@ export function App() {
             runTask(t("task.runner"), "runner_delete", { kind, index, removeDir })
           }
           onOpenPackages={() => setTab(4)}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1445,6 +1458,9 @@ export function App() {
           onSignInWithCode={(code) => runTask("Legendary", "legendary_auth_code", { code })}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1465,6 +1481,9 @@ export function App() {
             openLauncherCreator(inputFromMoonCellarGame(game, installDir));
           }}
           onNotify={(title, text) => pushToast(title, text)}
+          tvMode={isTvMode}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={setTvHudPrompts}
         />
         </Suspense>
       )}

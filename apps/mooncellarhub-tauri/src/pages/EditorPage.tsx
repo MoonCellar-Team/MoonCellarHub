@@ -3,6 +3,8 @@ import { CodeBox } from "../components/CodeBox";
 import { DiscInstallerCard } from "../components/DiscInstallerCard";
 import { LauncherFilesSidebar } from "../components/LauncherFilesSidebar";
 import { PathPicker } from "../components/PathPicker";
+import type { TvHudPrompt } from "../components/tv/TvShell";
+import { TvTwoPane } from "../components/tv/TvTwoPane";
 import {
   defaultEmulatorExecutable,
   emulatorExecPlaceholderArgs,
@@ -135,6 +137,9 @@ export function EditorPage({
   mooncellarWebUrl,
   onOpenRetroCores,
   onReload,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   draft: Launcher;
   previousName: string | null;
@@ -168,6 +173,9 @@ export function EditorPage({
   mooncellarWebUrl?: string;
   onOpenRetroCores?: () => void;
   onReload?: () => Promise<void>;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState("");
@@ -562,46 +570,73 @@ export function EditorPage({
     },
   ] as const;
 
-  return (
-    <>
-      <Box>
-        <div className="mc-row mc-row--between">
-          <div className="mch-editor-header-lead">
-            {headerCoverSrc && (
-              <img
-                src={headerCoverSrc}
-                alt={draft.name || ""}
-                className="mch-editor-header-cover"
-                loading="lazy"
-                decoding="async"
-              />
-            )}
-            <SectionTitle>
-              {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
-            </SectionTitle>
-          </div>
-          <div className="mc-row">
-            <Button kind="ghost" onClick={onCancel} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button kind="accent" onClick={onSave} disabled={busy || !draft.name.trim()}>
-              {t("common.save")}
-            </Button>
-          </div>
-        </div>
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    const keys = editorTabs.map((item) => item.key);
+    const curIdx = Math.max(0, keys.indexOf(activeTab));
+    if (tvActionSignal.type === "prev_subtab") {
+      setActiveTab(keys[(curIdx - 1 + keys.length) % keys.length]);
+    } else if (tvActionSignal.type === "next_subtab") {
+      setActiveTab(keys[(curIdx + 1) % keys.length]);
+    } else if (tvActionSignal.type === "action_x" && !busy && draft.name.trim()) {
+      onSave();
+    } else if (tvActionSignal.type === "back" && !busy) {
+      onCancel();
+    }
+  }, [tvActionSignal]);
 
-        <SubTabs
-          items={editorTabs.map((item) => item.label)}
-          current={editorTabs.findIndex((item) => item.key === activeTab)}
-          onChange={(idx) => {
-            const next = editorTabs[idx];
-            if (next) setActiveTab(next.key);
-          }}
-          ariaLabel={
-            previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")
-          }
-        />
-      </Box>
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "X", label: t("common.save") },
+      { key: "B", label: t("common.cancel") },
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, t]);
+
+  const editorBody = (
+    <>
+      {!tvMode && (
+        <Box>
+          <div className="mc-row mc-row--between">
+            <div className="mch-editor-header-lead">
+              {headerCoverSrc && (
+                <img
+                  src={headerCoverSrc}
+                  alt={draft.name || ""}
+                  className="mch-editor-header-cover"
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
+              <SectionTitle>
+                {previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")}
+              </SectionTitle>
+            </div>
+            <div className="mc-row">
+              <Button kind="ghost" onClick={onCancel} disabled={busy}>
+                {t("common.cancel")}
+              </Button>
+              <Button kind="accent" onClick={onSave} disabled={busy || !draft.name.trim()}>
+                {t("common.save")}
+              </Button>
+            </div>
+          </div>
+
+          <SubTabs
+            items={editorTabs.map((item) => item.label)}
+            current={editorTabs.findIndex((item) => item.key === activeTab)}
+            onChange={(idx) => {
+              const next = editorTabs[idx];
+              if (next) setActiveTab(next.key);
+            }}
+            ariaLabel={
+              previousName ? t("editor.editTitle", { name: previousName }) : t("editor.newTitle")
+            }
+          />
+        </Box>
+      )}
 
       {activeTab === "artwork" && (
         <Box>
@@ -1704,4 +1739,69 @@ export function EditorPage({
       </Modal>
     </>
   );
+
+  if (tvMode) {
+    const title = previousName
+      ? t("editor.editTitle", { name: previousName })
+      : t("editor.newTitle");
+    return (
+      <TvTwoPane
+        title={title}
+        subtitle={(draft.info.type || "native").toUpperCase()}
+        items={editorTabs.map((item) => ({
+          id: item.key,
+          label: item.label,
+        }))}
+        activeId={activeTab}
+        onSelect={(id) => setActiveTab(id as "launch" | "artwork" | "mooncellar" | "options")}
+        headerActions={
+          <>
+            <div className="mch-tv-banner__lead">
+              {headerCoverSrc && (
+                <img
+                  src={headerCoverSrc}
+                  alt={draft.name || ""}
+                  className="mch-tv-banner__cover"
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span className="mch-tv-banner__title">{draft.name || title}</span>
+                <span className="mch-tv-chip">
+                  {(draft.info.type || "native").toUpperCase()}
+                </span>
+              </div>
+            </div>
+            <div className="mch-tv-banner__actions">
+              <button
+                type="button"
+                className="mch-tv-cta mch-tv-cta--secondary mch-tv-focusable"
+                data-mc-focusable=""
+                onClick={onCancel}
+                disabled={busy}
+              >
+                <span className="mch-gp-btn mch-gp-b">B</span>
+                <span>{t("common.cancel")}</span>
+              </button>
+              <button
+                type="button"
+                className="mch-tv-cta mch-tv-cta--play mch-tv-focusable"
+                data-mc-focusable=""
+                onClick={onSave}
+                disabled={busy || !draft.name.trim()}
+              >
+                <span className="mch-gp-btn mch-gp-x">X</span>
+                <span>{t("common.save")}</span>
+              </button>
+            </div>
+          </>
+        }
+      >
+        {editorBody}
+      </TvTwoPane>
+    );
+  }
+
+  return editorBody;
 }

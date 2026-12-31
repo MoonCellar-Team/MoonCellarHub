@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PathPicker } from "../components/PathPicker";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
+import type { TvHudPrompt } from "../components/tv/TvShell";
+import { TvTwoPane } from "../components/tv/TvTwoPane";
 import type { UiModePreference } from "../lib/uiMode";
 import { invokeOrFallback } from "../lib/tauri";
 import {
@@ -79,6 +81,9 @@ export function SettingsPage({
   onNotify,
   onOpenPackagesTools,
   onBack,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   locale: Locale;
   dataDir: string;
@@ -106,6 +111,9 @@ export function SettingsPage({
   onNotify: (title: string, text: string) => void;
   onOpenPackagesTools?: () => void;
   onBack: () => void;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const exitOnClose = !tray.closeToTray;
@@ -949,26 +957,48 @@ export function SettingsPage({
     },
   ] as const;
 
-  return (
-    <>
-      <Box>
-        <div className="mc-row mc-row--between">
-          <SectionTitle>{t("settings.title")}</SectionTitle>
-          <Button kind="ghost" onClick={onBack}>
-            {t("common.back")}
-          </Button>
-        </div>
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    const keys = settingsTabs.map((item) => item.key);
+    const curIdx = Math.max(0, keys.indexOf(activeTab));
+    if (tvActionSignal.type === "prev_subtab") {
+      setActiveTab(keys[(curIdx - 1 + keys.length) % keys.length]);
+    } else if (tvActionSignal.type === "next_subtab") {
+      setActiveTab(keys[(curIdx + 1) % keys.length]);
+    }
+  }, [tvActionSignal]);
 
-        <SubTabs
-          items={settingsTabs.map((item) => item.label)}
-          current={settingsTabs.findIndex((item) => item.key === activeTab)}
-          onChange={(idx) => {
-            const next = settingsTabs[idx];
-            if (next) setActiveTab(next.key);
-          }}
-          ariaLabel={t("settings.title")}
-        />
-      </Box>
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "B", label: t("tv.hudBack") },
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, t]);
+
+  const sectionsContent = (
+    <>
+      {!tvMode && (
+        <Box>
+          <div className="mc-row mc-row--between">
+            <SectionTitle>{t("settings.title")}</SectionTitle>
+            <Button kind="ghost" onClick={onBack}>
+              {t("common.back")}
+            </Button>
+          </div>
+
+          <SubTabs
+            items={settingsTabs.map((item) => item.label)}
+            current={settingsTabs.findIndex((item) => item.key === activeTab)}
+            onChange={(idx) => {
+              const next = settingsTabs[idx];
+              if (next) setActiveTab(next.key);
+            }}
+            ariaLabel={t("settings.title")}
+          />
+        </Box>
+      )}
 
       {activeTab === "general" && (
         <>
@@ -1942,4 +1972,28 @@ export function SettingsPage({
       </Modal>
     </>
   );
+
+  if (tvMode) {
+    return (
+      <TvTwoPane
+        title={t("settings.title")}
+        subtitle={isSteamOsGamingMode ? t("uiMode.steamosDetected") : undefined}
+        items={settingsTabs.map((item) => ({
+          id: item.key,
+          label: item.label,
+        }))}
+        activeId={activeTab}
+        onSelect={(id) => setActiveTab(id as SettingsTab)}
+        railFooter={
+          <Button kind="ghost" onClick={onBack}>
+            {t("common.back")}
+          </Button>
+        }
+      >
+        {sectionsContent}
+      </TvTwoPane>
+    );
+  }
+
+  return sectionsContent;
 }

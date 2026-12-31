@@ -6,6 +6,7 @@ import {
   primaryStatusKey,
 } from "../components/mooncellar/helpers";
 import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
+import type { TvHudPrompt } from "../components/tv/TvShell";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -39,6 +40,9 @@ export function MoonCellarPage({
   onRescanDownload,
   onCreateLauncher,
   onNotify,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   config: MoonCellarConfig;
   downloads?: DownloadTask[];
@@ -49,6 +53,9 @@ export function MoonCellarPage({
   onRescanDownload: (id: string) => Promise<DownloadTask | null>;
   onCreateLauncher: (game: MoonCellarGame, installDir: string) => void;
   onNotify: (title: string, text: string) => void;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const liveDownloads = useDownloads();
@@ -465,28 +472,57 @@ export function MoonCellarPage({
     },
   ] as const;
 
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    const keys = mcTabs.map((item) => item.key);
+    const curIdx = Math.max(0, keys.indexOf(activeTab));
+    if (tvActionSignal.type === "prev_subtab") {
+      setActiveTab(keys[(curIdx - 1 + keys.length) % keys.length]);
+      setPage(1);
+    } else if (tvActionSignal.type === "next_subtab") {
+      setActiveTab(keys[(curIdx + 1) % keys.length]);
+      setPage(1);
+    } else if (tvActionSignal.type === "action_x") {
+      onOpenSettings();
+    } else if (tvActionSignal.type === "action_y") {
+      onOpenDownloads();
+    } else if (tvActionSignal.type === "back" && selected) {
+      setSelected(null);
+    }
+  }, [tvActionSignal]);
+
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "X", label: t("shell.settings") },
+      { key: "Y", label: t("downloads.title") },
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, t]);
+
   return (
     <>
-      <Box>
-        <div className="mch-mc-toolbar">
-          <SubTabs
-            items={mcTabs.map((item) => item.label)}
-            current={mcTabs.findIndex((item) => item.key === activeTab)}
-            onChange={(idx) => {
-              const next = mcTabs[idx];
-              if (next) {
-                setActiveTab(next.key);
-                setPage(1);
-              }
-            }}
-            ariaLabel="MoonCellar"
-          />
-          <div className="mc-row">
-            {isSignedIn && (
-              <Button kind="ghost" disabled={libraryLoading} onClick={() => void loadLibrary()}>
-                {libraryLoading ? t("shell.busy") : t("mc.refreshLibrary")}
-              </Button>
-            )}
+      {tvMode && (
+        <div className="mch-tv-subbar">
+          <div className="mch-tv-subtabs">
+            <span className="mch-gp-trigger">LT</span>
+            {mcTabs.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`mch-tv-subtab${item.key === activeTab ? " is-active" : ""}`}
+                onClick={() => {
+                  setActiveTab(item.key);
+                  setPage(1);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+            <span className="mch-gp-trigger">RT</span>
+          </div>
+          <div className="mch-tv-subbar-right">
             <StatusBadge tone={config.sources.some((s) => s.enabled) ? "positive" : "attention"}>
               {t("mc.sourcesTitle")}: {config.sources.filter((s) => s.enabled).length}
             </StatusBadge>
@@ -499,6 +535,42 @@ export function MoonCellarPage({
             )}
           </div>
         </div>
+      )}
+
+      <Box>
+        {!tvMode && (
+          <div className="mch-mc-toolbar">
+            <SubTabs
+              items={mcTabs.map((item) => item.label)}
+              current={mcTabs.findIndex((item) => item.key === activeTab)}
+              onChange={(idx) => {
+                const next = mcTabs[idx];
+                if (next) {
+                  setActiveTab(next.key);
+                  setPage(1);
+                }
+              }}
+              ariaLabel="MoonCellar"
+            />
+            <div className="mc-row">
+              {isSignedIn && (
+                <Button kind="ghost" disabled={libraryLoading} onClick={() => void loadLibrary()}>
+                  {libraryLoading ? t("shell.busy") : t("mc.refreshLibrary")}
+                </Button>
+              )}
+              <StatusBadge tone={config.sources.some((s) => s.enabled) ? "positive" : "attention"}>
+                {t("mc.sourcesTitle")}: {config.sources.filter((s) => s.enabled).length}
+              </StatusBadge>
+              {config.account ? (
+                <StatusBadge tone="accent">{config.account.userName}</StatusBadge>
+              ) : (
+                <Button kind="accent" onClick={onOpenSettings}>
+                  {t("mc.signIn")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="mc-row">
           <Input

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { PathPicker } from "../components/PathPicker";
+import type { TvHudPrompt } from "../components/tv/TvShell";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -76,6 +77,9 @@ export function LegendaryPage({
   onSignInWithCode,
   onCopy,
   onNotify,
+  tvMode = false,
+  tvActionSignal = null,
+  onTvHudChange,
 }: {
   available: boolean;
   status: LegendaryStatus;
@@ -101,6 +105,9 @@ export function LegendaryPage({
   onSignInWithCode: (code: string) => Promise<boolean>;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
+  tvMode?: boolean;
+  tvActionSignal?: { type: string; seq: number } | null;
+  onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }) {
   const { t } = useI18n();
   const liveDownloads = useDownloads();
@@ -332,7 +339,59 @@ export function LegendaryPage({
   const canLoadCurrent = available && (listTab === 0 || signedIn);
   const tabLabels = [t("legendary.installedGames"), t("legendary.allLibrary")];
 
+  useEffect(() => {
+    if (!tvMode || !tvActionSignal) return;
+    if (tvActionSignal.type === "prev_subtab" || tvActionSignal.type === "next_subtab") {
+      setListTab((cur) => (cur === 0 ? 1 : 0));
+    } else if (tvActionSignal.type === "action_x" && canLoadCurrent && !isLoadingCurrent && !busy) {
+      void loadTab(listTab);
+    } else if (tvActionSignal.type === "action_y" && available && signedIn && !checkingUpdates) {
+      void runUpdateCheck(false);
+    } else if (tvActionSignal.type === "back" && infoGame) {
+      closeInfoModal();
+    }
+  }, [tvActionSignal]);
+
+  useEffect(() => {
+    if (!tvMode || !onTvHudChange) return;
+    onTvHudChange([
+      { key: "A", label: t("tv.hudSelect") },
+      { key: "X", label: t("legendary.refreshList") },
+      ...(available && signedIn
+        ? [{ key: "Y" as const, label: t("legendary.checkUpdates") }]
+        : []),
+      { key: "VIEW", label: t("tv.hudQuickMenu") },
+    ]);
+  }, [tvMode, onTvHudChange, available, signedIn, t]);
+
   return (
+    <>
+      {tvMode && (
+        <div className="mch-tv-subbar">
+          <div className="mch-tv-subtabs">
+            <span className="mch-gp-trigger">LT</span>
+            {tabLabels.map((label, idx) => (
+              <button
+                key={label}
+                type="button"
+                className={`mch-tv-subtab${listTab === idx ? " is-active" : ""}`}
+                onClick={() => setListTab(idx as ListTab)}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mch-gp-trigger">RT</span>
+          </div>
+          <div className="mch-tv-subbar-right">
+            <Button
+              onClick={() => void loadTab(listTab)}
+              disabled={busy || !canLoadCurrent || isLoadingCurrent}
+            >
+              {isLoadingCurrent ? t("common.loading") : t("legendary.refreshList")}
+            </Button>
+          </div>
+        </div>
+      )}
     <Box>
       <div className="mc-row">
         <StatusBadge tone={available ? "positive" : "negative"}>
@@ -409,20 +468,22 @@ export function LegendaryPage({
         />
       </div>
 
-      <div className="mc-row mc-row--between">
-        <SubTabs
-          items={tabLabels}
-          current={listTab}
-          onChange={(idx) => setListTab(idx as ListTab)}
-          ariaLabel="Legendary"
-        />
-        <Button
-          onClick={() => void loadTab(listTab)}
-          disabled={busy || !canLoadCurrent || isLoadingCurrent}
-        >
-          {isLoadingCurrent ? t("common.loading") : t("legendary.refreshList")}
-        </Button>
-      </div>
+      {!tvMode && (
+        <div className="mc-row mc-row--between">
+          <SubTabs
+            items={tabLabels}
+            current={listTab}
+            onChange={(idx) => setListTab(idx as ListTab)}
+            ariaLabel="Legendary"
+          />
+          <Button
+            onClick={() => void loadTab(listTab)}
+            disabled={busy || !canLoadCurrent || isLoadingCurrent}
+          >
+            {isLoadingCurrent ? t("common.loading") : t("legendary.refreshList")}
+          </Button>
+        </div>
+      )}
 
       {isLoadingCurrent ? (
         <LoadingState
@@ -727,5 +788,6 @@ export function LegendaryPage({
         </div>
       </Modal>
     </Box>
+    </>
   );
 }
