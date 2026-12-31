@@ -1,82 +1,7 @@
-//! Settings catalog: availability rules, the enable/toggle semantics of the
-//! original editor and the terminal colour markup used in descriptions.
+//! Settings catalog: availability rules and enable/toggle semantics for launcher options.
 
 use crate::model::{LauncherSetting, SettingDef, SettingGroup};
 use std::path::Path;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarkupColor {
-    Cyan,
-    Green,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Span {
-    pub text: String,
-    pub color: Option<MarkupColor>,
-}
-
-/// Splits `plain cyan_coloured_end plain green_hint_end` into styled spans.
-/// Unterminated markers are emitted literally, exactly like the terminal did.
-pub fn parse_markup(text: &str) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut rest = text;
-    loop {
-        let cyan = rest.find("cyan_");
-        let green = rest.find("green_");
-        let next = match (cyan, green) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        let Some(index) = next else {
-            if !rest.is_empty() {
-                spans.push(Span {
-                    text: rest.to_string(),
-                    color: None,
-                });
-            }
-            break;
-        };
-        if index > 0 {
-            spans.push(Span {
-                text: rest[..index].to_string(),
-                color: None,
-            });
-        }
-        let after = &rest[index..];
-        let (marker, color) = if after.starts_with("cyan_") {
-            ("cyan_", MarkupColor::Cyan)
-        } else {
-            ("green_", MarkupColor::Green)
-        };
-        let body = &after[marker.len()..];
-        match body.find("_end") {
-            Some(end) => {
-                spans.push(Span {
-                    text: body[..end].to_string(),
-                    color: Some(color),
-                });
-                rest = &body[end + 4..];
-            }
-            None => {
-                // An unterminated marker stays as literal text, including the
-                // marker itself and anything already emitted before it.
-                spans.push(Span {
-                    text: rest[index..].to_string(),
-                    color: None,
-                });
-                break;
-            }
-        }
-    }
-    spans
-}
-
-pub fn plain_text(text: &str) -> String {
-    parse_markup(text).into_iter().map(|s| s.text).collect()
-}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AvailabilityCtx<'a> {
@@ -162,7 +87,7 @@ pub fn unavailable_reasons(def: &SettingDef, ctx: &AvailabilityCtx) -> Vec<Strin
         if !limitation
             .launcher
             .iter()
-            .any(|item| current.iter().any(|c| *c == item.as_str()))
+            .any(|item| current.contains(&item.as_str()))
         {
             reasons.push(format!("only for {}", limitation.launcher.join(",")));
         }
@@ -652,23 +577,6 @@ mod tests {
             example_value: Some(example.into()),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn markup_splits_colours() {
-        let spans = parse_markup("use cyan_FSR_end now green_tip_end");
-        assert_eq!(spans.len(), 4);
-        assert_eq!(spans[1].text, "FSR");
-        assert_eq!(spans[1].color, Some(MarkupColor::Cyan));
-        assert_eq!(spans[3].text, "tip");
-    }
-
-    #[test]
-    fn markup_keeps_unterminated_marker() {
-        let spans = parse_markup("broken cyan_marker");
-        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
-        assert_eq!(text, "broken cyan_marker");
-        assert!(spans.iter().all(|span| span.color.is_none()));
     }
 
     #[test]

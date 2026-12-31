@@ -393,9 +393,9 @@ pub fn select_release_asset(
 /// Downloads the latest Linux release of `legendary` into a common user bin
 /// directory from `PATH`, or falls back to the default directory (`~/.local/bin`).
 pub fn install_latest(paths: &HubPaths, reporter: &dyn Reporter) -> Result<LegendaryInstallResult> {
-    reporter.log("Запрос последнего релиза legendary...");
+    reporter.log("Fetching latest legendary release...");
     let json = http::get_json(LEGENDARY_LATEST_API, None)
-        .context("не удалось получить список релизов legendary с GitHub")?;
+        .context("failed to fetch legendary releases from GitHub")?;
     let version = json["tag_name"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -403,30 +403,30 @@ pub fn install_latest(paths: &HubPaths, reporter: &dyn Reporter) -> Result<Legen
         .to_string();
     let assets = json["assets"]
         .as_array()
-        .context("в релизе legendary отсутствуют файлы")?;
+        .context("legendary release contains no assets")?;
     let arch = std::env::consts::ARCH;
     let (asset_name, download_url) = select_release_asset(assets, arch)
-        .with_context(|| format!("не найден Linux-бинарник legendary для архитектуры {arch}"))?;
+        .with_context(|| format!("no Linux legendary binary found for architecture {arch}"))?;
 
     let (install_dir, in_path) = resolve_install_dir(paths);
     fs::create_dir_all(&install_dir)
-        .with_context(|| format!("не удалось создать каталог {}", install_dir.display()))?;
+        .with_context(|| format!("failed to create directory {}", install_dir.display()))?;
 
     let tmp_path = install_dir.join(".legendary.download.tmp");
     let dest_path = install_dir.join("legendary");
     let _ = fs::remove_file(&tmp_path);
 
     reporter.log(&format!(
-        "Скачивание {} ({}) в {}...",
+        "Downloading {} ({}) to {}...",
         asset_name,
         version,
         install_dir.display()
     ));
     http::download(&download_url, &tmp_path, reporter)?;
     fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("не удалось выдать права на выполнение {}", tmp_path.display()))?;
+        .with_context(|| format!("failed to make {} executable", tmp_path.display()))?;
     fs::rename(&tmp_path, &dest_path)
-        .with_context(|| format!("не удалось сохранить {}", dest_path.display()))?;
+        .with_context(|| format!("failed to save {}", dest_path.display()))?;
 
     let _ = fs::create_dir_all(paths.root());
     let _ = fs::write(paths.root().join(".legendary-version"), format!("{version}\n"));
@@ -434,20 +434,20 @@ pub fn install_latest(paths: &HubPaths, reporter: &dyn Reporter) -> Result<Legen
     let path_hint = if !in_path {
         let hint = path_export_hint(&install_dir, paths.home());
         reporter.log(&format!(
-            "Каталог {} не найден в PATH. Добавьте его в конфиг оболочки: {}",
+            "Directory {} is not in PATH. Add it to your shell config: {}",
             install_dir.display(),
             hint
         ));
         Some(hint)
     } else {
         reporter.log(&format!(
-            "legendary {} установлен в {} (каталог уже в PATH)",
+            "legendary {} installed to {} (directory is already in PATH)",
             version,
             dest_path.display()
         ));
         None
     };
-    reporter.progress(1.0, &format!("legendary {version} установлен"));
+    reporter.progress(1.0, &format!("legendary {version} installed"));
 
     Ok(LegendaryInstallResult {
         version,
@@ -481,12 +481,12 @@ pub fn account_id(paths: &HubPaths) -> Option<String> {
 pub fn parse_auth_code(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        bail!("Код авторизации пуст");
+        bail!("Authorization code is empty");
     }
 
     let candidate = if trimmed.starts_with('{') {
         let json: serde_json::Value = serde_json::from_str(trimmed)
-            .context("Не удалось разобрать JSON-ответ Epic Games")?;
+            .context("Failed to parse Epic Games JSON response")?;
         if let Some(code) = json["authorizationCode"]
             .as_str()
             .map(str::trim)
@@ -495,9 +495,9 @@ pub fn parse_auth_code(raw: &str) -> Result<String> {
             code.to_string()
         } else if let Some(url) = json["redirectUrl"].as_str() {
             extract_code_from_url(url)
-                .ok_or_else(|| anyhow::anyhow!("В JSON-ответе не найден authorizationCode"))?
+                .ok_or_else(|| anyhow::anyhow!("authorizationCode not found in JSON response"))?
         } else {
-            bail!("В JSON-ответе не найден authorizationCode");
+            bail!("authorizationCode not found in JSON response");
         }
     } else if let Some(code) = extract_code_from_url(trimmed) {
         code
@@ -509,10 +509,10 @@ pub fn parse_auth_code(raw: &str) -> Result<String> {
     };
 
     if candidate.is_empty() {
-        bail!("Код авторизации пуст");
+        bail!("Authorization code is empty");
     }
     if candidate.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        bail!("Некорректный формат кода авторизации");
+        bail!("Invalid authorization code format");
     }
     Ok(candidate)
 }
@@ -541,7 +541,7 @@ pub fn open_auth_url() -> Result<()> {
         .stderr(Stdio::null());
     shell::clean_host_command(&mut cmd);
     cmd.spawn()
-        .context("Не удалось открыть браузер (xdg-open)")?;
+        .context("Failed to open browser (xdg-open)")?;
     Ok(())
 }
 
@@ -564,7 +564,7 @@ pub fn auth_with_code(
         on_line,
     );
     if !out.ok() {
-        bail!("Ошибка входа legendary: {}", out.error_line());
+        bail!("legendary login failed: {}", out.error_line());
     }
     if !signed_in(paths) {
         let detail = out
@@ -574,7 +574,7 @@ pub fn auth_with_code(
             .find(|line| line.contains("ERROR") || line.contains("failed") || line.contains("Failed"))
             .map(|line| format!(" ({})", line.trim()))
             .unwrap_or_default();
-        bail!("Не удалось авторизоваться в Epic Games. Проверьте код авторизации и попробуйте снова.{detail}");
+        bail!("Failed to authenticate with Epic Games. Check the authorization code and try again.{detail}");
     }
     Ok(())
 }
@@ -952,7 +952,7 @@ pub fn parse_progress_line(line: &str) -> Option<(f32, String)> {
 }
 
 fn parse_size_to_bytes(raw: &str) -> Option<u64> {
-    let mut parts = raw.trim().split_whitespace();
+    let mut parts = raw.split_whitespace();
     let num_str = parts.next()?.trim_end_matches(',');
     let unit = parts
         .next()?

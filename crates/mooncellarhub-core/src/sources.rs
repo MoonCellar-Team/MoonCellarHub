@@ -783,11 +783,10 @@ pub fn parse_aria2_progress(line: &str) -> Option<TransferProgress> {
                 }
             }
             if let Some(pct_raw) = pct_part {
-                if let Some(pct_num) = pct_raw
+                if let Ok(pct_num) = pct_raw
                     .trim_end_matches(')')
                     .trim_end_matches('%')
                     .parse::<f32>()
-                    .ok()
                 {
                     out.fraction = Some((pct_num / 100.0).clamp(0.0, 1.0));
                     any = true;

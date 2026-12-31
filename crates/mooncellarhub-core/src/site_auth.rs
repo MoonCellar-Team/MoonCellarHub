@@ -362,10 +362,10 @@ pub fn find_entry_for_url<'a>(
         if !entry.enabled || domain.is_empty() {
             continue;
         }
-        if host.ends_with(&format!(".{}", domain)) {
-            if best.map(|b| domain.len() > b.domain.len()).unwrap_or(true) {
-                best = Some(entry);
-            }
+        if host.ends_with(&format!(".{}", domain))
+            && best.map(|b| domain.len() > b.domain.len()).unwrap_or(true)
+        {
+            best = Some(entry);
         }
     }
     best

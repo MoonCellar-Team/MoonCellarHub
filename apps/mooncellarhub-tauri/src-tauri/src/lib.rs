@@ -1,12 +1,19 @@
+mod artwork_cmd;
 mod download_manager;
 mod gamepad;
+mod import_cmd;
+mod legendary_cmd;
 mod mooncellar_cmd;
 mod process_manager;
 mod providers_cmd;
+mod steam_cmd;
 mod tray;
 mod window_state;
+mod wine_cmd;
 
-use mooncellarhub_core::launcher_ops::{ArtworkKind, GenerateKind};
+pub(crate) use artwork_cmd::{collect_launcher_artwork, read_icon_data_url};
+
+use mooncellarhub_core::launcher_ops::GenerateKind;
 use mooncellarhub_core::model::{
     Launcher, NamedPath, PackagesFile, PrefixLists, ReleaseAsset, SettingGroup,
 };
@@ -20,8 +27,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use tauri::{AppHandle, Emitter, Manager};
 
-struct TauriReporter {
-    app: AppHandle,
+pub(crate) struct TauriReporter {
+    pub(crate) app: AppHandle,
 }
 
 #[derive(Clone, Serialize)]
@@ -103,41 +110,15 @@ struct SystemInfoDto {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LauncherArtworkDto {
     #[serde(skip_serializing_if = "Option::is_none")]
-    icon: Option<String>,
+    pub(crate) icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    poster: Option<String>,
+    pub(crate) poster: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    banner: Option<String>,
+    pub(crate) banner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hero: Option<String>,
+    pub(crate) hero: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    logo: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ArtworkUpdateDto {
-    artwork: LauncherArtworkDto,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    icon_data_url: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SgdbDownloadAllResultDto {
-    artwork: LauncherArtworkDto,
-    downloaded: Vec<ArtworkKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    icon_data_url: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AddToSteamResponseDto {
-    result: steam_shortcuts::AddToSteamResult,
-    artwork: LauncherArtworkDto,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    icon_data_url: Option<String>,
+    pub(crate) logo: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -188,81 +169,16 @@ struct ReleaseAssetDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LegendGameDto {
-    app_name: String,
-    app_title: String,
-    banner_url: Option<String>,
-    poster_url: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct TrayStatusDto {
     available: bool,
     close_to_tray: bool,
 }
 
-fn b64_encode(data: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
-pub(crate) fn read_icon_data_url(path: &std::path::Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() {
-        return None;
-    }
-    let mime = if bytes.starts_with(b"\x89PNG") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8") {
-        "image/jpeg"
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
-        "image/svg+xml"
-    } else {
-        "image/x-icon"
-    };
-    Some(format!("data:{mime};base64,{}", b64_encode(&bytes)))
-}
-
-pub(crate) fn collect_launcher_artwork(paths: &HubPaths, name: &str) -> LauncherArtworkDto {
-    let path_str = |kind| {
-        launcher_ops::find_artwork(paths, name, kind).map(|p| p.to_string_lossy().into_owned())
-    };
-    LauncherArtworkDto {
-        icon: path_str(ArtworkKind::Icon),
-        poster: path_str(ArtworkKind::Poster),
-        banner: path_str(ArtworkKind::Banner),
-        hero: path_str(ArtworkKind::Hero),
-        logo: path_str(ArtworkKind::Logo),
-    }
-}
-
-fn paths_or_err() -> Result<HubPaths, String> {
+pub(crate) fn paths_or_err() -> Result<HubPaths, String> {
     mooncellarhub_core::bootstrap().map_err(|e| e.to_string())
 }
 
-fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
+pub(crate) fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
     if tray::is_ru() {
         ru
     } else {
@@ -319,7 +235,7 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
     })
 }
 
-fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), String> {
+pub(crate) fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), String> {
     reporter.log(&format!("$ {command_line}"));
     let out = shell::run_streaming(command_line, &mut |line| reporter.log(line));
     if out.ok() {
@@ -329,7 +245,7 @@ fn run_streaming(command_line: &str, reporter: &dyn Reporter) -> Result<(), Stri
     }
 }
 
-fn list_push(lists: &mut PrefixLists, kind: &str, name: &str, path: &str) {
+pub(crate) fn list_push(lists: &mut PrefixLists, kind: &str, name: &str, path: &str) {
     let list = lists.list_mut(kind);
     list.retain(|item| item.path != path && item.name != name);
     list.push(NamedPath {
@@ -1207,421 +1123,6 @@ async fn retroarch_remove_core(core_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn prefix_create(
-    app: AppHandle,
-    kind: String,
-    arch: String,
-    name: String,
-    prefix: String,
-    runner: String,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let cmd = wine::create_prefix_command_for(&paths, &kind, &arch, &prefix, &runner);
-        run_streaming(&cmd, &reporter)?;
-        let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
-        let label = if name.trim().is_empty() {
-            std::path::Path::new(&prefix)
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| prefix.clone())
-        } else {
-            name
-        };
-        list_push(&mut lists, &kind, &label, &prefix);
-        store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("Префикс {label} создан")
-        } else {
-            format!("Prefix {label} created")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn prefix_delete(kind: String, index: usize, remove_dir: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let mut lists = store::load_prefixes(&paths).map_err(|e| e.to_string())?;
-        let list = lists.list_mut(&kind);
-        if index >= list.len() {
-            return Err(if tray::is_ru() {
-                format!("Префикс #{} не существует", index + 1)
-            } else {
-                format!("Prefix #{} does not exist", index + 1)
-            });
-        }
-        let removed = list.remove(index);
-        if remove_dir {
-            let dir = std::path::Path::new(&removed.path);
-            if dir.is_dir() {
-                std::fs::remove_dir_all(dir).ok();
-            }
-        }
-        store::save_prefixes(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("Префикс {} удалён", removed.name)
-        } else {
-            format!("Prefix {} deleted", removed.name)
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn prefix_run(
-    app: AppHandle,
-    kind: String,
-    prefix: String,
-    runner: String,
-    command: String,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let full = wine::prefix_command(&paths, &kind, &prefix, &runner, &command);
-        run_streaming(&full, &reporter)?;
-        Ok(if tray::is_ru() {
-            format!("Команда {command} завершена")
-        } else {
-            format!("Command {command} finished")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn run_winetricks(
-    app: AppHandle,
-    kind: String,
-    prefix: String,
-    runner: String,
-    args: String,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        if !packages::winetricks_available(&paths) {
-            return Err(tr("winetricks is not installed", "winetricks не установлен").to_string());
-        }
-        if kind == "umu" && umu::resolve_umu_run(&paths).is_none() {
-            return Err(tr("umu-run is not installed", "umu-run не установлен").to_string());
-        }
-        let reporter = TauriReporter { app };
-        let full = wine::winetricks_command(&paths, &kind, &prefix, &runner, &args);
-        run_streaming(&full, &reporter)?;
-        Ok(tr("winetricks finished", "winetricks завершён").to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn install_dxvk(
-    app: AppHandle,
-    prefix: String,
-    runner: String,
-    git: bool,
-) -> Result<download_manager::DownloadTask, String> {
-    let paths = paths_or_err()?;
-    let mgr = app.state::<download_manager::DownloadManager>();
-    let install_dir = prefix.clone();
-    mgr.start_managed_job(
-        app.clone(),
-        download_manager::StartManagedJobParams {
-            kind: "wine".to_string(),
-            slug: format!("dxvk-{prefix}"),
-            title: if git { "DXVK (git)" } else { "DXVK" }.to_string(),
-            subtitle: "Wine Prefix · Component Install".to_string(),
-            uri: format!("wine://dxvk/{}", if git { "git" } else { "release" }),
-            install_dir,
-        },
-        move |reporter, _cancelled| {
-            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
-            let full = if git {
-                packages::install_named_git(&paths, &pkgs, "DXVK", reporter)
-                    .map_err(|e| format!("{e:#}"))?;
-                wine::dxvk_git_command(&paths, &prefix, &runner)
-            } else {
-                if !paths.releases().join("dxvk").exists() {
-                    if let Some(pkg) = pkgs.release.get("DXVK") {
-                        let assets =
-                            packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-                                .map_err(|e| format!("{e:#}"))?;
-                        if let Some(asset) = assets.first() {
-                            packages::install_named_release(&paths, &pkgs, "DXVK", asset, reporter)
-                                .map_err(|e| format!("{e:#}"))?;
-                        }
-                    }
-                }
-                wine::dxvk_release_command(&paths, &prefix, &runner)
-            };
-            run_streaming(&full, reporter)?;
-            Ok(Some("DXVK installed into prefix".to_string()))
-        },
-    )
-}
-
-#[tauri::command]
-async fn install_vkd3d(
-    app: AppHandle,
-    prefix: String,
-    runner: String,
-    git: bool,
-) -> Result<download_manager::DownloadTask, String> {
-    let paths = paths_or_err()?;
-    let mgr = app.state::<download_manager::DownloadManager>();
-    let install_dir = prefix.clone();
-    mgr.start_managed_job(
-        app.clone(),
-        download_manager::StartManagedJobParams {
-            kind: "wine".to_string(),
-            slug: format!("vkd3d-{prefix}"),
-            title: if git { "VKD3D (git)" } else { "VKD3D" }.to_string(),
-            subtitle: "Wine Prefix · Component Install".to_string(),
-            uri: format!("wine://vkd3d/{}", if git { "git" } else { "release" }),
-            install_dir,
-        },
-        move |reporter, _cancelled| {
-            let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
-            let full = if git {
-                packages::install_named_git(&paths, &pkgs, "VKD3D", reporter)
-                    .map_err(|e| format!("{e:#}"))?;
-                wine::vkd3d_git_command(&paths, &prefix, &runner)
-            } else {
-                if !paths.releases().join("vkd3d-proton").exists() {
-                    if let Some(pkg) = pkgs.release.get("VKD3D") {
-                        let assets =
-                            packages::fetch_releases(&pkg.author, &pkg.git_name, &pkg.extension)
-                                .map_err(|e| format!("{e:#}"))?;
-                        if let Some(asset) = assets.first() {
-                            packages::install_named_release(&paths, &pkgs, "VKD3D", asset, reporter)
-                                .map_err(|e| format!("{e:#}"))?;
-                        }
-                    }
-                }
-                wine::vkd3d_release_command(&paths, &prefix)
-            };
-            run_streaming(&full, reporter)?;
-            Ok(Some("VKD3D installed into prefix".to_string()))
-        },
-    )
-}
-
-#[tauri::command]
-async fn runner_add(kind: String, name: String, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
-        list_push(&mut lists, &kind, &name, &path);
-        store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("Раннер {name} добавлен")
-        } else {
-            format!("Runner {name} added")
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn runner_delete(kind: String, index: usize, remove_dir: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
-        let list = lists.list_mut(&kind);
-        if index >= list.len() {
-            return Err(if tray::is_ru() {
-                format!("Раннер #{} не существует", index + 1)
-            } else {
-                format!("Runner #{} does not exist", index + 1)
-            });
-        }
-        let removed = list.remove(index);
-        if remove_dir {
-            let dir = std::path::Path::new(&removed.path);
-            if dir.is_dir() && dir != paths.proton() {
-                std::fs::remove_dir_all(dir).ok();
-            }
-        }
-        store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            format!("Раннер {} удалён", removed.name)
-        } else {
-            format!("Runner {} deleted", removed.name)
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_list(installed: bool) -> Result<Vec<LegendGameDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let games = legendary::list_games_in(&paths, installed).map_err(|e| e.to_string())?;
-        Ok(games
-            .into_iter()
-            .map(|g| LegendGameDto {
-                app_name: g.app_name,
-                app_title: g.app_title,
-                banner_url: g.banner_url,
-                poster_url: g.poster_url,
-            })
-            .collect())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_info(app_name: String) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        legendary::info_in(&paths, &app_name).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_check_updates() -> Result<Vec<legendary::LegendaryUpdateInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        legendary::check_updates_in(&paths).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_start_download(
-    app: AppHandle,
-    action: String,
-    app_name: String,
-    app_title: String,
-    cover: Option<String>,
-    base_path: Option<String>,
-) -> Result<download_manager::DownloadTask, String> {
-    let mgr = app.state::<download_manager::DownloadManager>();
-    mgr.start_legendary(
-        app.clone(),
-        download_manager::StartLegendaryDownloadParams {
-            action,
-            app_name,
-            app_title,
-            cover,
-            base_path,
-        },
-    )
-}
-
-#[tauri::command]
-async fn legendary_open_auth_url() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        legendary::open_auth_url().map_err(|e| e.to_string())?;
-        Ok(legendary::AUTH_URL.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_auth_code(app: AppHandle, code: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        legendary::auth_with_code(&paths, &code, &mut |line| reporter.log(line))
-            .map_err(|e| e.to_string())?;
-        Ok(if tray::is_ru() {
-            "Вход в Epic Games выполнен".to_string()
-        } else {
-            "Signed in to Epic Games".to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn legendary_action(
-    app: AppHandle,
-    kind: String,
-    app_name: Option<String>,
-    path: Option<String>,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let app_id = app_name.unwrap_or_default();
-        let dir = path.unwrap_or_default();
-        if kind == "sign_in" {
-            return Err(if tray::is_ru() {
-                "Используйте окно входа Epic Games и вставьте authorizationCode".to_string()
-            } else {
-                "Use the Epic Games sign-in modal and paste authorizationCode".to_string()
-            });
-        }
-        let action = match kind.as_str() {
-            "sign_out" => legendary::Action::SignOut,
-            "install" => legendary::Action::Install {
-                app: app_id,
-                base_path: dir,
-            },
-            "verify" => legendary::Action::Verify { app: app_id },
-            "repair" => legendary::Action::Repair { app: app_id },
-            "update" => legendary::Action::Update { app: app_id },
-            "uninstall" => legendary::Action::Uninstall { app: app_id },
-            "check_updates" => legendary::Action::CheckUpdates,
-            "upload_saves" => legendary::Action::UploadSaves,
-            "fix_saves" => legendary::Action::FixSaves,
-            "eos_update" => legendary::Action::EosUpdate,
-            "eos_remove" => legendary::Action::EosRemove,
-            _ => {
-                return Err(if tray::is_ru() {
-                    format!("Неизвестное действие legendary: {kind}")
-                } else {
-                    format!("Unknown legendary action: {kind}")
-                })
-            }
-        };
-        let bin = legendary::command_path(&paths);
-        let cmd = action
-            .command_for(&bin)
-            .ok_or_else(|| {
-                if tray::is_ru() {
-                    format!("Не хватает аргументов для {}", action.label())
-                } else {
-                    format!("Missing arguments for {}", action.label())
-                }
-            })?;
-        let env_cmd = format!("PYTHONUNBUFFERED=1 {cmd}");
-        reporter.log(&format!("$ {cmd}"));
-        let out = shell::run_streaming(&env_cmd, &mut |line| {
-            reporter.log(line);
-            if let Some((fraction, label)) = legendary::parse_progress_line(line) {
-                reporter.progress(fraction, &label);
-            }
-        });
-        if !out.ok() {
-            return Err(out.error_line());
-        }
-        Ok(if tray::is_ru() {
-            format!("{} завершено", action.label())
-        } else {
-            format!("{} completed", action.label())
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 fn copy_to_clipboard(text: String) -> Result<(), String> {
     let candidates: &[(&str, &[&str])] = &[
         ("wl-copy", &[]),
@@ -1653,393 +1154,6 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
         "Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)",
     )
     .to_string())
-}
-
-#[tauri::command]
-async fn sgdb_search(query: String) -> Result<Vec<sgdb::SgdbGame>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let fetcher = sgdb::IconFetcher::new();
-        fetcher.search_games(&query, 12).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn sgdb_icons(game_id: u64) -> Result<Vec<sgdb::SgdbAsset>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let fetcher = sgdb::IconFetcher::new();
-        fetcher
-            .list_assets(game_id, ArtworkKind::Icon, 16)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn sgdb_assets(game_id: u64, kind: ArtworkKind) -> Result<Vec<sgdb::SgdbAsset>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let fetcher = sgdb::IconFetcher::new();
-        fetcher
-            .list_assets(game_id, kind, 24)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn sgdb_download_all_artwork(
-    name: String,
-    game_id: u64,
-    overwrite: bool,
-) -> Result<SgdbDownloadAllResultDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let paths = paths_or_err()?;
-        let fetcher = sgdb::IconFetcher::new();
-        let downloaded = fetcher
-            .download_all_artwork(&paths, name, game_id, overwrite, &ArtworkKind::ALL)
-            .map_err(|e| e.to_string())?;
-        let artwork = collect_launcher_artwork(&paths, name);
-        let icon_data_url = launcher_ops::find_icon(&paths, name).and_then(|p| read_icon_data_url(&p));
-        Ok(SgdbDownloadAllResultDto {
-            artwork,
-            downloaded,
-            icon_data_url,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn set_launcher_icon_url(name: String, url: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let paths = paths_or_err()?;
-        let dest = launcher_ops::save_artwork_from_url(&paths, name, ArtworkKind::Icon, &url)
-            .map_err(|e| e.to_string())?;
-        read_icon_data_url(&dest).ok_or_else(|| {
-            tr(
-                "Icon was downloaded, but could not be read",
-                "Иконка скачана, но не читается",
-            )
-            .to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn set_launcher_icon_file(name: String, file_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let src = std::path::Path::new(file_path.trim());
-        let paths = paths_or_err()?;
-        let dest = launcher_ops::save_artwork_from_file(&paths, name, ArtworkKind::Icon, src)
-            .map_err(|e| e.to_string())?;
-        read_icon_data_url(&dest).ok_or_else(|| {
-            tr(
-                "File was copied, but could not be read",
-                "Файл скопирован, но не читается",
-            )
-            .to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn set_launcher_artwork_url(
-    name: String,
-    kind: ArtworkKind,
-    url: String,
-) -> Result<ArtworkUpdateDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let paths = paths_or_err()?;
-        let dest = launcher_ops::save_artwork_from_url(&paths, name, kind, &url)
-            .map_err(|e| e.to_string())?;
-        let icon_data_url = if kind == ArtworkKind::Icon {
-            read_icon_data_url(&dest)
-        } else {
-            None
-        };
-        Ok(ArtworkUpdateDto {
-            artwork: collect_launcher_artwork(&paths, name),
-            icon_data_url,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn set_launcher_artwork_file(
-    name: String,
-    kind: ArtworkKind,
-    file_path: String,
-) -> Result<ArtworkUpdateDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let paths = paths_or_err()?;
-        let src = std::path::Path::new(file_path.trim());
-        let dest = launcher_ops::save_artwork_from_file(&paths, name, kind, src)
-            .map_err(|e| e.to_string())?;
-        let icon_data_url = if kind == ArtworkKind::Icon {
-            read_icon_data_url(&dest)
-        } else {
-            None
-        };
-        Ok(ArtworkUpdateDto {
-            artwork: collect_launcher_artwork(&paths, name),
-            icon_data_url,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn remove_launcher_artwork(
-    name: String,
-    kind: ArtworkKind,
-) -> Result<LauncherArtworkDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(tr(
-                "Enter a launcher name first",
-                "Сначала укажите название лаунчера",
-            )
-            .to_string());
-        }
-        let paths = paths_or_err()?;
-        launcher_ops::remove_artwork_for(&paths, name, kind);
-        Ok(collect_launcher_artwork(&paths, name))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn steam_accounts() -> Result<Vec<steam_shortcuts::SteamAccount>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        Ok(steam_shortcuts::list_steam_accounts(&paths))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn steam_shortcut_status(
-    name: String,
-) -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let Some(launcher) = launchers.iter().find(|l| l.name == name) else {
-            return Ok(Vec::new());
-        };
-        Ok(steam_shortcuts::check_launcher_in_steam(&paths, launcher))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn add_launcher_to_steam(
-    app: AppHandle,
-    name: String,
-    options: steam_shortcuts::AddToSteamOptions,
-) -> Result<AddToSteamResponseDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let idx = launchers
-            .iter()
-            .position(|l| l.name == name)
-            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
-        let sgdb = sgdb::IconFetcher::new();
-        let result = steam_shortcuts::add_launcher_to_steam(
-            &paths,
-            &launchers[idx],
-            &options,
-            &sgdb,
-            &reporter,
-        )
-        .map_err(|e| e.to_string())?;
-        if let Some(game_id) = result.sgdb_game_id {
-            if launchers[idx].info.sgdb_id != Some(game_id) {
-                launchers[idx].info.sgdb_id = Some(game_id);
-                let _ = store::save_launchers(&paths, &launchers);
-            }
-        }
-        let artwork = collect_launcher_artwork(&paths, &name);
-        let icon_data_url =
-            launcher_ops::find_icon(&paths, &name).and_then(|p| read_icon_data_url(&p));
-        Ok(AddToSteamResponseDto {
-            result,
-            artwork,
-            icon_data_url,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn remove_launcher_from_steam(
-    name: String,
-    account_id: Option<String>,
-) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let launcher = launchers
-            .iter()
-            .find(|l| l.name == name)
-            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
-        steam_shortcuts::remove_launcher_from_steam(&paths, launcher, account_id.as_deref())
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn steam_self_status() -> Result<Vec<steam_shortcuts::SteamShortcutStatus>, String> {
-    let paths = paths_or_err()?;
-    Ok(steam_shortcuts::check_self_in_steam(&paths))
-}
-
-#[tauri::command]
-async fn add_self_to_steam(
-    app: AppHandle,
-    account_id: Option<String>,
-) -> Result<steam_shortcuts::AddToSteamResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        steam_shortcuts::add_self_to_steam(&paths, account_id.as_deref(), &reporter)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn remove_self_from_steam(account_id: Option<String>) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        steam_shortcuts::remove_self_from_steam(&paths, account_id.as_deref())
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn add_all_launchers_to_steam(
-    app: AppHandle,
-    options: steam_shortcuts::AddAllToSteamOptions,
-) -> Result<steam_shortcuts::AddAllToSteamResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app };
-        let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let sgdb = sgdb::IconFetcher::new();
-        let result = steam_shortcuts::add_all_launchers_to_steam(
-            &paths,
-            &launchers,
-            &options,
-            &sgdb,
-            &reporter,
-        )
-        .map_err(|e| e.to_string())?;
-        if !result.updated_sgdb_ids.is_empty() {
-            for (name, game_id) in &result.updated_sgdb_ids {
-                if let Some(l) = launchers.iter_mut().find(|l| l.name == *name) {
-                    l.info.sgdb_id = Some(*game_id);
-                }
-            }
-            let _ = store::save_launchers(&paths, &launchers);
-        }
-        Ok(result)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn remove_launcher_export(name: String, kind: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
-        let launcher = launchers
-            .iter()
-            .find(|l| l.name == name)
-            .ok_or_else(|| format!("Launcher '{}' not found", name))?;
-        match kind.as_str() {
-            "scripts" => {
-                launcher_ops::remove_generated(&paths, launcher, true, false);
-                Ok(format!("Removed script for {name}"))
-            }
-            "desktop" => {
-                launcher_ops::remove_generated(&paths, launcher, false, true);
-                Ok(format!("Removed .desktop entry for {name}"))
-            }
-            "steam" => {
-                steam_shortcuts::remove_launcher_from_all_steam(&paths, launcher)
-                    .map_err(|e| e.to_string())?;
-                Ok(format!("Removed {name} from Steam"))
-            }
-            other => Err(format!("Unknown export kind: {other}")),
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2310,185 +1424,6 @@ async fn umu_search_database(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-async fn faugus_preview_import(
-    data_dir: String,
-    config_dir: Option<String>,
-) -> Result<faugus_import::FaugusImportPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        faugus_import::preview_import(
-            &paths,
-            std::path::Path::new(&data_dir),
-            config_dir.as_deref().map(std::path::Path::new),
-        )
-        .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn faugus_import_games(
-    app: AppHandle,
-    options: faugus_import::FaugusImportOptions,
-) -> Result<String, String> {
-    let reporter_app = app.clone();
-    let summary = tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app: reporter_app };
-        let report = faugus_import::import_faugus(&paths, &options, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        let summary = if tray::is_ru() {
-            format!(
-                "Импорт из Faugus: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added
-            )
-        } else {
-            format!(
-                "Faugus import: added {}, updated {}, skipped {}, icons {}, prefixes {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added
-            )
-        };
-        Ok::<_, String>(summary)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    tray::refresh_menu(&app, load_launcher_names());
-    Ok(summary)
-}
-
-#[tauri::command]
-async fn wlib_preview_import(data_dir: String) -> Result<wlib_import::WlibImportPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        wlib_import::preview_import(&paths, std::path::Path::new(&data_dir))
-            .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn wlib_import_games(
-    app: AppHandle,
-    options: wlib_import::WlibImportOptions,
-) -> Result<String, String> {
-    let reporter_app = app.clone();
-    let summary = tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app: reporter_app };
-        let report = wlib_import::import_wlib(&paths, &options, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        let summary = if tray::is_ru() {
-            format!(
-                "Импорт из wLib: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added
-            )
-        } else {
-            format!(
-                "wLib import: added {}, updated {}, skipped {}, icons {}, prefixes {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added
-            )
-        };
-        Ok::<_, String>(summary)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    tray::refresh_menu(&app, load_launcher_names());
-    Ok(summary)
-}
-
-#[tauri::command]
-async fn lutris_preview_import(
-    data_dir: String,
-    config_dir: Option<String>,
-) -> Result<lutris_import::LutrisImportPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        lutris_import::preview_import(
-            &paths,
-            std::path::Path::new(&data_dir),
-            config_dir.as_deref().map(std::path::Path::new),
-        )
-        .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn lutris_import_games(
-    app: AppHandle,
-    options: lutris_import::LutrisImportOptions,
-) -> Result<String, String> {
-    let reporter_app = app.clone();
-    let summary = tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app: reporter_app };
-        let report = lutris_import::import_lutris(&paths, &options, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        let summary = if tray::is_ru() {
-            format!(
-                "Импорт из Lutris: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added,
-                report.runners_added
-            )
-        } else {
-            format!(
-                "Lutris import: added {}, updated {}, skipped {}, icons {}, prefixes {}, runners {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added,
-                report.runners_added
-            )
-        };
-        Ok::<_, String>(summary)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    tray::refresh_menu(&app, load_launcher_names());
-    Ok(summary)
-}
-
-#[tauri::command]
-async fn legacy_preview_import(
-    source_dir: String,
-) -> Result<legacy_import::LegacyImportPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        legacy_import::preview_legacy_import(&paths, std::path::Path::new(&source_dir))
-            .map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 fn resolve_picker_start_path(initial_path: Option<&str>, is_dir: bool) -> std::path::PathBuf {
     use std::path::PathBuf;
     let home = std::env::var_os("HOME")
@@ -2618,128 +1553,11 @@ async fn pick_path(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-async fn legacy_import_hlu(
-    app: AppHandle,
-    options: legacy_import::LegacyImportOptions,
-) -> Result<String, String> {
-    let reporter_app = app.clone();
-    let summary = tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths_or_err()?;
-        let reporter = TauriReporter { app: reporter_app };
-        let report = legacy_import::import_legacy_hlu(&paths, &options, &reporter)
-            .map_err(|e| format!("{e:#}"))?;
-        let summary = if tray::is_ru() {
-            format!(
-                "Импорт из HLU: добавлено {}, обновлено {}, пропущено {}, иконок {}, префиксов {}, раннеров {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added,
-                report.runners_added
-            )
-        } else {
-            format!(
-                "HLU import: added {}, updated {}, skipped {}, icons {}, prefixes {}, runners {}",
-                report.imported,
-                report.updated,
-                report.skipped,
-                report.icons_copied,
-                report.prefixes_added,
-                report.runners_added
-            )
-        };
-        Ok::<_, String>(summary)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    tray::refresh_menu(&app, load_launcher_names());
-    Ok(summary)
-}
-
-fn percent_decode_path(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (
-                (bytes[i + 1] as char).to_digit(16),
-                (bytes[i + 2] as char).to_digit(16),
-            ) {
-                out.push(((h << 4) | l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn serve_artwork_protocol(uri_path: &str) -> tauri::http::Response<Vec<u8>> {
-    let error_response = |status: u16, msg: &str| {
-        tauri::http::Response::builder()
-            .status(status)
-            .header("Content-Type", "text/plain; charset=utf-8")
-            .body(msg.as_bytes().to_vec())
-            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
-    };
-
-    let trimmed = uri_path.strip_prefix('/').unwrap_or(uri_path);
-    let mut decoded = percent_decode_path(trimmed);
-    if !decoded.starts_with('/') {
-        decoded.insert(0, '/');
-    }
-
-    let Ok(paths) = paths_or_err() else {
-        return error_response(500, "Failed to resolve hub paths");
-    };
-    let Ok(canon_root) = std::fs::canonicalize(paths.root()) else {
-        return error_response(404, "Hub root not found");
-    };
-    let Ok(canon_file) = std::fs::canonicalize(&decoded) else {
-        return error_response(404, "Artwork not found");
-    };
-    if !canon_file.starts_with(&canon_root) || !canon_file.is_file() {
-        return error_response(403, "Access denied");
-    }
-
-    let Ok(bytes) = std::fs::read(&canon_file) else {
-        return error_response(500, "Failed to read artwork");
-    };
-    let mime = match canon_file
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("ico") => "image/x-icon",
-        Some("svg") => "image/svg+xml",
-        Some("gif") => "image/gif",
-        _ => "application/octet-stream",
-    };
-
-    tauri::http::Response::builder()
-        .status(200)
-        .header("Content-Type", mime)
-        .header("Cache-Control", "no-store")
-        .header("Access-Control-Allow-Origin", "*")
-        .body(bytes)
-        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .register_uri_scheme_protocol("mchart", |_ctx, request| {
-            serve_artwork_protocol(request.uri().path())
+            artwork_cmd::serve_artwork_protocol(request.uri().path())
         })
         .manage(process_manager::ProcessManager::default())
         .manage(download_manager::DownloadManager::default())
@@ -2763,24 +1581,24 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_state,
             copy_to_clipboard,
-            sgdb_search,
-            sgdb_icons,
-            sgdb_assets,
-            sgdb_download_all_artwork,
-            set_launcher_icon_url,
-            set_launcher_icon_file,
-            set_launcher_artwork_url,
-            set_launcher_artwork_file,
-            remove_launcher_artwork,
-            steam_accounts,
-            steam_shortcut_status,
-            steam_self_status,
-            add_launcher_to_steam,
-            add_all_launchers_to_steam,
-            remove_launcher_from_steam,
-            add_self_to_steam,
-            remove_self_from_steam,
-            remove_launcher_export,
+            artwork_cmd::sgdb_search,
+            artwork_cmd::sgdb_icons,
+            artwork_cmd::sgdb_assets,
+            artwork_cmd::sgdb_download_all_artwork,
+            artwork_cmd::set_launcher_icon_url,
+            artwork_cmd::set_launcher_icon_file,
+            artwork_cmd::set_launcher_artwork_url,
+            artwork_cmd::set_launcher_artwork_file,
+            artwork_cmd::remove_launcher_artwork,
+            steam_cmd::steam_accounts,
+            steam_cmd::steam_shortcut_status,
+            steam_cmd::steam_self_status,
+            steam_cmd::add_launcher_to_steam,
+            steam_cmd::add_all_launchers_to_steam,
+            steam_cmd::remove_launcher_from_steam,
+            steam_cmd::add_self_to_steam,
+            steam_cmd::remove_self_from_steam,
+            steam_cmd::remove_launcher_export,
             preview_command,
             save_launcher,
             set_launcher_favorite,
@@ -2804,21 +1622,21 @@ pub fn run() {
             retroarch_install_core,
             retroarch_update_cores,
             retroarch_remove_core,
-            prefix_create,
-            prefix_delete,
-            prefix_run,
-            run_winetricks,
-            install_dxvk,
-            install_vkd3d,
-            runner_add,
-            runner_delete,
-            legendary_list,
-            legendary_info,
-            legendary_check_updates,
-            legendary_start_download,
-            legendary_action,
-            legendary_open_auth_url,
-            legendary_auth_code,
+            wine_cmd::prefix_create,
+            wine_cmd::prefix_delete,
+            wine_cmd::prefix_run,
+            wine_cmd::run_winetricks,
+            wine_cmd::install_dxvk,
+            wine_cmd::install_vkd3d,
+            wine_cmd::runner_add,
+            wine_cmd::runner_delete,
+            legendary_cmd::legendary_list,
+            legendary_cmd::legendary_info,
+            legendary_cmd::legendary_check_updates,
+            legendary_cmd::legendary_start_download,
+            legendary_cmd::legendary_action,
+            legendary_cmd::legendary_open_auth_url,
+            legendary_cmd::legendary_auth_code,
             tray_status,
             set_close_to_tray,
             get_language,
@@ -2833,14 +1651,14 @@ pub fn run() {
             umu_install_proton_release,
             umu_remove_proton,
             umu_search_database,
-            faugus_preview_import,
-            faugus_import_games,
-            lutris_preview_import,
-            lutris_import_games,
-            wlib_preview_import,
-            wlib_import_games,
-            legacy_preview_import,
-            legacy_import_hlu,
+            import_cmd::faugus_preview_import,
+            import_cmd::faugus_import_games,
+            import_cmd::lutris_preview_import,
+            import_cmd::lutris_import_games,
+            import_cmd::wlib_preview_import,
+            import_cmd::wlib_import_games,
+            import_cmd::legacy_preview_import,
+            import_cmd::legacy_import_hlu,
             pick_path,
             providers_cmd::site_auth_get,
             providers_cmd::site_auth_upsert,

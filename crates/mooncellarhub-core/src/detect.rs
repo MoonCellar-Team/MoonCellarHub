@@ -406,34 +406,57 @@ pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
         paths.home().join("Emulation/tools/launchers"),
     ];
 
-    let specs: [(&str, &[&str], &[&str], &[&str]); 5] = [
-        ("pcsx2", &["pcsx2-qt", "pcsx2"], &["pcsx2"], &["net.pcsx2.PCSX2"]),
-        ("retroarch", &["retroarch"], &["retroarch"], &["org.libretro.RetroArch"]),
-        (
-            "dolphin",
-            &["dolphin-emu", "dolphin-emu-nogui"],
-            &["dolphin"],
-            &["org.DolphinEmu.dolphin-emu"],
-        ),
-        (
-            "eden",
-            &["eden", "eden-cli"],
-            &["eden"],
-            &["dev.eden_emu.eden", "org.eden_emu.eden"],
-        ),
-        ("rpcs3", &["rpcs3"], &["rpcs3"], &["net.rpcs3.RPCS3"]),
+    struct EmulatorSpec {
+        kind: &'static str,
+        binaries: &'static [&'static str],
+        appimage_hints: &'static [&'static str],
+        flatpak_ids: &'static [&'static str],
+    }
+
+    const SPECS: [EmulatorSpec; 5] = [
+        EmulatorSpec {
+            kind: "pcsx2",
+            binaries: &["pcsx2-qt", "pcsx2"],
+            appimage_hints: &["pcsx2"],
+            flatpak_ids: &["net.pcsx2.PCSX2"],
+        },
+        EmulatorSpec {
+            kind: "retroarch",
+            binaries: &["retroarch"],
+            appimage_hints: &["retroarch"],
+            flatpak_ids: &["org.libretro.RetroArch"],
+        },
+        EmulatorSpec {
+            kind: "dolphin",
+            binaries: &["dolphin-emu", "dolphin-emu-nogui"],
+            appimage_hints: &["dolphin"],
+            flatpak_ids: &["org.DolphinEmu.dolphin-emu"],
+        },
+        EmulatorSpec {
+            kind: "eden",
+            binaries: &["eden", "eden-cli"],
+            appimage_hints: &["eden"],
+            flatpak_ids: &["dev.eden_emu.eden", "org.eden_emu.eden"],
+        },
+        EmulatorSpec {
+            kind: "rpcs3",
+            binaries: &["rpcs3"],
+            appimage_hints: &["rpcs3"],
+            flatpak_ids: &["net.rpcs3.RPCS3"],
+        },
     ];
 
-    for (kind, binaries, appimage_hints, flatpak_ids) in specs {
-        if let Some(bin) = binaries.iter().find_map(|b| shell::which(b)) {
-            found.insert(kind.to_string(), bin);
+    for spec in SPECS {
+        if let Some(bin) = spec.binaries.iter().find_map(|b| shell::which(b)) {
+            found.insert(spec.kind.to_string(), bin);
             continue;
         }
-        if let Some(app_id) = flatpak_ids
+        if let Some(app_id) = spec
+            .flatpak_ids
             .iter()
             .find(|id| flatpak_apps.iter().any(|installed| installed.eq_ignore_ascii_case(id)))
         {
-            found.insert(kind.to_string(), format!("flatpak run {}", app_id));
+            found.insert(spec.kind.to_string(), format!("flatpak run {}", app_id));
             continue;
         }
         'dirs: for dir in &appimage_dirs {
@@ -447,8 +470,8 @@ pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
                 }
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                 let is_launchable = name.ends_with(".appimage") || name.ends_with(".sh");
-                if is_launchable && appimage_hints.iter().any(|h| name.contains(h)) {
-                    found.insert(kind.to_string(), path.to_string_lossy().into_owned());
+                if is_launchable && spec.appimage_hints.iter().any(|h| name.contains(h)) {
+                    found.insert(spec.kind.to_string(), path.to_string_lossy().into_owned());
                     break 'dirs;
                 }
             }
