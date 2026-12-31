@@ -6,7 +6,8 @@ import {
   primaryStatusKey,
 } from "../components/mooncellar/helpers";
 import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
-import { GamepadGlyph, type TvHudPrompt } from "../mooncellar-ui";
+import { TvMoonCellarView } from "../components/tv/TvMoonCellarView";
+import type { TvHudPrompt } from "../mooncellar-ui";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -474,72 +475,79 @@ export function MoonCellarPage({
 
   useEffect(() => {
     if (!tvMode || !tvActionSignal) return;
-    const keys = mcTabs.map((item) => item.key);
-    const curIdx = Math.max(0, keys.indexOf(activeTab));
-    if (tvActionSignal.type === "prev_subtab") {
-      setActiveTab(keys[(curIdx - 1 + keys.length) % keys.length]);
-      setPage(1);
-    } else if (tvActionSignal.type === "next_subtab") {
-      setActiveTab(keys[(curIdx + 1) % keys.length]);
-      setPage(1);
-    } else if (tvActionSignal.type === "action_x") {
-      onOpenSettings();
-    } else if (tvActionSignal.type === "action_y") {
-      onOpenDownloads();
-    } else if (tvActionSignal.type === "back" && selected) {
+    if (tvActionSignal.type === "back" && selected) {
       setSelected(null);
     }
   }, [tvActionSignal]);
 
-  useEffect(() => {
-    if (!tvMode || !onTvHudChange) return;
-    onTvHudChange([
-      { key: "A", label: t("tv.hudSelect") },
-      { key: "X", label: t("shell.settings") },
-      { key: "Y", label: t("downloads.title") },
-      { key: "VIEW", label: t("tv.hudQuickMenu") },
-    ]);
-  }, [tvMode, onTvHudChange, t]);
+  if (tvMode) {
+    return (
+      <>
+        <TvMoonCellarView
+          activeTab={activeTab}
+          mcTabs={mcTabs}
+          onSelectTab={(nextKey) => {
+            setActiveTab(nextKey);
+            setPage(1);
+          }}
+          query={query}
+          onQueryChange={setQuery}
+          onSearch={runSearch}
+          loading={loading}
+          isSignedIn={isSignedIn}
+          visibleGames={visibleGames}
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPrevPage={() => {
+            if (activeTab === "all") void searchAll(query, page - 1, pageSize);
+            else setPage((p) => Math.max(1, p - 1));
+          }}
+          onNextPage={() => {
+            if (activeTab === "all") void searchAll(query, page + 1, pageSize);
+            else setPage((p) => p + 1);
+          }}
+          playthroughsByGame={playthroughsByGame}
+          ratingByGame={ratingByGame}
+          getDownloadedDir={getDownloadedDir}
+          downloads={downloads}
+          sources={config.sources}
+          defaultDownloadDir={config.defaultDownloadDir}
+          onSelectGameModal={setSelected}
+          onCreateLauncher={handleCreateLauncher}
+          onOpenSettings={onOpenSettings}
+          onOpenDownloads={onOpenDownloads}
+          onNotify={onNotify}
+          tvActionSignal={selected ? null : tvActionSignal}
+          onTvHudChange={onTvHudChange}
+        />
+
+        <GameDetailModal
+          game={selected}
+          sources={config.sources}
+          defaultDownloadDir={config.defaultDownloadDir}
+          downloads={downloads}
+          statusKey={selected ? primaryStatusKey(playthroughsByGame.get(selected.id)) : null}
+          userRating={selected ? ratingByGame.get(selected.id)?.rating : null}
+          downloadedDir={selected ? getDownloadedDir(selected) : null}
+          busy={busy}
+          onClose={() => setSelected(null)}
+          onOpenOnWeb={handleOpenOnWeb}
+          onOpenDownloads={onOpenDownloads}
+          onCreateLauncher={handleCreateLauncher}
+          onCancelDownload={onCancelDownload}
+          onRescanDownload={onRescanDownload}
+          onDeletedFiles={() => void refreshDownloadedDirs()}
+          onNotify={onNotify}
+        />
+      </>
+    );
+  }
 
   return (
     <>
-      {tvMode && (
-        <div className="mch-tv-subbar">
-          <div className="mch-tv-subtabs">
-            <GamepadGlyph button="LT" />
-            {mcTabs.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={`mch-tv-subtab${item.key === activeTab ? " is-active" : ""}`}
-                onClick={() => {
-                  setActiveTab(item.key);
-                  setPage(1);
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-            <GamepadGlyph button="RT" />
-          </div>
-          <div className="mch-tv-subbar-right">
-            <StatusBadge tone={config.sources.some((s) => s.enabled) ? "positive" : "attention"}>
-              {t("mc.sourcesTitle")}: {config.sources.filter((s) => s.enabled).length}
-            </StatusBadge>
-            {config.account ? (
-              <StatusBadge tone="accent">{config.account.userName}</StatusBadge>
-            ) : (
-              <Button kind="accent" onClick={onOpenSettings}>
-                {t("mc.signIn")}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
       <Box>
-        {!tvMode && (
-          <div className="mch-mc-toolbar">
+        <div className="mch-mc-toolbar">
             <SubTabs
               items={mcTabs.map((item) => item.label)}
               current={mcTabs.findIndex((item) => item.key === activeTab)}
@@ -570,7 +578,6 @@ export function MoonCellarPage({
               )}
             </div>
           </div>
-        )}
 
         <div className="mc-row">
           <Input
