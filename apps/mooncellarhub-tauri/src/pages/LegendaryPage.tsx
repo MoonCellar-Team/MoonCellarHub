@@ -462,9 +462,17 @@ export function LegendaryPage({
               <div
                 key={g.appName}
                 className="mch-list-row"
-                style={{ flexDirection: "column", alignItems: "stretch", gap: "var(--gap-x3)" }}
+                style={{
+                  flexDirection: "column",
+                  flexWrap: "nowrap",
+                  alignItems: "stretch",
+                  gap: "var(--gap-x3)",
+                }}
               >
-                <div className="mc-row mc-row--between" style={{ gap: "var(--gap-x3)", flexWrap: "wrap" }}>
+                <div
+                  className="mc-row mc-row--between"
+                  style={{ width: "100%", gap: "var(--gap-x3)", flexWrap: "wrap" }}
+                >
                   <div className="mch-game-lead">
                     <div className="mch-game-thumb">
                       {g.bannerUrl || g.posterUrl ? (
