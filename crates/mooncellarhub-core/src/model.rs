@@ -184,6 +184,9 @@ pub struct LauncherInfo {
         skip_serializing_if = "is_false"
     )]
     pub mooncellar_private: bool,
+    /// Whether this launcher is marked as a favorite by the user.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub favorite: bool,
 }
 
 impl LauncherInfo {

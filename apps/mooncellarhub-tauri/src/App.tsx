@@ -533,6 +533,34 @@ export function App() {
     }
   };
 
+  const toggleLauncherFavorite = async (name: string, nextFavorite: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      launchers: prev.launchers.map((launcher) =>
+        launcher.name === name
+          ? { ...launcher, info: { ...launcher.info, favorite: nextFavorite } }
+          : launcher,
+      ),
+    }));
+    try {
+      await invokeOrFallback<boolean>(
+        "set_launcher_favorite",
+        { name, favorite: nextFavorite },
+        () => nextFavorite,
+      );
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        launchers: prev.launchers.map((launcher) =>
+          launcher.name === name
+            ? { ...launcher, info: { ...launcher.info, favorite: !nextFavorite } }
+            : launcher,
+        ),
+      }));
+      pushToast(t("common.error"), String(err), "bolt");
+    }
+  };
+
   const forceKillAll = async () => {
     try {
       const summary = await invokeOrFallback<ForceKillSummary>(
@@ -806,6 +834,9 @@ export function App() {
           }}
           onRun={runLauncher}
           onStop={stopLauncher}
+          onToggleFavorite={(name, favorite) => {
+            void toggleLauncherFavorite(name, favorite);
+          }}
           onForceKillAll={forceKillAll}
           onGenerate={(kind, only) =>
             runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })

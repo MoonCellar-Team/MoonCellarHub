@@ -198,4 +198,43 @@ mod tests {
         cfg.remove_launcher_playtime("Hades 2");
         assert_eq!(cfg.playtime_for("Hades 2"), 0);
     }
+
+    #[test]
+    fn launcher_favorite_flag_persists_and_defaults_to_false() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-favorite-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = HubPaths::with_root(&root);
+
+        let mut fav_info = LauncherInfo::new("proton");
+        fav_info.favorite = true;
+        let regular_info = LauncherInfo::new("linux");
+
+        let initial = vec![
+            Launcher {
+                name: "Elden Ring".to_string(),
+                info: fav_info,
+                settings: vec![],
+            },
+            Launcher {
+                name: "Hollow Knight".to_string(),
+                info: regular_info,
+                settings: vec![],
+            },
+        ];
+        save_launchers(&paths, &initial).unwrap();
+
+        let raw = fs::read_to_string(paths.launchers_file()).unwrap();
+        assert!(raw.contains("\"favorite\": true"));
+        assert!(!raw.contains("\"favorite\": false"));
+
+        let loaded = load_launchers(&paths).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.iter().find(|l| l.name == "Elden Ring").unwrap().info.favorite);
+        assert!(!loaded.iter().find(|l| l.name == "Hollow Knight").unwrap().info.favorite);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
