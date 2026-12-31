@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
+import { DiscInstallerCard } from "../components/DiscInstallerCard";
 import { LauncherFilesSidebar } from "../components/LauncherFilesSidebar";
 import { PathPicker } from "../components/PathPicker";
 import {
@@ -14,6 +15,7 @@ import { SteamExportModal } from "../components/SteamExportModal";
 import {
   applyLaunchFileToDraft,
   inferBrowseDir,
+  parentDirOf,
   type LauncherEditorContext,
 } from "../lib/launcherCreation";
 import { useI18n, type MessageKey } from "../lib/i18n";
@@ -43,6 +45,7 @@ import {
   type ArtworkKind,
   type ArtworkSyncResult,
   type ArtworkUpdateResult,
+  type DiscReleaseInspection,
   type CompatTool,
   type Launcher,
   type LauncherArtwork,
@@ -207,6 +210,26 @@ export function EditorPage({
   const [protonFilter, setProtonFilter] = useState("");
   const [prefixModalOpen, setPrefixModalOpen] = useState(false);
   const [prefixFilter, setPrefixFilter] = useState("");
+  const [discInspection, setDiscInspection] = useState<DiscReleaseInspection | null>(null);
+
+  useEffect(() => {
+    const dir = browseDir.trim();
+    if (!dir) {
+      setDiscInspection(null);
+      return;
+    }
+    let cancelled = false;
+    invokeOrFallback<DiscReleaseInspection | null>(
+      "disc_inspect_dir",
+      { dir },
+      () => null,
+    ).then((res) => {
+      if (!cancelled) setDiscInspection(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [browseDir]);
 
   useEffect(() => {
     invokeOrFallback<string>("preview_command", { launcher: draft }, () => "(Web preview)").then(
@@ -836,6 +859,41 @@ export function EditorPage({
           />
 
           <div className="mch-editor-launch-main">
+            {discInspection &&
+              discInspection.discImages.length > 0 &&
+              (draft.info.type === "umu" ||
+                draft.info.type === "proton" ||
+                draft.info.type === "wine" ||
+                discInspection.crackDirs.length > 0 ||
+                discInspection.discImages.some(
+                  (img) => img.ext === "mdf" || img.ext === "nrg",
+                )) && (
+                <DiscInstallerCard
+                  inspection={discInspection}
+                  launcherKind={prefixKind}
+                  prefix={draft.info.prefix ?? ""}
+                  runner={draft.info.runner ?? ""}
+                  gameName={draft.name}
+                  selectedExec={draft.info.exec ?? ""}
+                  onPrefixResolved={(prefixPath) =>
+                    onChange({
+                      ...draft,
+                      info: { ...draft.info, prefix: prefixPath },
+                    })
+                  }
+                  onSelectInstalledExec={(exePath) =>
+                    onChange({
+                      ...draft,
+                      info: {
+                        ...draft.info,
+                        exec: exePath,
+                        workingDir: parentDirOf(exePath) || draft.info.workingDir,
+                      },
+                    })
+                  }
+                  onNotify={onNotify}
+                />
+              )}
             <Box>
               <div className="mch-grid-2">
                 <div className="mch-field-col">

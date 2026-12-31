@@ -56,7 +56,14 @@ export function LauncherFilesSidebar({
         setFiles(list);
         if (shouldAutoSelect && autoSelectedDirRef.current !== targetDir) {
           autoSelectedDirRef.current = targetDir;
-          const first = list.find((f) => f.launchable) ?? list[0];
+          const isCrackPath = (rel: string) =>
+            /(^|\/)(crack|cracks|nocd|no-cd|no_cd|nodvd|no-dvd|no_dvd|tabletka|таблетка|кряк)(\/|$)/i.test(
+              rel,
+            );
+          const first =
+            list.find((f) => f.launchable && !isCrackPath(f.relativePath)) ??
+            list.find((f) => f.launchable && !list.some((x) => /\.(mdf|iso|nrg)$/i.test(x.name))) ??
+            null;
           if (first) {
             onSelectFileRef.current(first.path);
           }

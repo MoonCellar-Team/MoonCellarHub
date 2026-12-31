@@ -424,7 +424,7 @@ fn prefix_kind_for_launcher(info: &mooncellarhub_core::model::LauncherInfo) -> O
     }
 }
 
-fn slugify_prefix_name(name: &str) -> String {
+pub(crate) fn slugify_prefix_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut last_dash = true;
     for ch in name.chars() {
@@ -1667,6 +1667,11 @@ pub fn run() {
             wine_cmd::install_vkd3d,
             wine_cmd::runner_add,
             wine_cmd::runner_delete,
+            wine_cmd::disc_inspect_dir,
+            wine_cmd::disc_prepare_installer,
+            wine_cmd::disc_run_installer,
+            wine_cmd::disc_scan_prefix_exes,
+            wine_cmd::disc_apply_crack,
             legendary_cmd::legendary_list,
             legendary_cmd::legendary_info,
             legendary_cmd::legendary_check_updates,

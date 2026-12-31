@@ -924,6 +924,42 @@ export interface GameFileEntry {
   launchable: boolean;
 }
 
+export interface DiscImageInfo {
+  path: string;
+  name: string;
+  relativePath: string;
+  ext: string;
+  sizeBytes: number;
+}
+
+export interface CrackDirInfo {
+  path: string;
+  relativePath: string;
+  files: string[];
+}
+
+export interface DiscReleaseInspection {
+  discImages: DiscImageInfo[];
+  crackDirs: CrackDirInfo[];
+  crackExecutables: string[];
+  hasNonCrackExe: boolean;
+  needsDiscInstall: boolean;
+}
+
+export interface DiscPreparedResponse {
+  isoPath: string;
+  extractDir: string;
+  installerCandidates: string[];
+  prefixExesBefore: string[];
+  prefixPath: string;
+}
+
+export interface ApplyCrackResult {
+  copiedFiles: string[];
+  backedUpFiles: string[];
+  targetDir: string;
+}
+
 export interface WlibSource {
   kind: string;
   label: string;

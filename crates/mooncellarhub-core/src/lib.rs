@@ -6,6 +6,7 @@
 pub mod command;
 pub mod ddl;
 pub mod detect;
+pub mod disc_image;
 pub mod faugus_import;
 pub mod http;
 pub mod init;

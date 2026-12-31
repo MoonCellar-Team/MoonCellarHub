@@ -1014,6 +1014,11 @@ pub fn find_candidate_executables(dir: &Path, hint: Option<&str>) -> Vec<String>
         }
         // Prefer shallower files
         score -= (entry.depth() as i32) * 8;
+        // Penalize Crack/NoCD executables so real installed/main executables rank higher.
+        let rel_path = path.strip_prefix(dir).unwrap_or(path);
+        if crate::disc_image::is_inside_crack_dir(rel_path) {
+            score -= 45;
+        }
         // Penalize installers/redistributables/crash handlers
         for noise in [
             "unins",
