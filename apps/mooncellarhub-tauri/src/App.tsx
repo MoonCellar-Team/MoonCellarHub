@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatSpeed, isActiveDownload } from "./lib/downloads";
 import {
   buildLauncherDraft,
@@ -49,9 +49,11 @@ import type {
   LegendaryUpdateInfo,
   MoonCellarConfig,
   MoonCellarGame,
+  PackageUpdatesReport,
   PlaytimeUpdatedEvent,
   ProtonRelease,
   ReleaseAsset,
+  RetroCoreCatalog,
   RunningLauncher,
   TrayStatus,
 } from "./types";
@@ -157,6 +159,11 @@ export function App() {
   const [progress, setProgress] = useState<{ fraction: number; label: string } | null>(null);
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
   const [retroCatalogRev, setRetroCatalogRev] = useState(0);
+  const [packageUpdates, setPackageUpdates] = useState<PackageUpdatesReport | null>(null);
+  const [checkingPackageUpdates, setCheckingPackageUpdates] = useState(false);
+  const [retroUpdatesCount, setRetroUpdatesCount] = useState(0);
+  const retroUpdatesCountRef = useRef(0);
+  retroUpdatesCountRef.current = retroUpdatesCount;
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
@@ -255,12 +262,16 @@ export function App() {
     [],
   );
 
+  const totalPackageUpdates = (packageUpdates?.totalUpdatesCount ?? 0) + retroUpdatesCount;
+
   const tabs = [
     t("tab.launchers"),
     t("tab.mooncellar"),
     t("tab.legendary"),
     t("tab.wineUmu"),
-    t("tab.packages"),
+    totalPackageUpdates > 0
+      ? `${t("tab.packages")} (${totalPackageUpdates})`
+      : t("tab.packages"),
   ];
 
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
@@ -308,6 +319,63 @@ export function App() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  const checkPackageUpdates = useCallback(
+    async (refresh = false, notify = false) => {
+      if (!isTauriRuntime()) return;
+      setCheckingPackageUpdates(true);
+      try {
+        const report = await invokeOrFallback<PackageUpdatesReport | null>(
+          "check_package_updates",
+          { refresh },
+          () => null,
+        );
+        if (report) {
+          setPackageUpdates(report);
+          if (notify) {
+            const total = report.totalUpdatesCount + retroUpdatesCountRef.current;
+            if (total > 0) {
+              pushToast(
+                t("tab.packages"),
+                t("packages.updatesAvailable", { count: total }),
+                "bolt",
+              );
+            } else {
+              pushToast(t("tab.packages"), t("packages.allUpToDate"), "check");
+            }
+          }
+        }
+      } catch (err) {
+        if (notify) {
+          pushToast(t("tab.packages"), String(err), "bolt");
+        }
+      } finally {
+        setCheckingPackageUpdates(false);
+      }
+    },
+    [pushToast, t],
+  );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void checkPackageUpdates(false, false);
+  }, [checkPackageUpdates]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (!state.system.tools.retroarch && state.system.retroCores.length === 0) return;
+    void invokeOrFallback<RetroCoreCatalog | null>(
+      "retroarch_list_cores_catalog",
+      { refresh: false },
+      () => null,
+    )
+      .then((catalog) => {
+        if (catalog) {
+          setRetroUpdatesCount(catalog.updatesAvailableCount);
+        }
+      })
+      .catch(() => {});
+  }, [state.system.tools.retroarch, state.system.retroCores.length]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -425,6 +493,7 @@ export function App() {
         if (disposed) return;
         const u = await listen<string>("mooncellarhub-state-changed", (ev) => {
           void reload();
+          void checkPackageUpdates(false, false);
           if (ev.payload === "retroarch") {
             setRetroCatalogRev((r) => r + 1);
           }
@@ -440,7 +509,7 @@ export function App() {
       disposed = true;
       if (unsub) unsub();
     };
-  }, [reload]);
+  }, [reload, checkPackageUpdates]);
 
   useGamepadNav({
     onPrevTab: () => {
@@ -984,6 +1053,11 @@ export function App() {
           busy={busy}
           downloads={downloads}
           retroCatalogRev={retroCatalogRev}
+          packageUpdates={packageUpdates}
+          checkingPackageUpdates={checkingPackageUpdates}
+          retroUpdatesCount={retroUpdatesCount}
+          onCheckPackageUpdates={(refresh) => checkPackageUpdates(refresh, refresh)}
+          onRetroUpdatesCountChange={setRetroUpdatesCount}
           initialSection={packagesInitialSection}
           onUpdateSettings={() =>
             void queueDownload(t("task.catalog"), "update_settings_catalog")

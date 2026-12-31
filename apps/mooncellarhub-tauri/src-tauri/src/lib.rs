@@ -19,8 +19,8 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import,
-    HubPaths, Reporter,
+    package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine,
+    wlib_import, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -1010,6 +1010,21 @@ async fn winetricks_install(
 }
 
 #[tauri::command]
+async fn check_package_updates(
+    refresh: Option<bool>,
+) -> Result<package_updates::PackageUpdatesReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(package_updates::check_all_updates(
+            &paths,
+            refresh.unwrap_or(false),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn retroarch_list_cores_catalog(
     refresh: Option<bool>,
 ) -> Result<retroarch::RetroCoreCatalog, String> {
@@ -1618,6 +1633,7 @@ pub fn run() {
             luxtorpeda_install_release,
             legendary_install,
             winetricks_install,
+            check_package_updates,
             retroarch_list_cores_catalog,
             retroarch_install_core,
             retroarch_update_cores,
