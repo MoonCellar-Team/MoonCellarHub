@@ -906,12 +906,10 @@
   min-width: 0;
   container-type: inline-size;
   container-name: launcher-card;
-  content-visibility: auto;
-  contain-intrinsic-size: 190px 330px;
   border-radius: var(--radius-x3);
   background: var(--color-bg-primary);
   border: 1px solid var(--color-border-primary);
-  transition: border-color var(--duration-fast) ease;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .mch-poster-card:hover,
@@ -939,7 +937,6 @@
 .mch-banner-card.mch-banner-card--popover-open {
   position: relative;
   z-index: 20;
-  content-visibility: visible;
 }
 
 .mch-poster-card__media {
@@ -1281,12 +1278,10 @@
   min-width: 0;
   container-type: inline-size;
   container-name: launcher-card;
-  content-visibility: auto;
-  contain-intrinsic-size: 320px 210px;
   border-radius: var(--radius-x3);
   background: var(--color-bg-primary);
   border: 1px solid var(--color-border-primary);
-  transition: border-color var(--duration-fast) ease;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .mch-banner-card:hover {
@@ -1440,9 +1435,7 @@
   background: var(--color-bg-primary);
   display: flex;
   flex-direction: column;
-  content-visibility: auto;
-  contain-intrinsic-size: 200px 320px;
-  transition: border-color var(--duration-fast) ease;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .mch-mc-card:hover {
