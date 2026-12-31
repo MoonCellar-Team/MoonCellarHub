@@ -156,6 +156,11 @@ impl HubPaths {
         self.root.join(".proton")
     }
 
+    /// Default UMU prefix directory (`<root>/.umu`), kept separate from direct Proton (`.proton`).
+    pub fn umu_prefix(&self) -> PathBuf {
+        self.root.join(".umu")
+    }
+
     /// Managed `umu-launcher` directory (`<root>/umu`).
     pub fn umu_dir(&self) -> PathBuf {
         self.root.join("umu")

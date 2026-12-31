@@ -43,22 +43,24 @@ pub struct PrefixLists {
     pub wine: Vec<NamedPath>,
     #[serde(default, deserialize_with = "de_vec_or_null")]
     pub proton: Vec<NamedPath>,
+    #[serde(default, deserialize_with = "de_vec_or_null")]
+    pub umu: Vec<NamedPath>,
 }
 
 impl PrefixLists {
     pub fn list(&self, kind: &str) -> &[NamedPath] {
-        if matches!(kind, "proton" | "umu") {
-            &self.proton
-        } else {
-            &self.wine
+        match kind {
+            "umu" => &self.umu,
+            "proton" => &self.proton,
+            _ => &self.wine,
         }
     }
 
     pub fn list_mut(&mut self, kind: &str) -> &mut Vec<NamedPath> {
-        if matches!(kind, "proton" | "umu") {
-            &mut self.proton
-        } else {
-            &mut self.wine
+        match kind {
+            "umu" => &mut self.umu,
+            "proton" => &mut self.proton,
+            _ => &mut self.wine,
         }
     }
 }
@@ -205,10 +207,13 @@ impl LauncherInfo {
     /// Which prefix/runner list a launcher draws from.
     pub fn prefix_kind(&self) -> &'static str {
         match self.kind.as_str() {
-            "proton" | "umu" => "proton",
-            "legendary" if matches!(self.runner_type.as_deref(), Some("proton" | "umu")) => {
-                "proton"
-            }
+            "umu" => "umu",
+            "proton" => "proton",
+            "legendary" => match self.runner_type.as_deref() {
+                Some("umu") => "umu",
+                Some("proton") => "proton",
+                _ => "wine",
+            },
             _ => "wine",
         }
     }

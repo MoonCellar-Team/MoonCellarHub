@@ -225,7 +225,8 @@ pub(crate) async fn runner_add(kind: String, name: String, path: String) -> Resu
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
-        list_push(&mut lists, &kind, &name, &path);
+        let runner_kind = if kind == "umu" { "proton" } else { kind.as_str() };
+        list_push(&mut lists, runner_kind, &name, &path);
         store::save_runners(&paths, &lists).map_err(|e| e.to_string())?;
         Ok(if tray::is_ru() {
             format!("Раннер {name} добавлен")
@@ -246,7 +247,8 @@ pub(crate) async fn runner_delete(
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut lists = store::load_runners(&paths).map_err(|e| e.to_string())?;
-        let list = lists.list_mut(&kind);
+        let runner_kind = if kind == "umu" { "proton" } else { kind.as_str() };
+        let list = lists.list_mut(runner_kind);
         if index >= list.len() {
             return Err(if tray::is_ru() {
                 format!("Раннер #{} не существует", index + 1)

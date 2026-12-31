@@ -32,7 +32,27 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Resul
 }
 
 pub fn load_prefixes(paths: &HubPaths) -> Result<PrefixLists> {
-    read_json(&paths.prefixes_file())
+    let path = paths.prefixes_file();
+    if !path.exists() {
+        return Ok(PrefixLists::default());
+    }
+    let raw =
+        fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    if raw.trim().is_empty() {
+        return Ok(PrefixLists::default());
+    }
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .with_context(|| format!("cannot parse {}", path.display()))?;
+    let has_umu_key = val.as_object().is_some_and(|m| m.contains_key("umu"));
+    let mut lists: PrefixLists = serde_json::from_value(val)
+        .with_context(|| format!("cannot decode {}", path.display()))?;
+    if !has_umu_key {
+        lists.umu.push(NamedPath {
+            name: "Default".to_string(),
+            path: paths.umu_prefix().to_string_lossy().into_owned(),
+        });
+    }
+    Ok(lists)
 }
 
 pub fn save_prefixes(paths: &HubPaths, value: &PrefixLists) -> Result<()> {
@@ -274,6 +294,38 @@ mod tests {
         assert!(!pkgs.git.contains_key("MF-Cab"));
         assert!(pkgs.release.contains_key("DXVK"));
         assert!(!pkgs.release.contains_key("GE-Wine"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_prefixes_seeds_default_umu_when_legacy_file_lacks_key() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-umu-prefixes-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let paths = HubPaths::with_root(&root);
+
+        let legacy = r#"{
+          "wine": [{ "name": "Default", "path": "/home/test/.wine" }],
+          "proton": [{ "name": "Default", "path": "/home/test/.proton" }]
+        }"#;
+        fs::write(paths.prefixes_file(), legacy).unwrap();
+
+        let loaded = load_prefixes(&paths).unwrap();
+        assert_eq!(loaded.proton.len(), 1);
+        assert_eq!(loaded.umu.len(), 1);
+        assert_eq!(loaded.umu[0].name, "Default");
+        assert_eq!(loaded.umu[0].path, paths.umu_prefix().to_string_lossy());
+
+        // Saving an explicitly empty `umu` list keeps it empty on reload.
+        let mut emptied = loaded;
+        emptied.umu.clear();
+        save_prefixes(&paths, &emptied).unwrap();
+        let reloaded = load_prefixes(&paths).unwrap();
+        assert!(reloaded.umu.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

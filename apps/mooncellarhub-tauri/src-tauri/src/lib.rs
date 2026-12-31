@@ -467,6 +467,7 @@ fn ensure_dedicated_prefix_for_new_launcher(
         .wine
         .iter()
         .chain(lists.proton.iter())
+        .chain(lists.umu.iter())
         .map(|item| item.path.trim_end_matches('/').to_string())
         .collect();
 

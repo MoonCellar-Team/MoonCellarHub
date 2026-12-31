@@ -261,9 +261,14 @@ fn prefix_lists_switch_by_kind() {
             name: "p".to_string(),
             path: "/p".to_string(),
         }],
+        umu: vec![NamedPath {
+            name: "u".to_string(),
+            path: "/u".to_string(),
+        }],
     };
     assert_eq!(lists.list("wine")[0].name, "w");
     assert_eq!(lists.list("proton")[0].name, "p");
+    assert_eq!(lists.list("umu")[0].name, "u");
     assert_eq!(lists.list("legendary")[0].name, "w");
 }
 

@@ -805,13 +805,14 @@ pub fn import_faugus(
 
         if options.register_prefixes {
             if let Some(pfx) = converted.info.prefix.as_deref().filter(|s| !s.is_empty()) {
-                let already = prefixes.proton.iter().any(|p| p.path == pfx);
+                let list = prefixes.list_mut(converted.info.prefix_kind());
+                let already = list.iter().any(|p| p.path == pfx);
                 if !already {
                     let name = Path::new(pfx)
                         .file_name()
                         .map(|n| format!("Faugus: {}", n.to_string_lossy()))
                         .unwrap_or_else(|| converted.name.clone());
-                    prefixes.proton.push(NamedPath {
+                    list.push(NamedPath {
                         name,
                         path: pfx.to_string(),
                     });

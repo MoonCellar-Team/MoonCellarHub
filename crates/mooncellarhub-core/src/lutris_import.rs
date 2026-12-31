@@ -1278,13 +1278,18 @@ pub fn import_lutris(
                 }
             }
             if let Some(run) = converted.info.runner.as_deref().filter(|s| !s.is_empty()) {
-                let valid_runner = if pfx_kind == "proton" {
+                let runner_kind = if matches!(pfx_kind, "proton" | "umu") {
+                    "proton"
+                } else {
+                    "wine"
+                };
+                let valid_runner = if runner_kind == "proton" {
                     Path::new(run).is_dir()
                 } else {
                     Path::new(run).is_file()
                 };
                 if valid_runner {
-                    let list = runners.list_mut(pfx_kind);
+                    let list = runners.list_mut(runner_kind);
                     if !list.iter().any(|r| r.path == run) {
                         let name = Path::new(run)
                             .file_name()

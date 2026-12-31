@@ -33,6 +33,7 @@ pub fn ensure_layout(paths: &HubPaths) -> Result<()> {
         paths.logs(),
         paths.history(),
         paths.proton(),
+        paths.umu_prefix(),
         paths.apps(),
         paths.umu_dir(),
         paths.umu_components_dir(),
@@ -52,6 +53,10 @@ pub fn ensure_layout(paths: &HubPaths) -> Result<()> {
                 name: "Default".to_string(),
                 path: paths.proton().to_string_lossy().into_owned(),
             }],
+            umu: vec![NamedPath {
+                name: "Default".to_string(),
+                path: paths.umu_prefix().to_string_lossy().into_owned(),
+            }],
         };
         crate::store::save_prefixes(paths, &prefixes)?;
     }
@@ -62,6 +67,7 @@ pub fn ensure_layout(paths: &HubPaths) -> Result<()> {
                 path: "/usr/bin/wine".to_string(),
             }],
             proton: Vec::new(),
+            umu: Vec::new(),
         };
         crate::store::save_runners(paths, &runners)?;
     }

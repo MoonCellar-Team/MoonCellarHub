@@ -210,18 +210,22 @@ export function EditorPage({
     );
   }, [draft]);
 
-  const prefixKind =
-    draft.info.type === "proton" ||
-    draft.info.type === "umu" ||
-    (draft.info.type === "legendary" &&
-      (draft.info.runnerType === "proton" || draft.info.runnerType === "umu"))
-      ? "proton"
-      : "wine";
-  const prefixList = prefixKind === "proton" ? prefixes.proton : prefixes.wine;
-  const runnerList = prefixKind === "proton" ? runners.proton : runners.wine;
   const isUmuRunner =
     draft.info.type === "umu" ||
     (draft.info.type === "legendary" && draft.info.runnerType === "umu");
+  const prefixKind: "wine" | "proton" | "umu" = isUmuRunner
+    ? "umu"
+    : draft.info.type === "proton" ||
+        (draft.info.type === "legendary" && draft.info.runnerType === "proton")
+      ? "proton"
+      : "wine";
+  const prefixList =
+    prefixKind === "umu"
+      ? prefixes.umu
+      : prefixKind === "proton"
+        ? prefixes.proton
+        : prefixes.wine;
+  const runnerList = prefixKind === "wine" ? runners.wine : runners.proton;
 
   const sortedPrefixes = useMemo(() => {
     return [...prefixList].sort((a, b) => {

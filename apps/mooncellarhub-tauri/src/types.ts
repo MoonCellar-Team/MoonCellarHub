@@ -6,6 +6,7 @@ export interface NamedPath {
 export interface PrefixLists {
   wine: NamedPath[];
   proton: NamedPath[];
+  umu: NamedPath[];
 }
 
 export interface LauncherInfo {

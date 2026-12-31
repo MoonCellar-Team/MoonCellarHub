@@ -70,8 +70,8 @@ const EMPTY_STATE: AppState = {
   runningLaunchers: [],
   settingsCatalog: [],
   packages: { git: {}, release: {} },
-  prefixes: { wine: [], proton: [] },
-  runners: { wine: [], proton: [] },
+  prefixes: { wine: [], proton: [], umu: [] },
+  runners: { wine: [], proton: [], umu: [] },
   system: {
     gpu: "Web preview",
     tools: {

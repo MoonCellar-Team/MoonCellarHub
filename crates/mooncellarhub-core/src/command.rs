@@ -149,7 +149,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
-                    .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
+                    .unwrap_or_else(|| paths.umu_prefix().to_string_lossy().into_owned());
                 let proton = crate::umu::normalize_proton_path(&effective_umu_runner, paths);
                 complete.push(format!("WINEPREFIX=\"{}\"", prefix));
                 complete.push(format!("PROTONPATH=\"{}\"", proton));
@@ -220,7 +220,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
                 let umu_bin = crate::umu::umu_run_command_path(paths);
                 let prefix = trimmed_prefix
                     .map(|s| s.to_string())
-                    .unwrap_or_else(|| paths.proton().to_string_lossy().into_owned());
+                    .unwrap_or_else(|| paths.umu_prefix().to_string_lossy().into_owned());
                 complete.push("UMU_USE_STEAM=1".to_string());
                 complete.push("UMU_CONTAINER_NSENTER=1".to_string());
                 if paths.umu_eac_dir().is_dir() {
@@ -733,8 +733,14 @@ mod tests {
             name: "p".into(),
             path: "/p".into(),
         });
+        lists.list_mut("umu").push(NamedPath {
+            name: "u".into(),
+            path: "/u".into(),
+        });
         assert_eq!(lists.list("proton").len(), 1);
+        assert_eq!(lists.list("proton")[0].name, "p");
         assert_eq!(lists.list("umu").len(), 1);
+        assert_eq!(lists.list("umu")[0].name, "u");
         assert!(lists.list("wine").is_empty());
     }
 
@@ -851,7 +857,7 @@ mod tests {
             &p,
         );
         assert!(!umu_cmd.contains("WINEPREFIX=\"\""));
-        assert!(umu_cmd.contains(&format!("WINEPREFIX=\"{}\"", p.proton().display())));
+        assert!(umu_cmd.contains(&format!("WINEPREFIX=\"{}\"", p.umu_prefix().display())));
         assert!(!umu_cmd.contains("update -y --update-only"));
         assert!(umu_cmd.contains("launch --skip-version-check --no-wine --wrapper"));
 

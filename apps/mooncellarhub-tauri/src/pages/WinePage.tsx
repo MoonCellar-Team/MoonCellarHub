@@ -47,7 +47,8 @@ export function WinePage({
   const { t } = useI18n();
   const [kindIdx, setKindIdx] = useState(0);
   const kind = kindIdx === 0 ? "wine" : kindIdx === 1 ? "proton" : "umu";
-  const prefixList = kind === "wine" ? prefixes.wine : prefixes.proton;
+  const prefixList =
+    kind === "umu" ? prefixes.umu : kind === "proton" ? prefixes.proton : prefixes.wine;
   const runnerList = kind === "wine" ? runners.wine : runners.proton;
 
   const [newPrefixName, setNewPrefixName] = useState("");
