@@ -22,6 +22,11 @@ import {
   type Locale,
 } from "./lib/i18n";
 import { invokeOrFallback, isTauriRuntime } from "./lib/tauri";
+import { useTvGamepadActions } from "./lib/tvGamepad";
+import { useTvLibraryView, useUiMode } from "./lib/uiMode";
+import { TvDownloadsView } from "./components/tv/TvDownloadsView";
+import { TvLibraryView } from "./components/tv/TvLibraryView";
+import { TvShell, type TvHudPrompt, type TvNavItem } from "./components/tv/TvShell";
 import {
   BrandLogo,
   Button,
@@ -604,16 +609,115 @@ export function App() {
     };
   }, [reload, checkPackageUpdates]);
 
+  const {
+    preference: uiModePreference,
+    setPreference: setUiModePreference,
+    isTvMode,
+    isSteamOsGamingMode,
+    toggleActiveMode,
+  } = useUiMode();
+  const { viewMode: tvLibraryView, cycleViewMode: cycleTvLibraryView } = useTvLibraryView();
+  const [tvQuickOpen, setTvQuickOpen] = useState(false);
+  const [tvActionSignal, setTvActionSignal] = useState<{ type: string; seq: number } | null>(null);
+  const [tvHudPrompts, setTvHudPrompts] = useState<TvHudPrompt[]>([
+    { key: "A", label: t("tv.hudSelect") },
+    { key: "B", label: t("tv.hudBack") },
+    { key: "VIEW", label: t("tv.hudQuickMenu") },
+  ]);
+  const downloadsForNav = useDownloads();
+  const activeDownloadsCount = useMemo(
+    () => downloadsForNav.filter(isActiveDownload).length,
+    [downloadsForNav],
+  );
+
+  const emitTvAction = useCallback((type: string) => {
+    setTvActionSignal((prev) => ({ type, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+
+  const tvNavItems: TvNavItem[] = useMemo(
+    () => [
+      { id: "launchers", label: t("tab.launchers") },
+      { id: "mooncellar", label: t("tab.mooncellar") },
+      { id: "legendary", label: t("tab.legendary") },
+      { id: "wine", label: t("tab.wineUmu") },
+      { id: "packages", label: t("tab.packages"), badge: totalPackageUpdates || undefined },
+      { id: "downloads", label: t("downloads.navLabel"), badge: activeDownloadsCount || undefined },
+      { id: "settings", label: t("shell.settings") },
+    ],
+    [t, totalPackageUpdates, activeDownloadsCount],
+  );
+
+  const activeTvNavId = useMemo(() => {
+    if (headerView === "downloads") return "downloads";
+    if (headerView === "settings" || headerView === "logs") return "settings";
+    if (headerView === "editor") return "launchers";
+    return ["launchers", "mooncellar", "legendary", "wine", "packages"][tab] ?? "launchers";
+  }, [headerView, tab]);
+
+  const selectTvNav = useCallback((id: string) => {
+    setTvQuickOpen(false);
+    if (id === "downloads") {
+      setHeaderView("downloads");
+      return;
+    }
+    if (id === "settings") {
+      setSettingsInitialTab("general");
+      setHeaderView("settings");
+      return;
+    }
+    const idx = ["launchers", "mooncellar", "legendary", "wine", "packages"].indexOf(id);
+    if (idx !== -1) {
+      setHeaderView(null);
+      if (idx === 4) setPackagesInitialSection(0);
+      setTab(idx);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isTvMode) return;
+    if (headerView !== "downloads" && (headerView !== null || tab !== 0)) {
+      setTvHudPrompts([
+        { key: "A", label: t("tv.hudSelect") },
+        { key: "B", label: t("tv.hudBack") },
+        { key: "VIEW", label: t("tv.hudQuickMenu") },
+      ]);
+    }
+  }, [isTvMode, headerView, tab, t]);
+
   useGamepadNav({
     onPrevTab: () => {
+      if (isTvMode) {
+        const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
+        const next = tvNavItems[(cur - 1 + tvNavItems.length) % tvNavItems.length];
+        if (next) selectTvNav(next.id);
+        return;
+      }
       setHeaderView(null);
       setTab((t) => (t - 1 + tabs.length) % tabs.length);
     },
     onNextTab: () => {
+      if (isTvMode) {
+        const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
+        const next = tvNavItems[(cur + 1) % tvNavItems.length];
+        if (next) selectTvNav(next.id);
+        return;
+      }
       setHeaderView(null);
       setTab((t) => (t + 1) % tabs.length);
     },
     onBack: () => {
+      if (isTvMode && tvQuickOpen) {
+        setTvQuickOpen(false);
+        return;
+      }
+      if (isTvMode && !headerView && tab === 0) {
+        emitTvAction("back");
+        return;
+      }
+      if (isTvMode && headerView === "downloads") {
+        emitTvAction("back");
+        return;
+      }
       if (headerView) {
         setHeaderView(null);
       } else {
@@ -621,6 +725,24 @@ export function App() {
       }
     },
     onGamepadChange: (_connected, name) => setGamepadName(name),
+  });
+
+  useTvGamepadActions({
+    enabled: isTvMode,
+    onActionX: () => emitTvAction("action_x"),
+    onActionY: () => emitTvAction("action_y"),
+    onPrevSubtab: () => emitTvAction("prev_subtab"),
+    onNextSubtab: () => emitTvAction("next_subtab"),
+    onMenu: () => {
+      if (tvQuickOpen) setTvQuickOpen(false);
+      else emitTvAction("menu");
+    },
+    onView: () => setTvQuickOpen((open) => !open),
+    onCycleView: () => {
+      if (!headerView && tab === 0 && !tvQuickOpen) {
+        cycleTvLibraryView(1);
+      }
+    },
   });
 
   const runTask = async (
@@ -857,53 +979,8 @@ export function App() {
     setHeaderView((view) => (view === "downloads" ? null : "downloads"));
   }, []);
 
-  return (
-    <main className="mc-shell">
-      <header className="mc-header">
-        <div className="mc-brand-bar">
-          <BrandLogo brand="mooncellarhub" variant="text" />
-        </div>
-        <div className="mch-header-actions">
-          {busy && <StatusBadge tone="attention">{t("shell.busy")}</StatusBadge>}
-          <HeaderDownloadsButton
-            active={headerView === "downloads"}
-            onClick={toggleDownloadsView}
-          />
-          <Button
-            kind={headerView === "logs" ? "accent" : "ghost"}
-            onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
-            title={t("tab.logs")}
-          >
-            <Icon name="bolt" size={16} />
-            {t("tab.logs")}
-          </Button>
-          <Button
-            kind={headerView === "settings" ? "accent" : "ghost"}
-            onClick={() => {
-              setSettingsInitialTab("general");
-              setHeaderView((view) => (view === "settings" ? null : "settings"));
-            }}
-          >
-            <Icon name="sliders" size={16} />
-            {t("shell.settings")}
-          </Button>
-        </div>
-      </header>
-
-      <div className="mch-tabs-center">
-        <Segmented
-          items={tabs}
-          current={headerView ? -1 : tab}
-          onChange={(next) => {
-            setHeaderView(null);
-            if (next === 4) setPackagesInitialSection(0);
-            setTab(next);
-          }}
-          showShoulders
-          ariaLabel={t("shell.sectionsAria")}
-        />
-      </div>
-
+  const pageContent = (
+    <>
       {headerView === "settings" && (
         <Suspense fallback={null}>
           <SettingsPage
@@ -919,7 +996,10 @@ export function App() {
           runners={state.runners}
           protonTools={state.umu.protonTools}
           initialTab={settingsInitialTab}
+          uiMode={uiModePreference}
+          isSteamOsGamingMode={isSteamOsGamingMode}
           onChangeLocale={changeLanguage}
+          onChangeUiMode={setUiModePreference}
           onSetCloseToTray={setCloseToTray}
           onMooncellarConfigChanged={setMooncellarConfig}
           onSaveDefaultLauncherExecutables={async (next) => {
@@ -953,24 +1033,67 @@ export function App() {
         </Suspense>
       )}
 
-      {headerView === "downloads" && (
-        <Suspense fallback={null}>
-          <DownloadsPage
+      {headerView === "downloads" &&
+        (isTvMode ? (
+          <TvDownloadsView
             onCancel={cancelDownload}
-          onRemove={removeDownload}
-          onDeleteFiles={deleteDownloadFiles}
-          onClearFinished={clearFinishedDownloads}
-          onRescan={rescanDownload}
-          onCreateLauncher={(task) =>
-            openLauncherCreator(inputFromDownloadTask(task), "downloads")
-          }
-          onBack={() => setHeaderView(null)}
-        />
-        </Suspense>
-      )}
+            onRemove={removeDownload}
+            onDeleteFiles={deleteDownloadFiles}
+            onClearFinished={clearFinishedDownloads}
+            onRescan={rescanDownload}
+            onCreateLauncher={(task) =>
+              openLauncherCreator(inputFromDownloadTask(task), "downloads")
+            }
+            onHudChange={setTvHudPrompts}
+            actionSignal={tvActionSignal}
+          />
+        ) : (
+          <Suspense fallback={null}>
+            <DownloadsPage
+              onCancel={cancelDownload}
+              onRemove={removeDownload}
+              onDeleteFiles={deleteDownloadFiles}
+              onClearFinished={clearFinishedDownloads}
+              onRescan={rescanDownload}
+              onCreateLauncher={(task) =>
+                openLauncherCreator(inputFromDownloadTask(task), "downloads")
+              }
+              onBack={() => setHeaderView(null)}
+            />
+          </Suspense>
+        ))}
 
-      {!headerView && tab === 0 && (
-        <LaunchersPage
+      {!headerView &&
+        tab === 0 &&
+        (isTvMode ? (
+          <TvLibraryView
+            launchers={state.launchers}
+            launcherArtwork={state.launcherArtwork}
+            launcherExports={state.launcherExports ?? {}}
+            artworkRev={artworkRev}
+            artworkRevs={artworkRevs}
+            launcherPlaytime={state.launcherPlaytime}
+            runningLaunchers={state.runningLaunchers}
+            viewMode={tvLibraryView}
+            onCycleViewMode={cycleTvLibraryView}
+            onCreate={() => openLauncherCreator()}
+            onEdit={(launcher) => openLauncherEditor(launcher)}
+            onRun={runLauncher}
+            onStop={stopLauncher}
+            onToggleFavorite={(name, favorite) => {
+              void toggleLauncherFavorite(name, favorite);
+            }}
+            onGenerate={(kind, only) =>
+              void runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })
+            }
+            onDelete={(name, scripts, desktop) =>
+              void runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
+            }
+            onHudChange={setTvHudPrompts}
+            actionSignal={tvActionSignal}
+          />
+        ) : (
+          <LaunchersPage
           launchers={state.launchers}
           launcherIcons={state.launcherIcons}
           launcherArtwork={state.launcherArtwork}
@@ -1024,7 +1147,7 @@ export function App() {
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
         />
-      )}
+        ))}
 
       {headerView === "editor" && (
         <Suspense fallback={null}>
@@ -1345,6 +1468,115 @@ export function App() {
         />
         </Suspense>
       )}
+    </>
+  );
+
+  if (isTvMode) {
+    return (
+      <>
+        <TvShell
+          navItems={tvNavItems}
+          activeNavId={activeTvNavId}
+          onSelectNav={selectTvNav}
+          quickOpen={tvQuickOpen}
+          onToggleQuick={() => setTvQuickOpen((open) => !open)}
+          onCloseQuick={() => setTvQuickOpen(false)}
+          onOpenDownloads={() => setHeaderView("downloads")}
+          onOpenLogs={() => setHeaderView("logs")}
+          onOpenSettings={() => {
+            setSettingsInitialTab("general");
+            setHeaderView("settings");
+          }}
+          onOpenPackages={() => {
+            setHeaderView(null);
+            setPackagesInitialSection(0);
+            setTab(4);
+          }}
+          onSwitchToDesktop={() => setUiModePreference("desktop")}
+          onForceKillAll={() => void forceKillAll()}
+          runningCount={state.runningLaunchers.length}
+          packageUpdatesCount={totalPackageUpdates}
+          hudPrompts={tvHudPrompts}
+          gamepadName={gamepadName}
+          runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : t("shell.webMode")}
+        >
+          {pageContent}
+        </TvShell>
+        <ToastHost items={toasts} />
+      </>
+    );
+  }
+
+  return (
+    <main className="mc-shell">
+      <header className="mc-header">
+        <div className="mc-brand-bar">
+          <BrandLogo brand="mooncellarhub" variant="text" />
+        </div>
+        <div className="mch-header-actions">
+          {busy && <StatusBadge tone="attention">{t("shell.busy")}</StatusBadge>}
+          <HeaderDownloadsButton
+            active={headerView === "downloads"}
+            onClick={toggleDownloadsView}
+          />
+          <Button
+            kind={headerView === "logs" ? "accent" : "ghost"}
+            onClick={() => setHeaderView((view) => (view === "logs" ? null : "logs"))}
+            title={t("tab.logs")}
+          >
+            <Icon name="bolt" size={16} />
+            {t("tab.logs")}
+          </Button>
+          <Button
+            kind={headerView === "settings" ? "accent" : "ghost"}
+            onClick={() => {
+              setSettingsInitialTab("general");
+              setHeaderView((view) => (view === "settings" ? null : "settings"));
+            }}
+          >
+            <Icon name="sliders" size={16} />
+            {t("shell.settings")}
+          </Button>
+          <Button
+            kind="ghost"
+            onClick={toggleActiveMode}
+            title={t("uiMode.title")}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              width={16}
+              height={16}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="6" width="20" height="12" rx="4" />
+              <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" />
+            </svg>
+            {t("uiMode.switchToTv")}
+          </Button>
+        </div>
+      </header>
+
+      <div className="mch-tabs-center">
+        <Segmented
+          items={tabs}
+          current={headerView ? -1 : tab}
+          onChange={(next) => {
+            setHeaderView(null);
+            if (next === 4) setPackagesInitialSection(0);
+            setTab(next);
+          }}
+          showShoulders
+          ariaLabel={t("shell.sectionsAria")}
+        />
+      </div>
+
+      {pageContent}
 
       <ToastHost items={toasts} />
       <GamepadHints

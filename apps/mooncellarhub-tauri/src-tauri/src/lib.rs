@@ -1598,6 +1598,19 @@ async fn pick_path(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn is_steamos_gaming_mode() -> bool {
+    std::env::var("GAMESCOPE_WAYLAND_DISPLAY")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+        || std::env::var("SteamGamepadUI")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        || std::env::var("STEAM_DECK")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1629,6 +1642,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             load_state,
+            is_steamos_gaming_mode,
             copy_to_clipboard,
             artwork_cmd::sgdb_search,
             artwork_cmd::sgdb_icons,

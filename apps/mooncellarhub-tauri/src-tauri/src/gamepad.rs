@@ -57,8 +57,15 @@ pub fn spawn(app: tauri::AppHandle) {
                         let action = match btn {
                             Button::South => Some("confirm"),
                             Button::East => Some("back"),
+                            Button::West => Some("action_x"),
+                            Button::North => Some("action_y"),
                             Button::LeftTrigger => Some("prev_tab"),
                             Button::RightTrigger => Some("next_tab"),
+                            Button::LeftTrigger2 => Some("prev_subtab"),
+                            Button::RightTrigger2 => Some("next_subtab"),
+                            Button::Start => Some("menu"),
+                            Button::Select => Some("view"),
+                            Button::RightThumb => Some("cycle_view"),
                             _ => None,
                         };
                         if let Some(a) = action {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PathPicker } from "../components/PathPicker";
 import { DEFAULT_LAUNCHER_EXECUTABLE_SPECS } from "../lib/emulators";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
+import type { UiModePreference } from "../lib/uiMode";
 import { invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -66,7 +67,10 @@ export function SettingsPage({
   runners,
   protonTools,
   initialTab = "general",
+  uiMode = "auto",
+  isSteamOsGamingMode = false,
   onChangeLocale,
+  onChangeUiMode,
   onSetCloseToTray,
   onMooncellarConfigChanged,
   onSaveDefaultLauncherExecutables,
@@ -88,7 +92,10 @@ export function SettingsPage({
   runners: PrefixLists;
   protonTools: CompatTool[];
   initialTab?: SettingsTab;
+  uiMode?: UiModePreference;
+  isSteamOsGamingMode?: boolean;
   onChangeLocale: (next: Locale) => void;
+  onChangeUiMode?: (next: UiModePreference) => void;
   onSetCloseToTray: (closeToTray: boolean) => void;
   onMooncellarConfigChanged: (next: MoonCellarConfig) => void;
   onSaveDefaultLauncherExecutables: (
@@ -983,6 +990,31 @@ export function SettingsPage({
           />
           <p className="mc-caption">{t("settings.languageCaption")}</p>
         </div>
+
+        {onChangeUiMode && (
+          <div className="mch-field-col">
+            <div className="mc-row mc-row--between">
+              <span className="mch-list-row__title">{t("uiMode.title")}</span>
+              {isSteamOsGamingMode && (
+                <StatusBadge tone="positive">{t("uiMode.steamosDetected")}</StatusBadge>
+              )}
+            </div>
+            <Select
+              value={uiMode}
+              options={[
+                { value: "auto", label: t("uiMode.auto"), sub: t("uiMode.autoSub") },
+                { value: "desktop", label: t("uiMode.desktop"), sub: t("uiMode.desktopSub") },
+                { value: "tv", label: t("uiMode.tv"), sub: t("uiMode.tvSub") },
+              ]}
+              placeholder={t("common.selectPlaceholder")}
+              searchPlaceholder={t("common.search")}
+              resetLabel={t("common.reset")}
+              emptyLabel={t("common.nothingFound")}
+              onChange={(value) => onChangeUiMode(value as UiModePreference)}
+            />
+            <p className="mc-caption">{t("uiMode.caption")}</p>
+          </div>
+        )}
 
         <div className="mc-row mc-row--between">
           <span className="mch-list-row__title">{t("settings.trayTitle")}</span>
