@@ -1,110 +1,72 @@
-# Архитектура MoonCellarHub
+# MoonCellarHub Architecture
 
-Проект разделён на два крейта: `mooncellarhub-core` не знает про интерфейс, `mooncellarhub-gui`
-не знает про файловый формат. Всё общение идёт через типы и через `Task`.
+MoonCellarHub is split into a UI-agnostic Rust core crate (`crates/mooncellarhub-core`) and a Tauri 2 + React 19 + TypeScript desktop application (`apps/mooncellarhub-tauri`). Shared UI primitives, tokens, and brand assets come from the `vendor/mooncellar-ui-kit` git submodule.
 
-```
+```text
 crates/
-├── mooncellarhub-core/ # движок: файлы, команды, установка пакетов
-│   ├── src/
-│   │   ├── model.rs           # Launcher, LauncherInfo, SettingGroup, …
-│   │   ├── paths.rs           # HubPaths: все каталоги и файлы данных
-│   │   ├── store.rs           # чтение/запись JSON, сортировка
-│   │   ├── command.rs         # сборка bash-команды (порт launcherCommand)
-│   │   ├── settings.rs        # доступность настроек, merge, markup, collect
-│   │   ├── shell.rs           # запуск процессов, захват stdout/stderr
-│   │   ├── http.rs            # curl-обёртка: get_text/get_json/download
-│   │   ├── detect.rs          # Steam-библиотеки, ядра RetroArch, GPU
-│   │   ├── launcher_ops.rs    # scripts/*.sh, *.desktop, значки, сканирование
-│   │   ├── sgdb.rs            # SteamGridDB
-│   │   ├── packages.rs        # git/release-пакеты, распаковка, установка
-│   │   ├── wine.rs            # префиксы, winetricks, DXVK/VKD3D/MF, раннеры
-│   │   ├── legendary.rs       # legendary CLI
-│   │   ├── init.rs            # первичная раскладка каталогов и меню
-│   │   └── update.rs          # обновление settings.json/packages.json
-│   └── tests/pipeline.rs      # сквозные проверки на временном каталоге
-└── mooncellarhub-gui/
-    └── src/
-        ├── theme.rs           # палитра MoonCellar, шрифты, логотип
-        ├── widgets.rs         # кнопки, карточки, поля, пилюли, консоль
-        ├── app.rs             # состояние, Task, фоновый поток, диалоги
-        └── pages/             # launchers, editor, packages, wine,
-                               # legendary, steam
+└── mooncellarhub-core/         # Core domain logic: storage, commands, runtimes, packages
+    ├── src/
+    │   ├── model.rs            # Launcher, LauncherInfo, SettingGroup, PrefixLists, ...
+    │   ├── paths.rs            # HubPaths: all data, cache, and desktop integration paths
+    │   ├── store.rs            # JSON persistence and sorting
+    │   ├── command.rs          # Shell command builder for all launcher types
+    │   ├── settings.rs         # Launch settings catalog, availability checks, merge
+    │   ├── shell.rs            # Host command execution & AppImage env cleanup
+    │   ├── http.rs             # HTTP client helpers
+    │   ├── detect.rs           # System tools, Steam libraries, RetroArch cores, GPU
+    │   ├── launcher_ops.rs     # Scripts, .desktop files, icons, playtime, scanning
+    │   ├── steam_shortcuts.rs  # Steam shortcuts (VDF) and artwork sync
+    │   ├── sgdb.rs             # SteamGridDB client
+    │   ├── mooncellar.rs       # MoonCellar API, user library, and scrobbling
+    │   ├── sources.rs          # Custom sources, release matching, download helpers
+    │   ├── ddl.rs / jackett.rs / torrent_api.rs / xenforo.rs / site_auth.rs
+    │   ├── packages.rs         # Git/release packages, archives, extraction
+    │   ├── retroarch.rs        # RetroArch Libretro core catalog and CRC32 update checks
+    │   ├── umu.rs              # UMU runtime, Proton version manager, and EAC/BattlEye
+    │   ├── wine.rs             # Wine/Proton prefixes, Winetricks, DXVK/VKD3D, runners
+    │   ├── legendary.rs        # Legendary CLI (Epic Games) integration
+    │   ├── lutris_import.rs / faugus_import.rs / wlib_import.rs / legacy_import.rs
+    │   ├── init.rs             # First-run directory layout and desktop menu setup
+    │   └── update.rs           # Upstream settings.json / packages.json updates
+    └── tests/                  # Integration tests against temporary HubPaths
+
+apps/
+└── mooncellarhub-tauri/
+    ├── src-tauri/              # Tauri 2 Rust backend (IPC commands, tray, gamepad, downloads)
+    │   └── src/
+    │       ├── lib.rs          # Tauri app bootstrap, core launcher & package commands
+    │       ├── artwork_cmd.rs  # SteamGridDB, launcher artwork CRUD, mchart:// protocol
+    │       ├── steam_cmd.rs    # Steam shortcuts & bulk export commands
+    │       ├── wine_cmd.rs     # Wine/Proton prefixes, Winetricks, DXVK/VKD3D, runners
+    │       ├── legendary_cmd.rs# Legendary (Epic Games) commands
+    │       ├── import_cmd.rs   # Lutris, Faugus, wLib, and legacy HLU importers
+    │       ├── mooncellar_cmd.rs # MoonCellar API, catalog, and download commands
+    │       ├── providers_cmd.rs# Site auth, XenForo, and torrent provider commands
+    │       ├── download_manager.rs # Unified background download/install/update manager
+    │       ├── process_manager.rs  # Running launcher tracking and playtime flush
+    │       ├── gamepad.rs      # gilrs native gamepad bridge
+    │       ├── tray.rs         # System tray quick-launch menu
+    │       └── window_state.rs # Persisted window geometry and maximize state
+    └── src/                    # React 19 + TypeScript UI (Vite + Bun)
+        ├── App.tsx             # Top-level navigation, state sync, global modals
+        ├── pages/              # Launchers, Editor, MoonCellar, Legendary, Wine, Packages, Settings, Downloads
+        ├── components/         # Reusable modals, pickers, controls
+        └── lib/                # Tauri IPC wrapper, i18n (en/ru), emulator helpers, gamepad focus
+
+vendor/
+└── mooncellar-ui-kit/          # Shared MoonCellar design system submodule
 ```
 
-## Поток выполнения
+## Runtime & Data Flow
 
-Интерфейс рисуется в главном потоке, все побочные операции — в отдельном.
+1. **Tauri IPC (`apps/mooncellarhub-tauri/src-tauri/src/lib.rs`)** exposes typed commands invoked from React via `src/lib/tauri.ts`.
+2. **State synchronization**: mutations persist through `mooncellarhub-core` and emit `mooncellarhub-state-changed`, prompting the frontend to reload state.
+3. **Unified Download Manager (`download_manager.rs`)**: all downloads, installs, and updates (games, Legendary, RetroArch cores, Proton/UMU, packages, tools) run as managed background jobs that survive view switches, stream progress to `mooncellarhub-downloads`, support cancellation, and trigger a state refresh on completion.
+4. **Host process hygiene**: external commands spawned from an AppImage pass through `mooncellarhub_core::shell::clean_host_command` so `$APPDIR`-scoped `LD_LIBRARY_PATH`, `PYTHONHOME`, and GTK/GLib variables do not break host binaries.
+5. **Isolated testing**: `HubPaths::with_root` and `MOONCELLARHUB_DATA_DIR` keep data and generated desktop entries isolated from `~/.local/share`.
 
-1. Страница вызывает `app.execute(Task::…)`.
-2. `App` кладёт задачу в очередь `VecDeque<Task>`; очередь разбирается по
-   одной задаче за кадр (`busy` блокирует запуск второй).
-3. `Task::run(&HubPaths, &dyn Reporter)` выполняется в `std::thread`.
-4. Прогресс и лог идут через `mpsc` канал (`Event::Log`, `Event::Progress`,
-   `Event::Done(Outcome)`); `App::poll_events` читает их каждый кадр и
-   обновляет состояние.
-5. После `Done` приложение перечитывает данные (`reload`) и показывает
-   сообщение в строке состояния.
+## Packaging
 
-`Reporter` — единственный канал «движок → интерфейс» для текста: ядро пишет
-`reporter.log("script: …")`, GUI показывает это в панели вывода. В тестах
-используется `SilentReporter`.
-
-`Outcome` возвращает данные, которые нельзя взять из файлов: список релизов
-GitHub, список игр legendary, информацию об игре.
-
-## Как добавить функцию
-
-1. **Ядро.** Добавить функцию в подходящий модуль (`wine.rs`, `packages.rs`,
-   …). Вернуть `anyhow::Result<T>`; всё внешнее — через `shell::run`.
-2. **Задача.** Добавить вариант в `enum Task`, реализовать ветку в
-   `Task::run`, при необходимости — новый вариант `Outcome`.
-3. **Интерфейс.** Кнопка на странице вызывает `app.execute(Task::…)`,
-   диалог ввода — `app.dialog = Some(Dialog { … })` с `DialogAction`,
-   обработка подтверждения — в `App::apply_dialog`.
-4. **Данные.** Если меняется формат — правится `model.rs` и `store.rs`;
-   формат совместим с `hlu-js`, поэтому ключи остаются camelCase.
-5. **Тест.** Логику без сети проверять в `mooncellarhub-core/tests/pipeline.rs` на
-   `HubPaths::with_root(temp_dir)`.
-
-## Интерфейс
-
-Тема — палитра MoonCellar (`theme.rs`): тёмный фон `#191d24`, панели
-`#212731`, акцент `#6951ee`, статусы `#00c292` / `#d02729` / `#ffc451`.
-Радиусы 8–16, шрифт Inter (если установлен), моноширинный — для команд.
-Логотип — полумесяц, рисуется двумя окружностями, поэтому не нужны
-декодеры картинок.
-
-Правила вёрстки:
-
-* страница = `widgets::page(ui, …)` (скролл + ограничение ширины), внутри —
-  `widgets::card(ui, …)`;
-* строки списков — `ui.horizontal`, действия справа, второстепенные кнопки
-  `secondary`, разрушительные — `danger_quiet` (сплошной красный только в
-  подтверждении);
-* текст настроек с разметкой — `widgets::markup`, она понимает
-  `cyan_…_end` и `green_…_end`;
-* диалоги — `egui::Modal` (затемнение + блокировка кликов по странице).
-
-Скриншоты для проверки вёрстки удобно снимать на живой сессии:
-
-```bash
-WAYLAND_DISPLAY=wayland-0 ./target/debug/mooncellarhub-gui &
-sleep 3
-spectacle -b -n -f -o /tmp/shot.png
-```
-
-## Ограничения
-
-* HTTP — через `curl`: на системах без `curl` сетевые функции (релизы,
-  значки, обновление каталога) недоступны, остальное работает.
-* `legendary`, `wine`, `proton`, `steam`, `retroarch` берутся из системы —
-  интерфейс показывает, чего не хватает, но не устанавливает их.
-* Токен SteamGridDB встроен, как в оригинале; при исчерпании лимита значок
-  остаётся стандартным `MoonCellarHub.png`.
-* `HubPaths::with_root` (тесты) и `MOONCELLARHUB_DATA_DIR` направляют и записи меню
-  внутрь подменённого каталога — настоящий `~/.local/share/applications`
-  в этих режимах не трогается.
-* AppImage: `AppRun` просто запускает `usr/bin/mooncellarhub-gui`; путь для
-  `MoonCellarHub.desktop` берётся из переменной `APPIMAGE`, иначе из `current_exe`.
-  Сборка — `packaging/appimage/build.sh`, результат в `dist/`.
+- **AppImage**: `packaging/appimage/build.sh` delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` (Podman build container).
+- **Local user install**: `packaging/install.sh` builds the Tauri 2 release binary and installs it to `~/.local/bin/mooncellarhub-tauri`.
+- **GitHub Releases**: `.github/workflows/release.yml` runs `cargo test --workspace`, builds the Tauri 2 AppImage and `.tar.gz`, and publishes `SHA256SUMS.txt`.

@@ -18,7 +18,7 @@
 - **Checks:**
   - Rust workspace: `cargo test --workspace`
   - Tauri frontend: `cd apps/mooncellarhub-tauri && bun run build`
-  - Tauri AppImage (Linux): `bash packaging/appimage/build.sh` (delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` via `podman`; pass `--egui` for the legacy egui build).
+  - Tauri AppImage (Linux): `bash packaging/appimage/build.sh` (delegates to `apps/mooncellarhub-tauri/tools/linux-dist/build.sh` via `podman`).
 
 ## UI Kit (`vendor/mooncellar-ui-kit`)
 - Shared Tauri UI components, tokens, and brand logos live in the standalone repository **`MoonCellar-Team/mooncellar-ui-kit`** (`tauri-ui/src`), mounted here as a git submodule at `vendor/mooncellar-ui-kit` and re-exported through `apps/mooncellarhub-tauri/src/mooncellar-ui.ts`.
