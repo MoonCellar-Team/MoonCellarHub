@@ -193,7 +193,9 @@ export function TvLibraryView({
 
   return (
     <>
-      <div className="mch-tv-subbar">
+      <div className="mch-tv-library">
+        <div className="mch-tv-library__head">
+          <div className="mch-tv-subbar">
         <div className="mch-tv-subtabs">
           <GamepadGlyph button="LT" />
           {categories.map((cat, idx) => (
@@ -288,7 +290,9 @@ export function TvLibraryView({
           </div>
         </section>
       )}
+        </div>
 
+        <div className="mch-tv-library__scroll">
       {filtered.length === 0 && (
         <p className="mc-caption" style={{ fontSize: 15 }}>
           {t("tv.noLaunchers")}
@@ -377,6 +381,8 @@ export function TvLibraryView({
             </div>
           </div>
         </button>
+      </div>
+        </div>
       </div>
 
       {drawerLauncher && (

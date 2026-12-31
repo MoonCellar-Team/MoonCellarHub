@@ -176,6 +176,44 @@ html[data-mch-ui-mode="tv"] #root {
   gap: var(--gap-x4);
 }
 
+/* Library Fixed Header + Independently Scrollable Grid */
+.mch-tv-viewport:has(> .mch-tv-content > .mch-tv-library) {
+  overflow: hidden;
+  padding: var(--padding-x3) var(--padding-x6) 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mch-tv-content:has(> .mch-tv-library) {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.mch-tv-library {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--gap-x3);
+}
+
+.mch-tv-library__head {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x3);
+}
+
+.mch-tv-library__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: -4px -8px 0;
+  padding: 6px 8px 36px;
+}
+
 /* TV Focus Frame — single crisp accent border, no double outline */
 .mch-tv-focusable {
   position: relative;
@@ -276,15 +314,15 @@ html[data-mch-ui-mode="tv"] #root {
   font-family: var(--mc-font-mono);
 }
 
-/* Library Hero Spotlight */
+/* Library Hero Spotlight — compact so it stays pinned above the grid */
 .mch-tv-hero {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: end;
-  gap: var(--gap-x5);
-  padding: var(--padding-x5) var(--padding-x6);
-  min-height: 168px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--gap-x4);
+  padding: 12px var(--padding-x5);
+  min-height: 98px;
   border-radius: var(--radius-x5);
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border-primary);
@@ -314,6 +352,10 @@ html[data-mch-ui-mode="tv"] #root {
   pointer-events: none;
 }
 
+.mch-tv-hero__info {
+  min-width: 0;
+}
+
 .mch-tv-hero__info,
 .mch-tv-hero__actions {
   position: relative;
@@ -324,12 +366,12 @@ html[data-mch-ui-mode="tv"] #root {
   display: inline-flex;
   align-items: center;
   gap: var(--gap-x2);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--color-cyan);
-  margin-bottom: var(--padding-x1);
+  margin-bottom: 2px;
 }
 
 .mch-tv-hero__eyebrow--running {
@@ -338,19 +380,34 @@ html[data-mch-ui-mode="tv"] #root {
 
 .mch-tv-hero__title {
   margin: 0;
-  font-size: 26px;
+  font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--color-text-primary);
-  line-height: 1.18;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mch-tv-hero__meta {
   display: flex;
   align-items: center;
-  gap: var(--gap-x2);
-  margin-top: var(--padding-x2);
+  gap: 6px;
+  margin-top: 6px;
   flex-wrap: wrap;
+}
+
+.mch-tv-hero .mch-tv-chip {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.mch-tv-hero .mch-tv-cta {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13.5px;
 }
 
 /* Status Chips (aligned with .mc-chip / .mc-badge) */
