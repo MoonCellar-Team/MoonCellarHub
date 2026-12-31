@@ -594,6 +594,8 @@ impl Editor {
         settings::AvailabilityCtx {
             launcher_type: Some(self.launcher.info.kind.as_str()),
             runner_type: self.launcher.info.runner_type.as_deref(),
+            runtime: self.launcher.info.runtime.as_deref(),
+            runner: self.launcher.info.runner.as_deref(),
             gpu,
         }
     }

@@ -86,7 +86,10 @@ export interface ToolsInfo {
   steam: boolean;
   gamemoderun: boolean;
   mangohud: boolean;
+  vkbasalt: boolean;
   strangle: boolean;
+  gamescope: boolean;
+  obsGamecapture: boolean;
   winetricks: boolean;
   legendary: boolean;
   retroarch: boolean;
@@ -548,18 +551,89 @@ export function isSettingInputBased(def: SettingDef): boolean {
   return Boolean(def.exampleValue && def.exampleValue.includes("input_value"));
 }
 
+export interface SettingAvailabilityCtx {
+  launcherType: string;
+  runnerType?: string;
+  runtime?: string;
+  runner?: string;
+  gpu?: string;
+  tools?: ToolsInfo;
+}
+
+function isFileLimitationMet(paths: string[], tools?: ToolsInfo): boolean {
+  if (!tools || paths.length === 0) return true;
+  let matchedKnownTool = false;
+  for (const raw of paths) {
+    const lower = raw.toLowerCase();
+    if (lower.includes("gamemoderun")) {
+      matchedKnownTool = true;
+      if (tools.gamemoderun) return true;
+    } else if (lower.includes("mangohud")) {
+      matchedKnownTool = true;
+      if (tools.mangohud) return true;
+    } else if (lower.includes("vkbasalt")) {
+      matchedKnownTool = true;
+      if (tools.vkbasalt) return true;
+    } else if (lower.includes("strangle")) {
+      matchedKnownTool = true;
+      if (tools.strangle) return true;
+    } else if (lower.includes("gamescope")) {
+      matchedKnownTool = true;
+      if (tools.gamescope) return true;
+    } else if (lower.includes("obs-gamecapture")) {
+      matchedKnownTool = true;
+      if (tools.obsGamecapture) return true;
+    }
+  }
+  return !matchedKnownTool;
+}
+
 export function isSettingAllowedFor(
   def: SettingDef,
-  launcherType: string,
-  runnerType?: string,
+  ctx: SettingAvailabilityCtx,
 ): boolean {
-  const allowed = def.limitation?.launcher;
-  if (!allowed || allowed.length === 0) return true;
-  const current = [launcherType, runnerType].filter((x): x is string => Boolean(x));
-  if (current.includes("umu") && !current.includes("proton")) {
-    current.push("proton");
+  const isUmuNative = ctx.launcherType === "umu" && Boolean(ctx.runtime?.trim());
+  const isUmuRunner = ctx.launcherType === "umu" || ctx.runnerType === "umu";
+  const isWineland =
+    isUmuRunner &&
+    !isUmuNative &&
+    Boolean(ctx.runner?.toLowerCase().includes("wineland"));
+
+  if (isWineland && def.name === "Enable Wayland") return false;
+  if (def.name === "Enable virtual desktop" && ctx.launcherType !== "wine") return false;
+  if (def.name === "Enable EasyAntiCheat" && isUmuRunner) return false;
+
+  const limitation = def.limitation;
+  if (!limitation) return true;
+
+  if (limitation.file && limitation.file.length > 0) {
+    if (!isFileLimitationMet(limitation.file, ctx.tools)) return false;
   }
-  return allowed.some((item) => current.includes(item));
+
+  if (limitation.launcher && limitation.launcher.length > 0) {
+    const current: string[] = [];
+    if (isUmuNative) {
+      current.push("umu-native");
+    } else {
+      if (ctx.launcherType) current.push(ctx.launcherType);
+      if (ctx.runnerType && !current.includes(ctx.runnerType)) {
+        current.push(ctx.runnerType);
+      }
+      if (current.includes("umu") && !current.includes("proton")) {
+        current.push("proton");
+      }
+    }
+    if (!limitation.launcher.some((item) => current.includes(item))) return false;
+  }
+
+  if (limitation.video && limitation.video.length > 0) {
+    const gpu = (ctx.gpu ?? "").toLowerCase();
+    if (!limitation.video.some((item) => gpu.includes(item.toLowerCase()))) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function buildSettingValue(def: SettingDef, userInput?: string): string {

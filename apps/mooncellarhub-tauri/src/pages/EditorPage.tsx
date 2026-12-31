@@ -16,7 +16,7 @@ import {
   inferBrowseDir,
   type LauncherEditorContext,
 } from "../lib/launcherCreation";
-import { useI18n } from "../lib/i18n";
+import { useI18n, type MessageKey } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
   Box,
@@ -51,6 +51,7 @@ import {
   type RetroCore,
   type SettingGroup,
   type SteamAccount,
+  type ToolsInfo,
   type UmuDatabaseEntry,
 } from "../types";
 
@@ -79,6 +80,19 @@ const UMU_STORE_PRESETS: Array<{ value: string; label?: string; sub: string }> =
   { value: "zoomplatform", label: "ZOOM Platform", sub: "zoomplatform" },
 ];
 const UMU_RUNTIMES = ["", "umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scout", "umu-host"];
+const SETTINGS_GROUP_LABELS: Record<string, MessageKey> = {
+  "Main settings": "editor.settingsGroup.Main settings",
+  "Wine Settings": "editor.settingsGroup.Wine Settings",
+  "Wine FSR Settings": "editor.settingsGroup.Wine FSR Settings",
+  "Proton Settings": "editor.settingsGroup.Proton Settings",
+  "Strangle settings": "editor.settingsGroup.Strangle settings",
+  "DXVK Settings": "editor.settingsGroup.DXVK Settings",
+  "VKD3D Settings": "editor.settingsGroup.VKD3D Settings",
+  "Nvidia GPU Settings": "editor.settingsGroup.Nvidia GPU Settings",
+  "AMD GPU Settings": "editor.settingsGroup.AMD GPU Settings",
+  "UMU & Proton Extras": "editor.settingsGroup.UMU & Proton Extras",
+  "Native & Emulator Settings": "editor.settingsGroup.Native & Emulator Settings",
+};
 
 function normalizeRunnerValue(value: string): string {
   return value.trim().replace(/\/+$/, "").replace(/\/proton$/i, "");
@@ -106,6 +120,8 @@ export function EditorPage({
   runners,
   protonTools,
   cores,
+  gpu,
+  tools,
   categories,
   defaultLauncherExecutables,
   busy,
@@ -132,6 +148,8 @@ export function EditorPage({
   runners: PrefixLists;
   protonTools: CompatTool[];
   cores: RetroCore[];
+  gpu?: string;
+  tools?: ToolsInfo;
   categories: string[];
   defaultLauncherExecutables: Record<string, string>;
   busy: boolean;
@@ -1108,6 +1126,7 @@ export function EditorPage({
           draft.info.type === "linux" ||
           draft.info.type === "wine" ||
           draft.info.type === "proton" ||
+          draft.info.type === "legendary" ||
           isEmulatorType(draft.info.type)) && (
           <div className="mch-grid-2">
             <div className="mch-field-col">
@@ -1258,17 +1277,46 @@ export function EditorPage({
           <SectionTitle>{t("editor.settingsCatalog", { count: draft.settings.length })}</SectionTitle>
           <Input value={filter} onChange={setFilter} placeholder={t("editor.settingsFilterPlaceholder")} />
         </div>
+        {draft.info.type === "umu" && Boolean(draft.info.runtime?.trim()) && (
+          <p className="mc-caption">{t("editor.umuNativeOptionsHint")}</p>
+        )}
+        {isEmulatorType(draft.info.type) &&
+          (() => {
+            const effExec = (
+              draft.info.executable?.trim() ||
+              defaultLauncherExecutables[draft.info.type] ||
+              ""
+            ).trim();
+            return (
+              effExec.startsWith("flatpak ") || effExec.includes("/flatpak/exports/bin/")
+            );
+          })() && <p className="mc-caption">{t("editor.flatpakEnvHint")}</p>}
 
         {catalog.map((group) => {
           const q = filter.trim().toLowerCase();
+          const effectiveRunner =
+            draft.info.runner?.trim() ||
+            (draft.info.type === "umu" || draft.info.runnerType === "umu"
+              ? defaultLauncherExecutables["umu"]
+              : undefined);
+          const settingCtx = {
+            launcherType: draft.info.type,
+            runnerType: draft.info.runnerType,
+            runtime: draft.info.runtime,
+            runner: effectiveRunner,
+            gpu,
+            tools,
+          };
           const items = group.settings.filter((s) => {
-            if (!isSettingAllowedFor(s, draft.info.type, draft.info.runnerType)) return false;
+            if (!isSettingAllowedFor(s, settingCtx)) return false;
             if (!q) return true;
             return s.name.toLowerCase().includes(q) || s.text.toLowerCase().includes(q);
           });
           if (items.length === 0) return null;
           const isOpen = Boolean(q) || Boolean(openGroups[group.name]);
           const activeCount = items.filter((def) => Boolean(getSettingValue(def.name))).length;
+          const groupLabelKey = SETTINGS_GROUP_LABELS[group.name];
+          const displayGroupName = groupLabelKey ? t(groupLabelKey) : group.name;
           return (
             <div key={group.name} className="mch-list">
               <button
@@ -1280,7 +1328,7 @@ export function EditorPage({
                   setOpenGroups((prev) => ({ ...prev, [group.name]: !prev[group.name] }))
                 }
               >
-                <span>{group.name}</span>
+                <span>{displayGroupName}</span>
                 <span className="mch-category-toggle__meta">
                   <span>{activeCount > 0 ? `${activeCount} / ${items.length}` : items.length}</span>
                   <span className="mch-category-toggle__chevron" aria-hidden="true">▾</span>

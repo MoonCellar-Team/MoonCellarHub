@@ -82,7 +82,23 @@ pub fn plain_text(text: &str) -> String {
 pub struct AvailabilityCtx<'a> {
     pub launcher_type: Option<&'a str>,
     pub runner_type: Option<&'a str>,
+    pub runtime: Option<&'a str>,
+    pub runner: Option<&'a str>,
     pub gpu: &'a str,
+}
+
+fn file_requirement_met(path: &str) -> bool {
+    if Path::new(path).exists() {
+        return true;
+    }
+    if (path.starts_with("/usr/bin/") || path.starts_with("/usr/local/bin/"))
+        && !path.ends_with(".so")
+    {
+        if let Some(bin) = Path::new(path).file_name().and_then(|n| n.to_str()) {
+            return crate::shell::which(bin).is_some();
+        }
+    }
+    false
 }
 
 /// A setting is available when every limitation it declares matches the
@@ -92,40 +108,75 @@ pub fn available(def: &SettingDef, ctx: &AvailabilityCtx) -> bool {
 }
 
 pub fn unavailable_reasons(def: &SettingDef, ctx: &AvailabilityCtx) -> Vec<String> {
-    let Some(limitation) = &def.limitation else {
-        return Vec::new();
-    };
     let mut reasons = Vec::new();
 
-    if !limitation.file.is_empty() && !limitation.file.iter().any(|path| Path::new(path).exists()) {
+    let is_umu_native = ctx.launcher_type == Some("umu")
+        && ctx
+            .runtime
+            .map(|r| !r.trim().is_empty())
+            .unwrap_or(false);
+    let is_umu_runner = ctx.launcher_type == Some("umu") || ctx.runner_type == Some("umu");
+    let is_wineland = is_umu_runner
+        && !is_umu_native
+        && ctx
+            .runner
+            .map(|r| r.to_ascii_lowercase().contains("wineland"))
+            .unwrap_or(false);
+
+    if is_wineland && def.name == "Enable Wayland" {
+        reasons.push("not supported by Wineland".to_string());
+    }
+    if def.name == "Enable virtual desktop" && ctx.launcher_type != Some("wine") {
+        reasons.push("only for wine".to_string());
+    }
+    if def.name == "Enable EasyAntiCheat" && is_umu_runner {
+        reasons.push("handled automatically by UMU".to_string());
+    }
+
+    let Some(limitation) = &def.limitation else {
+        return reasons;
+    };
+
+    if !limitation.file.is_empty() && !limitation.file.iter().any(|path| file_requirement_met(path))
+    {
         reasons.push(format!("{} not installed", limitation.file.join(" or ")));
     }
 
     if !limitation.launcher.is_empty() {
-        let mut current = [ctx.launcher_type, ctx.runner_type]
-            .into_iter()
-            .flatten()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
-        if current.iter().any(|c| c == "umu") && !current.iter().any(|c| c == "proton") {
-            current.push("proton".to_string());
+        let mut current: Vec<&str> = Vec::new();
+        if is_umu_native {
+            current.push("umu-native");
+        } else {
+            if let Some(lt) = ctx.launcher_type.filter(|s| !s.is_empty()) {
+                current.push(lt);
+            }
+            if let Some(rt) = ctx.runner_type.filter(|s| !s.is_empty()) {
+                if !current.contains(&rt) {
+                    current.push(rt);
+                }
+            }
+            if current.contains(&"umu") && !current.contains(&"proton") {
+                current.push("proton");
+            }
         }
         if !limitation
             .launcher
             .iter()
-            .any(|item| current.iter().any(|c| c == item))
+            .any(|item| current.iter().any(|c| *c == item.as_str()))
         {
             reasons.push(format!("only for {}", limitation.launcher.join(",")));
         }
     }
 
-    if !limitation.video.is_empty()
-        && !limitation
+    if !limitation.video.is_empty() {
+        let gpu_lower = ctx.gpu.to_ascii_lowercase();
+        if !limitation
             .video
             .iter()
-            .any(|item| ctx.gpu.contains(item.as_str()))
-    {
-        reasons.push(format!("only for {}", limitation.video.join(",")));
+            .any(|item| gpu_lower.contains(&item.to_ascii_lowercase()))
+        {
+            reasons.push(format!("only for {}", limitation.video.join(",")));
+        }
     }
 
     reasons
@@ -218,84 +269,318 @@ pub fn count_enabled(groups: &[SettingGroup]) -> usize {
         .count()
 }
 
+fn append_to_group(
+    groups: &mut Vec<SettingGroup>,
+    group_name: &str,
+    defs: Vec<SettingDef>,
+    existing: &mut std::collections::HashSet<String>,
+) {
+    let missing: Vec<SettingDef> = defs
+        .into_iter()
+        .filter(|d| existing.insert(d.name.clone()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    if let Some(group) = groups
+        .iter_mut()
+        .find(|g| g.name.eq_ignore_ascii_case(group_name))
+    {
+        group.settings.extend(missing);
+    } else {
+        groups.push(SettingGroup {
+            name: group_name.to_string(),
+            settings: missing,
+        });
+    }
+}
+
+fn limitation(
+    file: &[&str],
+    launcher: &[&str],
+    video: &[&str],
+) -> Option<crate::model::Limitation> {
+    Some(crate::model::Limitation {
+        file: file.iter().map(|s| (*s).to_string()).collect(),
+        launcher: launcher.iter().map(|s| (*s).to_string()).collect(),
+        video: video.iter().map(|s| (*s).to_string()).collect(),
+    })
+}
+
 /// Built-in UMU / modern Proton environment toggles matching Faugus Launcher.
 /// Appended to the loaded settings catalog without duplicating existing entries.
 pub fn augment_with_umu_defaults(mut groups: Vec<SettingGroup>) -> Vec<SettingGroup> {
-    let existing: std::collections::HashSet<String> = groups
+    // Clean up broken / obsolete entries from legacy settings.json catalogs.
+    for group in &mut groups {
+        group.settings.retain(|s| {
+            s.example_value.as_deref() != Some("RADV_PERFTEST=aco")
+        });
+        for def in &mut group.settings {
+            if def.example_value.as_deref() == Some("PROTON_NO_FUTEX2=0") {
+                def.example_value = Some("PROTON_NO_FUTEX2=1".to_string());
+            }
+            if def.name == "Enable gamescope" {
+                let needs_file_limit = def
+                    .limitation
+                    .as_ref()
+                    .map(|l| l.file.is_empty())
+                    .unwrap_or(true);
+                if needs_file_limit {
+                    let lim = def.limitation.get_or_insert_with(Default::default);
+                    lim.file = vec![
+                        "/usr/bin/gamescope".to_string(),
+                        "/usr/local/bin/gamescope".to_string(),
+                    ];
+                }
+            }
+        }
+    }
+    groups.retain(|g| !g.settings.is_empty());
+
+    let mut existing: std::collections::HashSet<String> = groups
         .iter()
         .flat_map(|g| g.settings.iter().map(|s| s.name.clone()))
         .collect();
 
-    let umu_limitation = || {
-        Some(crate::model::Limitation {
-            file: Vec::new(),
-            launcher: vec!["umu".to_string(), "proton".to_string(), "steam".to_string()],
-            video: Vec::new(),
-        })
-    };
-    let umu_only_limitation = || {
-        Some(crate::model::Limitation {
-            file: Vec::new(),
-            launcher: vec!["umu".to_string()],
-            video: Vec::new(),
-        })
-    };
+    let umu_proton = || limitation(&[], &["umu", "proton"], &[]);
+    let wine_proton_umu = || limitation(&[], &["wine", "proton", "umu"], &[]);
+    let umu_only = || limitation(&[], &["umu"], &[]);
 
-    let defs = vec![
+    let umu_proton_defs = vec![
         SettingDef {
             name: "Enable Wayland".to_string(),
             example_value: Some("PROTON_ENABLE_WAYLAND=1".to_string()),
             text: "Use native Wayland driver in Proton (cyan_PROTON_ENABLE_WAYLAND=1_end)".to_string(),
-            limitation: umu_limitation(),
+            limitation: umu_proton(),
             ..Default::default()
         },
         SettingDef {
             name: "Enable HDR".to_string(),
             example_value: Some("PROTON_ENABLE_HDR=1".to_string()),
             text: "Enable HDR output in Proton (cyan_PROTON_ENABLE_HDR=1_end)".to_string(),
-            limitation: umu_limitation(),
+            limitation: umu_proton(),
             ..Default::default()
         },
         SettingDef {
             name: "Enable WoW64".to_string(),
             example_value: Some("PROTON_USE_WOW64=1".to_string()),
             text: "Run 32-bit Windows apps through 64-bit WoW64 (cyan_PROTON_USE_WOW64=1_end)".to_string(),
-            limitation: umu_limitation(),
+            limitation: umu_proton(),
             ..Default::default()
         },
         SettingDef {
             name: "Prefer SDL".to_string(),
             example_value: Some("PROTON_PREFER_SDL=1".to_string()),
             text: "Prefer SDL controller backend in Proton (cyan_PROTON_PREFER_SDL=1_end)".to_string(),
-            limitation: umu_limitation(),
+            limitation: umu_proton(),
             ..Default::default()
         },
         SettingDef {
             name: "Disable Protonfixes".to_string(),
             example_value: Some("PROTONFIXES_DISABLE=1".to_string()),
             text: "Skip automatic umu-protonfixes for this game (cyan_PROTONFIXES_DISABLE=1_end)".to_string(),
-            limitation: umu_only_limitation(),
+            limitation: umu_only(),
             ..Default::default()
         },
         SettingDef {
             name: "Disable UMU runtime updates".to_string(),
             example_value: Some("UMU_RUNTIME_UPDATE=0".to_string()),
             text: "Prevent umu-run from checking for Steam Runtime updates on launch".to_string(),
-            limitation: umu_only_limitation(),
+            limitation: limitation(&[], &["umu", "umu-native"], &[]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set Wine DLL overrides".to_string(),
+            example_value: Some("WINEDLLOVERRIDES=\"input_value\"".to_string()),
+            default_value: Some("dinput8=n,b".to_string()),
+            text: "Override Wine DLL loading order (Example: cyan_dinput8=n,b;version=n,b_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set locale (LC_ALL)".to_string(),
+            example_value: Some("LC_ALL=input_value".to_string()),
+            default_value: Some("ja_JP.UTF-8".to_string()),
+            text: "Override locale for non-Unicode games (Examples: cyan_ja_JP.UTF-8_end, cyan_ru_RU.UTF-8_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable NTSYNC".to_string(),
+            example_value: Some("PROTON_USE_NTSYNC=1".to_string()),
+            text: "Use Linux kernel NTSYNC synchronization primitive (cyan_PROTON_USE_NTSYNC=1_end)".to_string(),
+            limitation: umu_proton(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable NVIDIA NVAPI".to_string(),
+            example_value: Some("PROTON_ENABLE_NVAPI=1".to_string()),
+            text: "Expose NVIDIA NVAPI, DLSS, and Reflex in Proton (cyan_PROTON_ENABLE_NVAPI=1_end)".to_string(),
+            limitation: limitation(&[], &["umu", "proton"], &["NVIDIA"]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable DLSS upgrade".to_string(),
+            example_value: Some("PROTON_DLSS_UPGRADE=1".to_string()),
+            text: "Automatically upgrade DLSS DLLs to the latest version (cyan_PROTON_DLSS_UPGRADE=1_end)".to_string(),
+            limitation: limitation(&[], &["umu", "proton"], &["NVIDIA"]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable FSR 4 upgrade".to_string(),
+            example_value: Some("PROTON_FSR4_UPGRADE=1".to_string()),
+            text: "Automatically upgrade FSR 3.1 to FSR 4 on supported AMD GPUs (cyan_PROTON_FSR4_UPGRADE=1_end)".to_string(),
+            limitation: limitation(&[], &["umu", "proton"], &["AMD"]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Hide NVIDIA GPU".to_string(),
+            example_value: Some("PROTON_HIDE_NVIDIA_GPU=1".to_string()),
+            text: "Report an AMD GPU instead of NVIDIA to work around game bugs (cyan_PROTON_HIDE_NVIDIA_GPU=1_end)".to_string(),
+            limitation: limitation(&[], &["umu", "proton"], &["NVIDIA"]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Disable XIM".to_string(),
+            example_value: Some("PROTON_NO_XIM=1".to_string()),
+            text: "Disable X Input Method to fix keyboard/focus issues (cyan_PROTON_NO_XIM=1_end)".to_string(),
+            limitation: umu_proton(),
             ..Default::default()
         },
     ];
 
-    let missing: Vec<SettingDef> = defs
-        .into_iter()
-        .filter(|d| !existing.contains(&d.name))
-        .collect();
-    if !missing.is_empty() {
-        groups.push(SettingGroup {
-            name: "UMU & Proton Extras".to_string(),
-            settings: missing,
-        });
-    }
+    let dxvk_defs = vec![
+        SettingDef {
+            name: "Set DXVK frame rate limit".to_string(),
+            example_value: Some("DXVK_FRAME_RATE=input_value".to_string()),
+            default_value: Some("60".to_string()),
+            text: "Cap frame rate in Direct3D 8/9/10/11 via DXVK (cyan_DXVK_FRAME_RATE_end, Example: cyan_60_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable DXVK HDR".to_string(),
+            example_value: Some("DXVK_HDR=1".to_string()),
+            text: "Expose HDR10 color spaces in DXVK (cyan_DXVK_HDR=1_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+    ];
+
+    let vkd3d_defs = vec![
+        SettingDef {
+            name: "Set VKD3D config".to_string(),
+            example_value: Some("VKD3D_CONFIG=input_value".to_string()),
+            default_value: Some("dxr".to_string()),
+            text: "Comma-separated VKD3D-Proton flags (Examples: cyan_dxr_end, cyan_dxr11_end, cyan_no_upload_hvv_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set VKD3D feature level".to_string(),
+            example_value: Some("VKD3D_FEATURE_LEVEL=input_value".to_string()),
+            default_value: Some("12_1".to_string()),
+            text: "Override Direct3D 12 feature level reported by VKD3D-Proton (Examples: cyan_12_0_end, cyan_12_1_end, cyan_12_2_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set VKD3D frame rate limit".to_string(),
+            example_value: Some("VKD3D_FRAME_RATE=input_value".to_string()),
+            default_value: Some("60".to_string()),
+            text: "Cap frame rate in Direct3D 12 via VKD3D-Proton (cyan_VKD3D_FRAME_RATE_end, Example: cyan_60_end)".to_string(),
+            limitation: wine_proton_umu(),
+            ..Default::default()
+        },
+    ];
+
+    let general_defs = vec![
+        SettingDef {
+            name: "Set MangoHud config".to_string(),
+            example_value: Some("MANGOHUD_CONFIG=input_value".to_string()),
+            default_value: Some("fps_limit=60".to_string()),
+            text: "Inline MangoHud options (Examples: cyan_fps_only_end, cyan_fps_limit=60,no_display_end)".to_string(),
+            limitation: limitation(&["/usr/bin/mangohud", "/usr/local/bin/mangohud"], &[], &[]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set SteamDeck mode".to_string(),
+            example_value: Some("SteamDeck=input_value".to_string()),
+            default_value: Some("0".to_string()),
+            text: "Spoof or disable Steam Deck detection (cyan_1_end = enable, cyan_0_end = disable)".to_string(),
+            limitation: None,
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set DRI_PRIME GPU".to_string(),
+            example_value: Some("DRI_PRIME=input_value".to_string()),
+            default_value: Some("1".to_string()),
+            text: "Select GPU index for Mesa PRIME render offload (cyan_DRI_PRIME=1_end)".to_string(),
+            limitation: limitation(&[], &[], &["AMD", "Intel"]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Disable VSync".to_string(),
+            example_value: Some("vblank_mode=0 __GL_SYNC_TO_VBLANK=0".to_string()),
+            text: "Disable OpenGL VSync on Mesa and NVIDIA (cyan_vblank_mode=0 __GL_SYNC_TO_VBLANK=0_end)".to_string(),
+            limitation: None,
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Enable OBS Game Capture".to_string(),
+            example_value: Some("obs-gamecapture".to_string()),
+            text: "Wrap launch with obs-vkcapture (cyan_obs-gamecapture_end)".to_string(),
+            limitation: limitation(
+                &["/usr/bin/obs-gamecapture", "/usr/local/bin/obs-gamecapture"],
+                &[],
+                &[],
+            ),
+            ..Default::default()
+        },
+    ];
+
+    let nvidia_defs = vec![SettingDef {
+        name: "Enable NVIDIA PRIME offload".to_string(),
+        example_value: Some(
+            "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only"
+                .to_string(),
+        ),
+        text: "Render on discrete NVIDIA GPU on hybrid laptops (cyan___NV_PRIME_RENDER_OFFLOAD=1_end)"
+            .to_string(),
+        limitation: limitation(&[], &[], &["NVIDIA"]),
+        ..Default::default()
+    }];
+
+    let native_emu_defs = vec![
+        SettingDef {
+            name: "Set SDL video driver".to_string(),
+            example_value: Some("SDL_VIDEODRIVER=input_value".to_string()),
+            default_value: Some("wayland".to_string()),
+            text: "Select SDL display backend (Examples: cyan_wayland_end, cyan_x11_end)".to_string(),
+            limitation: limitation(&[], &["linux", "umu-native", "retroarch", "eden"], &[]),
+            ..Default::default()
+        },
+        SettingDef {
+            name: "Set Qt platform".to_string(),
+            example_value: Some("QT_QPA_PLATFORM=input_value".to_string()),
+            default_value: Some("wayland".to_string()),
+            text: "Select Qt display platform for emulator UI (Examples: cyan_wayland_end, cyan_xcb_end)".to_string(),
+            limitation: limitation(&[], &["pcsx2", "dolphin", "eden", "rpcs3"], &[]),
+            ..Default::default()
+        },
+    ];
+
+    append_to_group(&mut groups, "Main settings", general_defs, &mut existing);
+    append_to_group(&mut groups, "DXVK Settings", dxvk_defs, &mut existing);
+    append_to_group(&mut groups, "VKD3D Settings", vkd3d_defs, &mut existing);
+    append_to_group(&mut groups, "Nvidia GPU Settings", nvidia_defs, &mut existing);
+    append_to_group(&mut groups, "UMU & Proton Extras", umu_proton_defs, &mut existing);
+    append_to_group(
+        &mut groups,
+        "Native & Emulator Settings",
+        native_emu_defs,
+        &mut existing,
+    );
     groups
 }
 
@@ -383,6 +668,7 @@ mod tests {
             launcher_type: Some("legendary"),
             runner_type: Some("wine"),
             gpu: "",
+            ..Default::default()
         };
         assert!(available(&d, &ctx));
     }
@@ -399,5 +685,216 @@ mod tests {
         let out = collect(&groups);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].name, "A");
+    }
+
+    #[test]
+    fn umu_native_runtime_hides_proton_and_keeps_runtime_update_and_sdl() {
+        let groups = augment_with_umu_defaults(vec![]);
+        let ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            runtime: Some("umu-sniper"),
+            gpu: "AMD Radeon",
+            ..Default::default()
+        };
+        for hidden in [
+            "Enable Wayland",
+            "Enable HDR",
+            "Enable WoW64",
+            "Prefer SDL",
+            "Disable Protonfixes",
+            "Set Wine DLL overrides",
+            "Set DXVK frame rate limit",
+            "Set VKD3D config",
+        ] {
+            let d = find_def(&groups, hidden).unwrap_or_else(|| panic!("missing {hidden}"));
+            assert!(!available(d, &ctx), "{hidden} should be hidden for umu-native");
+        }
+        for kept in ["Disable UMU runtime updates", "Set SDL video driver"] {
+            let d = find_def(&groups, kept).unwrap_or_else(|| panic!("missing {kept}"));
+            assert!(available(d, &ctx), "{kept} should remain visible for umu-native");
+        }
+    }
+
+    #[test]
+    fn wineland_umu_hides_enable_wayland() {
+        let groups = augment_with_umu_defaults(vec![]);
+        let wayland = find_def(&groups, "Enable Wayland").unwrap();
+        let wineland_ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            runner: Some("/home/deck/.local/share/Steam/compatibilitytools.d/Wineland-10"),
+            ..Default::default()
+        };
+        assert!(!available(wayland, &wineland_ctx));
+
+        let ge_ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            runner: Some("/home/deck/.local/share/Steam/compatibilitytools.d/GE-Proton10-1"),
+            ..Default::default()
+        };
+        assert!(available(wayland, &ge_ctx));
+    }
+
+    #[test]
+    fn virtual_desktop_restricted_strictly_to_wine() {
+        let mut d = def(
+            "Enable virtual desktop",
+            "explorer /desktop='launcher_name',input_value",
+        );
+        d.limitation = Some(Limitation {
+            launcher: vec!["wine".into()],
+            ..Default::default()
+        });
+        assert!(available(
+            &d,
+            &AvailabilityCtx {
+                launcher_type: Some("wine"),
+                ..Default::default()
+            }
+        ));
+        assert!(!available(
+            &d,
+            &AvailabilityCtx {
+                launcher_type: Some("legendary"),
+                runner_type: Some("wine"),
+                ..Default::default()
+            }
+        ));
+    }
+
+    #[test]
+    fn easyanticheat_hidden_on_umu_and_legendary_umu() {
+        let mut d = def("Enable EasyAntiCheat", "PROTON_EAC_RUNTIME=\"input_value\"");
+        d.limitation = Some(Limitation {
+            launcher: vec!["proton".into()],
+            ..Default::default()
+        });
+        assert!(available(
+            &d,
+            &AvailabilityCtx {
+                launcher_type: Some("proton"),
+                ..Default::default()
+            }
+        ));
+        assert!(!available(
+            &d,
+            &AvailabilityCtx {
+                launcher_type: Some("umu"),
+                ..Default::default()
+            }
+        ));
+        assert!(!available(
+            &d,
+            &AvailabilityCtx {
+                launcher_type: Some("legendary"),
+                runner_type: Some("umu"),
+                ..Default::default()
+            }
+        ));
+    }
+
+    #[test]
+    fn video_limitation_filters_gpu_case_insensitively() {
+        let groups = augment_with_umu_defaults(vec![]);
+        let nvapi = find_def(&groups, "Enable NVIDIA NVAPI").unwrap();
+        let fsr4 = find_def(&groups, "Enable FSR 4 upgrade").unwrap();
+        let dri_prime = find_def(&groups, "Set DRI_PRIME GPU").unwrap();
+
+        let nv_ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            gpu: "VGA compatible controller: NVIDIA Corporation RTX 4080",
+            ..Default::default()
+        };
+        let amd_ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            gpu: "VGA compatible controller: Advanced Micro Devices [AMD/ATI]",
+            ..Default::default()
+        };
+        let intel_ctx = AvailabilityCtx {
+            launcher_type: Some("umu"),
+            gpu: "VGA compatible controller: Intel Corporation Arc",
+            ..Default::default()
+        };
+
+        assert!(available(nvapi, &nv_ctx));
+        assert!(!available(nvapi, &amd_ctx));
+        assert!(available(fsr4, &amd_ctx));
+        assert!(!available(fsr4, &nv_ctx));
+        assert!(available(dri_prime, &amd_ctx));
+        assert!(available(dri_prime, &intel_ctx));
+        assert!(!available(dri_prime, &nv_ctx));
+    }
+
+    #[test]
+    fn augment_cleans_legacy_entries_and_adds_new_builtin_options() {
+        let legacy = vec![
+            SettingGroup {
+                name: "Main settings".into(),
+                settings: vec![def("Enable gamescope", "gamescope input_value --")],
+            },
+            SettingGroup {
+                name: "Proton Settings".into(),
+                settings: vec![def("Disable FUTEX2", "PROTON_NO_FUTEX2=0")],
+            },
+            SettingGroup {
+                name: "AMD GPU Settings".into(),
+                settings: vec![def(
+                    "Enable radeon ACO vulkan compiler",
+                    "RADV_PERFTEST=aco",
+                )],
+            },
+        ];
+
+        let groups = augment_with_umu_defaults(legacy);
+        assert_eq!(
+            find_def(&groups, "Disable FUTEX2")
+                .unwrap()
+                .example_value
+                .as_deref(),
+            Some("PROTON_NO_FUTEX2=1")
+        );
+        assert!(find_def(&groups, "Enable radeon ACO vulkan compiler").is_none());
+
+        let gamescope = find_def(&groups, "Enable gamescope").unwrap();
+        assert!(!gamescope.limitation.as_ref().unwrap().file.is_empty());
+
+        let wayland = find_def(&groups, "Enable Wayland").unwrap();
+        assert!(
+            !wayland
+                .limitation
+                .as_ref()
+                .unwrap()
+                .launcher
+                .iter()
+                .any(|l| l == "steam")
+        );
+
+        for expected in [
+            "Set Wine DLL overrides",
+            "Set locale (LC_ALL)",
+            "Enable NTSYNC",
+            "Enable NVIDIA NVAPI",
+            "Enable DLSS upgrade",
+            "Enable FSR 4 upgrade",
+            "Hide NVIDIA GPU",
+            "Disable XIM",
+            "Set DXVK frame rate limit",
+            "Enable DXVK HDR",
+            "Set VKD3D config",
+            "Set VKD3D feature level",
+            "Set VKD3D frame rate limit",
+            "Set MangoHud config",
+            "Set SteamDeck mode",
+            "Enable NVIDIA PRIME offload",
+            "Set DRI_PRIME GPU",
+            "Disable VSync",
+            "Enable OBS Game Capture",
+            "Set SDL video driver",
+            "Set Qt platform",
+        ] {
+            assert!(
+                find_def(&groups, expected).is_some(),
+                "missing built-in setting: {expected}"
+            );
+        }
     }
 }

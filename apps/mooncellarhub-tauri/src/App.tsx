@@ -76,7 +76,10 @@ const EMPTY_STATE: AppState = {
       steam: false,
       gamemoderun: false,
       mangohud: false,
+      vkbasalt: false,
       strangle: false,
+      gamescope: false,
+      obsGamecapture: false,
       winetricks: false,
       legendary: false,
       retroarch: false,
@@ -855,6 +858,8 @@ export function App() {
           runners={state.runners}
           protonTools={state.umu.protonTools}
           cores={state.system.retroCores}
+          gpu={state.system.gpu}
+          tools={state.system.tools}
           categories={Array.from(
             new Set(
               state.launchers
