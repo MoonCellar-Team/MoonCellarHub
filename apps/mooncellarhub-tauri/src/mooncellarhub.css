@@ -1422,6 +1422,7 @@
 .mch-mc-grid-host {
   width: 100%;
   min-width: 0;
+  scroll-margin-top: var(--gap-x4);
 }
 
 .mch-mc-grid {

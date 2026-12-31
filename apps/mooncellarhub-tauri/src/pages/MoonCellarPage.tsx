@@ -412,6 +412,14 @@ export function MoonCellarPage({
     [config.webBaseUrl],
   );
 
+  const scrollToGridTop = useCallback(() => {
+    const el = gridHostRef.current;
+    if (!el) return;
+    if (el.getBoundingClientRect().top < 16) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
+
   const handleCreateLauncher = useCallback(
     (game: MoonCellarGame, installDir: string) => {
       setSelected(null);
@@ -539,6 +547,7 @@ export function MoonCellarPage({
               kind="ghost"
               disabled={loading || page <= 1}
               onClick={() => {
+                scrollToGridTop();
                 if (activeTab === "all") void searchAll(query, page - 1, pageSize);
                 else setPage((p) => Math.max(1, p - 1));
               }}
@@ -549,6 +558,7 @@ export function MoonCellarPage({
               kind="ghost"
               disabled={loading || page * pageSize >= total}
               onClick={() => {
+                scrollToGridTop();
                 if (activeTab === "all") void searchAll(query, page + 1, pageSize);
                 else setPage((p) => p + 1);
               }}
