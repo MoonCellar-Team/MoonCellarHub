@@ -143,8 +143,10 @@ pub(crate) async fn install_dxvk(
         move |reporter, _cancelled| {
             let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
             let full = if git {
-                packages::install_named_git(&paths, &pkgs, "DXVK", reporter)
-                    .map_err(|e| format!("{e:#}"))?;
+                if !paths.packages().join("dxvk/dlls/dxvk-master").exists() {
+                    packages::install_named_git(&paths, &pkgs, "DXVK", reporter)
+                        .map_err(|e| format!("{e:#}"))?;
+                }
                 wine::dxvk_git_command(&paths, &prefix, &runner)
             } else {
                 if !paths.releases().join("dxvk").exists() {
@@ -189,8 +191,14 @@ pub(crate) async fn install_vkd3d(
         move |reporter, _cancelled| {
             let pkgs = store::load_packages(&paths).map_err(|e| format!("{e:#}"))?;
             let full = if git {
-                packages::install_named_git(&paths, &pkgs, "VKD3D", reporter)
-                    .map_err(|e| format!("{e:#}"))?;
+                if !paths
+                    .packages()
+                    .join("vkd3d-proton/dlls/vkd3d-proton-master/setup_vkd3d_proton.sh")
+                    .exists()
+                {
+                    packages::install_named_git(&paths, &pkgs, "VKD3D", reporter)
+                        .map_err(|e| format!("{e:#}"))?;
+                }
                 wine::vkd3d_git_command(&paths, &prefix, &runner)
             } else {
                 if !paths.releases().join("vkd3d-proton").exists() {

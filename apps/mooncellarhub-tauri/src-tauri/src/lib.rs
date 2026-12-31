@@ -19,8 +19,8 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine, wlib_import,
-    HubPaths, Reporter,
+    package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine,
+    wlib_import, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -855,14 +855,6 @@ async fn install_latest_package(
                 .ok_or_else(|| format!("No releases found for {pkg_name}"))?;
             packages::install_named_release(&paths, &pkgs, &pkg_name, asset, reporter)
                 .map_err(|e| format!("{e:#}"))?;
-            if pkg_name == "GE-Wine" {
-                if let Some(runner) = wine::ge_wine_runner(&paths) {
-                    let mut lists = store::load_runners(&paths).map_err(|e| format!("{e:#}"))?;
-                    list_push(&mut lists, "proton", &runner.name, &runner.path);
-                    store::save_runners(&paths, &lists).map_err(|e| format!("{e:#}"))?;
-                    reporter.log("GE-Wine added to runners list");
-                }
-            }
             Ok(Some(format!("{pkg_name} installed")))
         },
     )
@@ -1007,6 +999,21 @@ async fn winetricks_install(
             Ok(Some(format!("Winetricks {} installed", res.version)))
         },
     )
+}
+
+#[tauri::command]
+async fn check_package_updates(
+    refresh: Option<bool>,
+) -> Result<package_updates::PackageUpdatesReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(package_updates::check_all_updates(
+            &paths,
+            refresh.unwrap_or(false),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1618,6 +1625,7 @@ pub fn run() {
             luxtorpeda_install_release,
             legendary_install,
             winetricks_install,
+            check_package_updates,
             retroarch_list_cores_catalog,
             retroarch_install_core,
             retroarch_update_cores,

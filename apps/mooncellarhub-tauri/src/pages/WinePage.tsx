@@ -53,6 +53,7 @@ export function WinePage({
   const [newPrefixName, setNewPrefixName] = useState("");
   const [newPrefixPath, setNewPrefixPath] = useState("");
   const [archIdx, setArchIdx] = useState(0);
+  const [dxvkSourceIdx, setDxvkSourceIdx] = useState(0);
   const [winetricksArgs, setWinetricksArgs] = useState("");
   const [customCmd, setCustomCmd] = useState("winecfg");
   const [newRunnerName, setNewRunnerName] = useState("");
@@ -65,6 +66,7 @@ export function WinePage({
       ? selectedUmuProton || umu.protonTools[0]?.path || runners.proton[0]?.path || "GE-Proton"
       : runnerList[0]?.path || (kind === "wine" ? "wine" : "");
   const winetricksDisabled = busy || !winetricksAvailable || (kind === "umu" && !umu.installed);
+  const useGitDxvk = dxvkSourceIdx === 1;
 
   return (
     <Box>
@@ -194,6 +196,17 @@ export function WinePage({
         </div>
       )}
 
+      {kind === "wine" && (
+        <div className="mc-row">
+          <span className="mc-caption">{t("wine.dxvkSourceLabel")}</span>
+          <Segmented
+            items={[t("wine.dxvkSourceRelease"), t("wine.dxvkSourceGit")]}
+            current={dxvkSourceIdx}
+            onChange={setDxvkSourceIdx}
+          />
+        </div>
+      )}
+
       {prefixList.length === 0 ? (
         <p className="mc-caption">{t("wine.noPrefixes", { kind })}</p>
       ) : (
@@ -218,13 +231,13 @@ export function WinePage({
                 >
                   Winetricks
                 </Button>
-                {kind !== "umu" && (
+                {kind === "wine" && (
                   <>
-                    <Button onClick={() => onInstallDxvk(p.path, activeRunner, false)} disabled={busy}>
-                      DXVK
+                    <Button onClick={() => onInstallDxvk(p.path, activeRunner, useGitDxvk)} disabled={busy}>
+                      {useGitDxvk ? "DXVK (git)" : "DXVK"}
                     </Button>
-                    <Button onClick={() => onInstallVkd3d(p.path, activeRunner, false)} disabled={busy}>
-                      VKD3D
+                    <Button onClick={() => onInstallVkd3d(p.path, activeRunner, useGitDxvk)} disabled={busy}>
+                      {useGitDxvk ? "VKD3D (git)" : "VKD3D"}
                     </Button>
                   </>
                 )}

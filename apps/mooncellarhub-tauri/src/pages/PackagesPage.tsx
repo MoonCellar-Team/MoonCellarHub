@@ -18,6 +18,7 @@ import type {
   DownloadTask,
   LegendaryStatus,
   LuxtorpedaStatus,
+  PackageUpdatesReport,
   PackagesFile,
   ProtonRelease,
   ReleaseAsset,
@@ -45,6 +46,11 @@ export function PackagesPage({
   busy,
   downloads,
   retroCatalogRev = 0,
+  packageUpdates = null,
+  checkingPackageUpdates = false,
+  retroUpdatesCount = 0,
+  onCheckPackageUpdates,
+  onRetroUpdatesCountChange,
   initialSection = 0,
   onUpdateSettings,
   onInstallGit,
@@ -77,6 +83,11 @@ export function PackagesPage({
   busy: boolean;
   downloads: DownloadTask[];
   retroCatalogRev?: number;
+  packageUpdates?: PackageUpdatesReport | null;
+  checkingPackageUpdates?: boolean;
+  retroUpdatesCount?: number;
+  onCheckPackageUpdates?: (refresh: boolean) => void | Promise<void>;
+  onRetroUpdatesCountChange?: (count: number) => void;
   initialSection?: number;
   onUpdateSettings: () => void;
   onInstallGit: (name: string) => void;
@@ -119,12 +130,25 @@ export function PackagesPage({
     setSectionIdx(initialSection);
   }, [initialSection]);
 
+  const umuUpdatesCount = packageUpdates?.umuUpdatesCount ?? 0;
+  const protonUpdatesCount = packageUpdates?.protonUpdatesCount ?? 0;
+  const toolsUpdatesCount = packageUpdates?.toolsUpdatesCount ?? 0;
+  const catalogUpdatesCount = packageUpdates?.catalogUpdatesCount ?? 0;
+  const effectiveRetroUpdatesCount = retroCatalog
+    ? retroCatalog.updatesAvailableCount
+    : retroUpdatesCount;
+  const totalUpdatesCount =
+    (packageUpdates?.totalUpdatesCount ?? 0) + effectiveRetroUpdatesCount;
+
+  const formatSectionTab = (label: string, count: number) =>
+    count > 0 ? `${label} (${count})` : label;
+
   const sections = [
-    t("packages.sectionUmu"),
-    t("packages.sectionProton"),
-    t("packages.sectionTools"),
-    t("packages.sectionCatalog"),
-    t("packages.sectionRetroCores"),
+    formatSectionTab(t("packages.sectionUmu"), umuUpdatesCount),
+    formatSectionTab(t("packages.sectionProton"), protonUpdatesCount),
+    formatSectionTab(t("packages.sectionTools"), toolsUpdatesCount),
+    formatSectionTab(t("packages.sectionCatalog"), catalogUpdatesCount),
+    formatSectionTab(t("packages.sectionRetroCores"), effectiveRetroUpdatesCount),
   ];
 
   const loadRetroCatalog = useCallback(
@@ -144,6 +168,7 @@ export function PackagesPage({
           }),
         );
         setRetroCatalog(catalog);
+        onRetroUpdatesCountChange?.(catalog.updatesAvailableCount);
         if (forceRefresh) {
           const installedCount = catalog.cores.filter((c) => c.installed).length;
           if (catalog.updatesAvailableCount > 0) {
@@ -161,7 +186,7 @@ export function PackagesPage({
         setRetroLoading(false);
       }
     },
-    [onNotify, t],
+    [onNotify, onRetroUpdatesCountChange, t],
   );
 
   useEffect(() => {
@@ -331,6 +356,32 @@ export function PackagesPage({
     await onWinetricksInstall();
   };
 
+  const handleCheckAllUpdates = async () => {
+    const tasks: Array<Promise<unknown>> = [];
+    if (onCheckPackageUpdates) {
+      tasks.push(Promise.resolve(onCheckPackageUpdates(true)));
+    }
+    if (retroCatalog || sectionIdx === 4) {
+      tasks.push(loadRetroCatalog(true));
+    }
+    await Promise.all(tasks);
+  };
+
+  const umuRunUpd = packageUpdates?.umuRun;
+  const umuRunHasUpdate = Boolean(umu.managed && umuRunUpd?.updateAvailable);
+  const umuCompInstalled = umu.eacInstalled && umu.beInstalled;
+  const umuCompUpd = packageUpdates?.umuComponents;
+  const umuCompHasUpdate = Boolean(umuCompInstalled && umuCompUpd?.updateAvailable);
+  const umuAllInstalled = umu.managed && umuCompInstalled;
+  const umuAnyUpdate = umuRunHasUpdate || umuCompHasUpdate;
+
+  const luxUpd = packageUpdates?.luxtorpeda;
+  const luxHasUpdate = Boolean(luxtorpeda.installed && luxUpd?.updateAvailable);
+  const legUpd = packageUpdates?.legendary;
+  const legHasUpdate = Boolean(legendary.installed && legUpd?.updateAvailable);
+  const wtUpd = packageUpdates?.winetricks;
+  const wtHasUpdate = Boolean(winetricks.installed && wtUpd?.updateAvailable);
+
   const legendaryPathHint = legendary.installed && !legendary.inPath ? legendary.pathHint : null;
 
   const legendaryBinaryDir = legendary.binaryPath
@@ -350,7 +401,29 @@ export function PackagesPage({
 
   return (
     <Box>
-      <SubTabs items={sections} current={sectionIdx} onChange={setSectionIdx} />
+      <div className="mc-row mc-row--between" style={{ flexWrap: "wrap", gap: "var(--gap-x2)" }}>
+        <SubTabs items={sections} current={sectionIdx} onChange={setSectionIdx} />
+        <div className="mc-row" style={{ gap: "var(--gap-x2)" }}>
+          {totalUpdatesCount > 0 ? (
+            <StatusBadge tone="attention">
+              {t("packages.updatesAvailable", { count: totalUpdatesCount })}
+            </StatusBadge>
+          ) : packageUpdates ? (
+            <StatusBadge tone="positive">{t("packages.allUpToDate")}</StatusBadge>
+          ) : null}
+          {onCheckPackageUpdates && (
+            <Button
+              kind="ghost"
+              onClick={() => void handleCheckAllUpdates()}
+              disabled={busy || checkingPackageUpdates || retroLoading}
+            >
+              {checkingPackageUpdates
+                ? t("packages.checkingUpdates")
+                : t("packages.checkUpdates")}
+            </Button>
+          )}
+        </div>
+      </div>
 
       {sectionIdx === 0 && (
         <>
@@ -364,17 +437,33 @@ export function PackagesPage({
                     {umu.installed ? umu.umuVersion || t("common.installed") : t("common.notInstalled")}
                   </StatusBadge>
                   {umu.managed && <StatusBadge tone="accent">{t("wine.managed")}</StatusBadge>}
+                  {umuRunHasUpdate && umuRunUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: umuRunUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {umu.managed && !umuRunHasUpdate && umuRunUpd?.latestVersion && !umuRunUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
                 </div>
                 <span className="mch-list-row__sub">
                   {umu.umuPath || t("wine.umuDownloadHint")}
                 </span>
               </div>
               <div className="mc-row">
-                <Button kind="accent" onClick={() => onUmuInstall(false)} disabled={busy}>
+                <Button
+                  kind={!umu.managed || umuRunHasUpdate ? "accent" : "ghost"}
+                  onClick={() => onUmuInstall(false)}
+                  disabled={busy || (umu.managed && (checkingPackageUpdates || !umuRunHasUpdate))}
+                >
                   {umu.managed ? t("wine.umuUpdate") : t("wine.umuInstall")}
                 </Button>
-                <Button kind="ghost" onClick={() => onUmuSetupAll(false)} disabled={busy}>
-                  {t("wine.umuInstallAll")}
+                <Button
+                  kind={umuAllInstalled && umuAnyUpdate ? "accent" : "ghost"}
+                  onClick={() => onUmuSetupAll(false)}
+                  disabled={busy || (umuAllInstalled && (checkingPackageUpdates || !umuAnyUpdate))}
+                >
+                  {umuAllInstalled ? t("packages.updateAll") : t("wine.umuInstallAll")}
                 </Button>
               </div>
             </div>
@@ -390,13 +479,25 @@ export function PackagesPage({
                     BattlEye: {umu.beInstalled ? "OK" : t("wine.missing")}
                   </StatusBadge>
                   {umu.componentsVersion && <StatusBadge>{umu.componentsVersion}</StatusBadge>}
+                  {umuCompHasUpdate && umuCompUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: umuCompUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {umuCompInstalled && !umuCompHasUpdate && umuCompUpd?.latestVersion && !umuCompUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
                 </div>
                 <span className="mch-list-row__sub">
                   {t("wine.anticheatHint")}
                 </span>
               </div>
-              <Button onClick={() => onUmuInstallComponents(false)} disabled={busy}>
-                {umu.eacInstalled && umu.beInstalled ? t("wine.anticheatUpdate") : t("wine.anticheatInstall")}
+              <Button
+                kind={!umuCompInstalled || umuCompHasUpdate ? "accent" : "ghost"}
+                onClick={() => onUmuInstallComponents(false)}
+                disabled={busy || (umuCompInstalled && (checkingPackageUpdates || !umuCompHasUpdate))}
+              >
+                {umuCompInstalled ? t("wine.anticheatUpdate") : t("wine.anticheatInstall")}
               </Button>
             </div>
           </div>
@@ -411,23 +512,35 @@ export function PackagesPage({
           </p>
 
           <div className="mch-proton-grid">
-            {PROTON_SOURCES.map((src) => (
-              <Fragment key={src.id}>
-                <Button
-                  kind="accent"
-                  onClick={() => onUmuInstallProtonLatest(src.id)}
-                  disabled={busy}
-                >
-                  {t("wine.updateLatest", { name: src.latestName })}
-                </Button>
-                <Button
-                  onClick={() => void openProtonReleasesModal(src.id)}
-                  disabled={busy}
-                >
-                  {t("wine.showReleases", { label: src.label })}
-                </Button>
-              </Fragment>
-            ))}
+            {PROTON_SOURCES.map((src) => {
+              const protonUpd = packageUpdates?.proton?.[src.id];
+              const isLatestInstalled =
+                protonUpd?.installed ??
+                umu.protonTools.some((tool) => tool.name === src.latestName);
+              const hasUpdate = Boolean(isLatestInstalled && protonUpd?.updateAvailable);
+              const updateBtnLabel = !isLatestInstalled
+                ? t("wine.installLatest", { name: src.latestName })
+                : hasUpdate && protonUpd?.latestVersion
+                  ? `${t("wine.updateLatest", { name: src.latestName })} (${protonUpd.latestVersion})`
+                  : t("wine.updateLatest", { name: src.latestName });
+              return (
+                <Fragment key={src.id}>
+                  <Button
+                    kind={hasUpdate ? "accent" : "ghost"}
+                    onClick={() => onUmuInstallProtonLatest(src.id)}
+                    disabled={busy || (isLatestInstalled && (checkingPackageUpdates || !hasUpdate))}
+                  >
+                    {updateBtnLabel}
+                  </Button>
+                  <Button
+                    onClick={() => void openProtonReleasesModal(src.id)}
+                    disabled={busy}
+                  >
+                    {t("wine.showReleases", { label: src.label })}
+                  </Button>
+                </Fragment>
+              );
+            })}
           </div>
 
           {umu.protonTools.length === 0 ? (
@@ -438,28 +551,45 @@ export function PackagesPage({
             <>
               <SectionTitle>{t("packages.installedTitle")}</SectionTitle>
               <div className="mch-list">
-              {umu.protonTools.map((tool) => (
-                <div key={tool.path} className="mch-list-row">
-                  <div className="mch-list-row__main">
-                    <div className="mc-row">
-                      <span className="mch-list-row__title">{tool.name}</span>
-                      <StatusBadge tone={tool.isLatestChannel ? "accent" : "neutral"}>
-                        {tool.source}
-                      </StatusBadge>
+              {umu.protonTools.map((tool) => {
+                const matchedSrc = tool.isLatestChannel
+                  ? PROTON_SOURCES.find((s) => s.latestName === tool.name)
+                  : undefined;
+                const toolUpd = matchedSrc ? packageUpdates?.proton?.[matchedSrc.id] : undefined;
+                return (
+                  <div key={tool.path} className="mch-list-row">
+                    <div className="mch-list-row__main">
+                      <div className="mc-row">
+                        <span className="mch-list-row__title">{tool.name}</span>
+                        <StatusBadge tone={tool.isLatestChannel ? "accent" : "neutral"}>
+                          {tool.source}
+                        </StatusBadge>
+                        {toolUpd?.installedVersion && (
+                          <StatusBadge>{toolUpd.installedVersion}</StatusBadge>
+                        )}
+                        {toolUpd?.updateAvailable && toolUpd.latestVersion && (
+                          <StatusBadge tone="attention">
+                            {t("packages.updateTo", { version: toolUpd.latestVersion })}
+                          </StatusBadge>
+                        )}
+                        {toolUpd && !toolUpd.updateAvailable && toolUpd.latestVersion && !toolUpd.error && (
+                          <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                        )}
+                      </div>
+                      <span className="mch-list-row__sub">{tool.path}</span>
                     </div>
-                    <span className="mch-list-row__sub">{tool.path}</span>
+                    {tool.removable && (
+                      <Button
+                        kind="danger"
+                        onClick={() => onUmuRemoveProton(tool.path)}
+                        disabled={busy}
+                      >
+                        {t("common.delete")}
+                      </Button>
+                    )}
                   </div>
-                  {tool.removable && (
-                    <Button
-                      kind="danger"
-                      onClick={() => onUmuRemoveProton(tool.path)}
-                      disabled={busy}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
               </div>
             </>
           )}
@@ -475,8 +605,18 @@ export function PackagesPage({
                 <div className="mc-row">
                   <span className="mch-list-row__title">Luxtorpeda</span>
                   <StatusBadge tone={luxtorpeda.installed ? "positive" : "attention"}>
-                    {luxtorpeda.installed ? t("common.installed") : t("common.notInstalled")}
+                    {luxtorpeda.installed
+                      ? luxUpd?.installedVersion || luxtorpeda.version || t("common.installed")
+                      : t("common.notInstalled")}
                   </StatusBadge>
+                  {luxHasUpdate && luxUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: luxUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {luxtorpeda.installed && !luxHasUpdate && luxUpd?.latestVersion && !luxUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
                 </div>
                 <span className="mch-list-row__sub">
                   {luxtorpeda.path || `${t("wine.installDirLabel")} ${luxtorpeda.compatibilityDir}`}
@@ -499,7 +639,11 @@ export function PackagesPage({
                 <Button onClick={loadLuxReleases} disabled={busy || loadingLux}>
                   {loadingLux ? t("common.loading") : t("packages.releasesBtn")}
                 </Button>
-                <Button kind="accent" onClick={onLuxtorpedaInstallLatest} disabled={busy}>
+                <Button
+                  kind={!luxtorpeda.installed || luxHasUpdate ? "accent" : "ghost"}
+                  onClick={onLuxtorpedaInstallLatest}
+                  disabled={busy || (luxtorpeda.installed && (checkingPackageUpdates || !luxHasUpdate))}
+                >
                   {luxtorpeda.installed ? t("common.update") : t("packages.installLatest")}
                 </Button>
               </div>
@@ -510,8 +654,18 @@ export function PackagesPage({
                 <div className="mc-row">
                   <span className="mch-list-row__title">Legendary (Epic Games)</span>
                   <StatusBadge tone={legendary.installed ? "positive" : "attention"}>
-                    {legendary.installed ? legendary.version || t("common.installed") : t("common.notInstalled")}
+                    {legendary.installed
+                      ? legUpd?.installedVersion || legendary.version || t("common.installed")
+                      : t("common.notInstalled")}
                   </StatusBadge>
+                  {legHasUpdate && legUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: legUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {legendary.installed && !legHasUpdate && legUpd?.latestVersion && !legUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
                   {legendary.installed ? (
                     <StatusBadge tone={legendary.inPath ? "positive" : "attention"}>
                       {legendary.inPath ? t("packages.legendaryInPath") : t("packages.legendaryNotInPath")}
@@ -530,7 +684,11 @@ export function PackagesPage({
                       : t("packages.legendaryWillInstallDefault", { dir: legendary.installDir })}
                 </span>
               </div>
-              <Button kind="accent" onClick={handleLegendaryInstall} disabled={busy}>
+              <Button
+                kind={!legendary.installed || legHasUpdate ? "accent" : "ghost"}
+                onClick={handleLegendaryInstall}
+                disabled={busy || (legendary.installed && (checkingPackageUpdates || !legHasUpdate))}
+              >
                 {legendary.installed ? t("packages.legendaryUpdate") : t("packages.legendaryInstall")}
               </Button>
             </div>
@@ -541,9 +699,17 @@ export function PackagesPage({
                   <span className="mch-list-row__title">Winetricks</span>
                   <StatusBadge tone={winetricks.installed ? "positive" : "attention"}>
                     {winetricks.installed
-                      ? winetricks.version || t("common.installed")
+                      ? wtUpd?.installedVersion || winetricks.version || t("common.installed")
                       : t("common.notInstalled")}
                   </StatusBadge>
+                  {wtHasUpdate && wtUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: wtUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {winetricks.installed && !wtHasUpdate && wtUpd?.latestVersion && !wtUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
                   {winetricks.installed ? (
                     <StatusBadge tone={winetricks.inPath ? "positive" : "attention"}>
                       {winetricks.inPath
@@ -566,7 +732,11 @@ export function PackagesPage({
                       : t("packages.legendaryWillInstallDefault", { dir: winetricks.installDir })}
                 </span>
               </div>
-              <Button kind="accent" onClick={handleWinetricksInstall} disabled={busy}>
+              <Button
+                kind={!winetricks.installed || wtHasUpdate ? "accent" : "ghost"}
+                onClick={handleWinetricksInstall}
+                disabled={busy || (winetricks.installed && (checkingPackageUpdates || !wtHasUpdate))}
+              >
                 {winetricks.installed
                   ? t("packages.winetricksUpdate")
                   : t("packages.winetricksInstall")}
@@ -626,40 +796,62 @@ export function PackagesPage({
             </p>
           ) : (
             <div className="mch-list">
-              {catalogReleases.map(([name, pkg]) => (
-                <div key={name} className="mch-list-row">
-                  <div className="mch-list-row__main">
-                    <div className="mc-row">
-                      <span className="mch-list-row__title">{name}</span>
-                      <StatusBadge>{pkg.extension}</StatusBadge>
-                    </div>
-                    <span className="mch-list-row__sub">
-                      {pkg.author}/{pkg.git_name}
-                    </span>
-                    {releases[name] && (
-                      <div className="mc-row" style={{ marginTop: "var(--padding-x2)" }}>
-                        {releases[name].slice(0, 5).map((asset) => (
-                          <Button
-                            key={asset.url}
-                            onClick={() => onInstallRelease(name, asset)}
-                            disabled={busy}
-                          >
-                            {asset.name}
-                          </Button>
-                        ))}
+              {catalogReleases.map(([name, pkg]) => {
+                const relUpd = packageUpdates?.releasePackages?.[name];
+                const relInstalled = Boolean(relUpd?.installed);
+                const relHasUpdate = Boolean(relInstalled && relUpd?.updateAvailable);
+                return (
+                  <div key={name} className="mch-list-row">
+                    <div className="mch-list-row__main">
+                      <div className="mc-row">
+                        <span className="mch-list-row__title">{name}</span>
+                        <StatusBadge>{pkg.extension}</StatusBadge>
+                        {relInstalled && (
+                          <StatusBadge tone="positive">
+                            {relUpd?.installedVersion || t("common.installed")}
+                          </StatusBadge>
+                        )}
+                        {relHasUpdate && relUpd?.latestVersion && (
+                          <StatusBadge tone="attention">
+                            {t("packages.updateTo", { version: relUpd.latestVersion })}
+                          </StatusBadge>
+                        )}
+                        {relInstalled && !relHasUpdate && relUpd?.latestVersion && !relUpd.error && (
+                          <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                        )}
                       </div>
-                    )}
+                      <span className="mch-list-row__sub">
+                        {pkg.author}/{pkg.git_name}
+                      </span>
+                      {releases[name] && (
+                        <div className="mc-row" style={{ marginTop: "var(--padding-x2)" }}>
+                          {releases[name].slice(0, 5).map((asset) => (
+                            <Button
+                              key={asset.url}
+                              onClick={() => onInstallRelease(name, asset)}
+                              disabled={busy}
+                            >
+                              {asset.name}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="mc-row">
+                      <Button onClick={() => loadRel(name)} disabled={busy}>
+                        {t("packages.releasesBtn")}
+                      </Button>
+                      <Button
+                        kind={!relInstalled || relHasUpdate ? "accent" : "ghost"}
+                        onClick={() => onInstallLatest(name)}
+                        disabled={busy || (relInstalled && (checkingPackageUpdates || !relHasUpdate))}
+                      >
+                        {relInstalled ? t("common.update") : t("packages.installLatest")}
+                      </Button>
+                    </div>
                   </div>
-                  <div className="mc-row">
-                    <Button onClick={() => loadRel(name)} disabled={busy}>
-                      {t("packages.releasesBtn")}
-                    </Button>
-                    <Button kind="accent" onClick={() => onInstallLatest(name)} disabled={busy}>
-                      {t("packages.installLatest")}
-                    </Button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -670,17 +862,41 @@ export function PackagesPage({
             </p>
           ) : (
             <div className="mch-list">
-              {gitPackages.map(([name, pkg]) => (
-                <div key={name} className="mch-list-row">
-                  <div className="mch-list-row__main">
-                    <span className="mch-list-row__title">{name}</span>
-                    <span className="mch-list-row__sub">{pkg.url}</span>
+              {gitPackages.map(([name, pkg]) => {
+                const gitUpd = packageUpdates?.gitPackages?.[name];
+                const gitInstalled = Boolean(gitUpd?.installed);
+                const gitHasUpdate = Boolean(gitInstalled && gitUpd?.updateAvailable);
+                return (
+                  <div key={name} className="mch-list-row">
+                    <div className="mch-list-row__main">
+                      <div className="mc-row">
+                        <span className="mch-list-row__title">{name}</span>
+                        {gitInstalled && (
+                          <StatusBadge tone="positive">
+                            {gitUpd?.installedVersion || t("common.installed")}
+                          </StatusBadge>
+                        )}
+                        {gitHasUpdate && gitUpd?.latestVersion && (
+                          <StatusBadge tone="attention">
+                            {t("packages.updateTo", { version: gitUpd.latestVersion })}
+                          </StatusBadge>
+                        )}
+                        {gitInstalled && !gitHasUpdate && gitUpd?.latestVersion && !gitUpd.error && (
+                          <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                        )}
+                      </div>
+                      <span className="mch-list-row__sub">{pkg.url}</span>
+                    </div>
+                    <Button
+                      kind={gitHasUpdate ? "accent" : "ghost"}
+                      onClick={() => onInstallGit(name)}
+                      disabled={busy || (gitInstalled && (checkingPackageUpdates || !gitHasUpdate))}
+                    >
+                      {gitInstalled ? t("common.update") : t("packages.installFromGit")}
+                    </Button>
                   </div>
-                  <Button onClick={() => onInstallGit(name)} disabled={busy}>
-                    {t("packages.installFromGit")}
-                  </Button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>

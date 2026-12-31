@@ -1,5 +1,5 @@
-//! Package management: git builds (DXVK, vkd3d-proton, mf-install) and
-//! release archives (DXVK binaries, GE-Proton, GE-Wine, Luxtorpeda).
+//! Package management: git builds (DXVK, vkd3d-proton) and
+//! release archives (DXVK binaries, vkd3d-proton binaries, Luxtorpeda).
 
 use crate::http;
 use crate::legendary;
@@ -18,11 +18,19 @@ pub const WINETRICKS_LATEST_API: &str =
 pub const WINETRICKS_RAW_BASE: &str =
     "https://raw.githubusercontent.com/Winetricks/winetricks";
 
+/// Legacy git packages that are no longer needed on modern Wine/Proton/UMU
+/// (Media Foundation works out of the box and upstream repos are archived).
+pub const OBSOLETE_GIT_PACKAGES: [&str; 2] = ["MF", "MF-Cab"];
+
+/// Legacy release packages discontinued upstream in favor of UMU + Proton.
+pub const OBSOLETE_RELEASE_PACKAGES: [&str; 1] = ["GE-Wine"];
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LuxtorpedaStatus {
     pub installed: bool,
     pub path: Option<String>,
+    pub version: Option<String>,
     pub compatibility_dir: String,
 }
 
@@ -259,12 +267,67 @@ fn ensure_ok(out: Output, what: &str) -> Result<()> {
     }
 }
 
-fn package_dir_name(url: &str) -> String {
+pub fn package_dir_name(url: &str) -> String {
     url.rsplit('/')
         .next()
         .unwrap_or(url)
         .trim_end_matches(".git")
         .to_string()
+}
+
+/// Extracts the release tag from a standard GitHub release download URL:
+/// `.../releases/download/<tag>/<asset>`.
+pub fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let marker = "/releases/download/";
+    let idx = url.find(marker)?;
+    let rest = &url[idx + marker.len()..];
+    let tag = rest.split('/').next()?.trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+pub fn read_version_marker(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join(".mooncellarhub-version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Resolves where a release package is installed on disk (whether or not it currently exists).
+pub fn resolve_release_install_path(
+    paths: &HubPaths,
+    name: &str,
+    package: &ReleasePackage,
+) -> Option<PathBuf> {
+    if !package.flags.iter().any(|flag| flag == "install") {
+        return Some(paths.releases().join(&package.git_name));
+    }
+    let relative = package
+        .path
+        .clone()
+        .unwrap_or_else(|| "name".to_string())
+        .replace("name", name);
+    if let Some(folders) = &package.folders {
+        for folder in folders {
+            let expanded = folder
+                .replace("hlu_packspath", &paths.packages().to_string_lossy())
+                .replace("home_dir", &paths.home().to_string_lossy());
+            let expanded_path = PathBuf::from(&expanded);
+            if expanded_path.exists() {
+                return Some(expanded_path.join(&relative));
+            }
+        }
+    }
+    if relative.starts_with("compatibilitytools.d/") {
+        let tool_name = relative
+            .strip_prefix("compatibilitytools.d/")
+            .unwrap_or(name);
+        return Some(paths.primary_compatibility_dir().join(tool_name));
+    }
+    None
 }
 
 /// Clones (or pulls) a git package and runs its build command.
@@ -283,16 +346,25 @@ pub fn install_git(
         if !reset.ok() {
             bail!("git reset failed: {}", reset.error_line());
         }
-        let _ = shell::run(&format!(
-            "cd \"{}\" && git submodule--helper update --recursive",
-            dir_str
-        ));
         let pull = shell::run(&format!(
             "cd \"{}\" && git pull \"{}\"",
             dir_str, package.url
         ));
         if !pull.ok() {
             bail!("git pull failed: {}", pull.error_line());
+        }
+        let has_submodules = package
+            .url_args
+            .as_deref()
+            .map(|args| args.contains("recursive"))
+            .unwrap_or(false)
+            || dir.join(".gitmodules").is_file();
+        if has_submodules {
+            let sub = run_step(
+                &format!("cd \"{}\" && git submodule update --init --recursive", dir_str),
+                reporter,
+            )?;
+            ensure_ok(sub, "git submodule update")?;
         }
     } else {
         let recursive = package
@@ -368,9 +440,16 @@ pub fn install_release(
     ensure_ok(out, "tar extract")?;
     fs::remove_file(&archive).ok();
 
+    let installed_version = extract_tag_from_release_url(&asset.url)
+        .unwrap_or_else(|| package_name.clone());
+
     if package.flags.iter().any(|flag| flag == "install") {
-        install_release_folders(paths, name, package, &package_path)
+        let target = install_release_folders(paths, name, package, &package_path)
             .with_context(|| format!("installing {}", name))?;
+        let _ = fs::write(
+            target.join(".mooncellarhub-version"),
+            format!("{installed_version}\n"),
+        );
     } else {
         let target = releases.join(&package.git_name);
         if target.exists() {
@@ -383,6 +462,10 @@ pub fn install_release(
                 target.display()
             )
         })?;
+        let _ = fs::write(
+            target.join(".mooncellarhub-version"),
+            format!("{installed_version}\n"),
+        );
     }
     reporter.progress(1.0, &format!("{} installed", name));
     Ok(())
@@ -393,7 +476,7 @@ fn install_release_folders(
     name: &str,
     package: &ReleasePackage,
     package_path: &Path,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let Some(folders) = &package.folders else {
         bail!("package has no install folders");
     };
@@ -429,7 +512,7 @@ fn install_release_folders(
     copy_dir(package_path, &target)?;
     patch_compatibility_tool(&target, name)?;
     fs::remove_dir_all(package_path).ok();
-    Ok(())
+    Ok(target)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<()> {
@@ -500,9 +583,11 @@ pub fn luxtorpeda_status(paths: &HubPaths) -> LuxtorpedaStatus {
             let name = entry.file_name().to_string_lossy().to_lowercase();
             let path = entry.path();
             if name.contains("luxtorpeda") && path.is_dir() && path.join("compatibilitytool.vdf").is_file() {
+                let version = read_version_marker(&path);
                 return LuxtorpedaStatus {
                     installed: true,
                     path: Some(path.to_string_lossy().into_owned()),
+                    version,
                     compatibility_dir,
                 };
             }
@@ -511,6 +596,7 @@ pub fn luxtorpeda_status(paths: &HubPaths) -> LuxtorpedaStatus {
     LuxtorpedaStatus {
         installed: false,
         path: None,
+        version: None,
         compatibility_dir,
     }
 }
@@ -542,12 +628,6 @@ pub fn install_named_git(
         .get(name)
         .with_context(|| format!("unknown git package: {}", name))?;
     install_git(paths, name, package, reporter)
-}
-
-/// GE-Wine installs into `Packages/GE-Wine`, so the runner list needs the
-/// path after the release has been unpacked.
-pub fn ge_wine_runner(paths: &HubPaths) -> PathBuf {
-    paths.packages().join("GE-Wine/bin/wine")
 }
 
 /// Destination of an installed release folder (used by the UI to explain

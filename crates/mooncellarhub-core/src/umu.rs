@@ -87,6 +87,8 @@ pub enum ProtonSource {
 }
 
 impl ProtonSource {
+    pub const ALL: [Self; 4] = [Self::Ge, Self::CachyOs, Self::Dw, Self::Wineland];
+
     pub fn parse(id: &str) -> Option<Self> {
         match id.trim().to_lowercase().as_str() {
             "ge" | "proton-ge" | "ge-proton" => Some(Self::Ge),
@@ -685,6 +687,10 @@ pub fn install_proton_release(
 
     if as_latest_channel {
         rewrite_compatibilitytool_vdf(&staging, &target_name)?;
+        let _ = fs::write(
+            staging.join(".mooncellarhub-version"),
+            format!("{}\n", release.tag.trim()),
+        );
     }
 
     if target_dir.exists() {

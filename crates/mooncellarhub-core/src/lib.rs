@@ -16,6 +16,7 @@ pub mod legendary;
 pub mod lutris_import;
 pub mod model;
 pub mod mooncellar;
+pub mod package_updates;
 pub mod packages;
 pub mod paths;
 pub mod retroarch;

@@ -232,7 +232,34 @@ export interface WinetricksInstallResult {
 export interface LuxtorpedaStatus {
   installed: boolean;
   path: string | null;
+  version?: string | null;
   compatibilityDir: string;
+}
+
+export interface UpdateItemStatus {
+  id: string;
+  installed: boolean;
+  installedVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  error: string | null;
+}
+
+export interface PackageUpdatesReport {
+  checkedAt: number;
+  umuRun: UpdateItemStatus;
+  umuComponents: UpdateItemStatus;
+  proton: Record<string, UpdateItemStatus>;
+  luxtorpeda: UpdateItemStatus;
+  legendary: UpdateItemStatus;
+  winetricks: UpdateItemStatus;
+  releasePackages: Record<string, UpdateItemStatus>;
+  gitPackages: Record<string, UpdateItemStatus>;
+  umuUpdatesCount: number;
+  protonUpdatesCount: number;
+  toolsUpdatesCount: number;
+  catalogUpdatesCount: number;
+  totalUpdatesCount: number;
 }
 
 export interface FaugusSource {
