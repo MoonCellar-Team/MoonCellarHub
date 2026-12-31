@@ -1141,6 +1141,14 @@ export function LaunchersPage({
                           )}
                           <div className="mch-banner-card__scrim" />
                           <div className="mch-banner-card__top">
+                            {running && (
+                              <StatusBadge tone={running.stopping ? "attention" : "positive"}>
+                                <span
+                                  className={`mch-banner-live-dot${running.stopping ? " mch-banner-live-dot--stopping" : ""}`}
+                                />
+                                {running.stopping ? t("launchers.stopping") : t("launchers.running")}
+                              </StatusBadge>
+                            )}
                             <button
                               type="button"
                               data-mc-focusable=""
@@ -1165,26 +1173,23 @@ export function LaunchersPage({
                                 {launcher.name}
                               </span>
                               <div className="mch-launcher-meta">
-                                {running && (
-                                  <StatusBadge tone={running.stopping ? "attention" : "positive"}>
-                                    {running.stopping ? t("launchers.stopping") : t("launchers.running")}
-                                  </StatusBadge>
-                                )}
                                 <StatusBadge tone="accent">{launcher.info.type}</StatusBadge>
                                 {launcher.info.category && <StatusBadge>{launcher.info.category}</StatusBadge>}
-                                <span
-                                  className={`mch-playtime${running ? " mch-playtime--active" : ""}`}
-                                  title={t("launchers.playtimeTitle")}
-                                >
-                                  <Icon name="clock" size={12} />
-                                  {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
-                                </span>
                               </div>
                             </div>
                           </div>
                         </div>
-                        <div className="mch-banner-card__footer mch-card-actions">
-                          {renderCardDockActions(launcher, running)}
+                        <div className="mch-banner-card__footer">
+                          <div className="mch-banner-card__actions mch-card-actions">
+                            {renderCardDockActions(launcher, running)}
+                          </div>
+                          <span
+                            className={`mch-playtime mch-banner-card__playtime${running ? " mch-playtime--active" : ""}`}
+                            title={t("launchers.playtimeTitle")}
+                          >
+                            <Icon name="clock" size={12} />
+                            {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                          </span>
                         </div>
                       </div>
                     );
