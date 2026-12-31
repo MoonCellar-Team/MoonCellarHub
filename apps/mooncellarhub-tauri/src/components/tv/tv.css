@@ -432,6 +432,11 @@ html[data-mch-ui-mode="tv"] #root {
   color: var(--color-contrast-reverse);
 }
 
+.mch-tv-cta--play .mc-gp-glyph--a {
+  background: var(--color-bg-primary);
+  color: var(--color-positive);
+}
+
 .mch-tv-cta--accent {
   background: var(--color-accent);
   color: var(--color-text-primary);
@@ -440,6 +445,11 @@ html[data-mch-ui-mode="tv"] #root {
 .mch-tv-cta--stop {
   background: var(--color-negative);
   color: var(--color-text-primary);
+}
+
+.mch-tv-cta--stop .mc-gp-glyph--b {
+  background: var(--color-bg-primary);
+  color: var(--color-negative);
 }
 
 .mch-tv-cta--secondary {
