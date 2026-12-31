@@ -134,6 +134,7 @@ fn settings_card(app: &mut App, ui: &mut Ui) {
             launcher_type: Some("steam"),
             runner_type: None,
             gpu: &app.system.gpu,
+            ..Default::default()
         };
         let mut enabled_any = false;
         for group in app.steam.groups.iter_mut() {

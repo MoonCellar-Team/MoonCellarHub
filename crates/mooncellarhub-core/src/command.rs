@@ -22,7 +22,8 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     let mut gamescope: Option<String> = None;
     let mut strangle: Option<String> = None;
     let effective_umu_runner = resolve_with_default(&info.runner, app_cfg.default_executable_for("umu"));
-    let is_wineland = info.kind == "umu"
+    let is_wineland = (info.kind == "umu"
+        || (info.kind == "legendary" && info.runner_type.as_deref() == Some("umu")))
         && effective_umu_runner.to_lowercase().contains("wineland");
 
     for setting in &launcher.settings {
@@ -49,7 +50,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
         }
     }
     let mut pre: Vec<String> = Vec::with_capacity(pre_env.len() + pre_wrappers.len() + 2);
-    pre.extend(pre_env);
+    pre.extend(pre_env.iter().cloned());
     pre.extend(pre_wrappers);
     if let Some(value) = strangle {
         pre.push(value);
@@ -297,7 +298,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let rom = opt(&info.rom);
             let exec =
                 resolve_with_default(&info.executable, app_cfg.default_executable_for("retroarch"));
-            let bin = format_emulator_bin(&exec, "retroarch", &[&rom, &core]);
+            let bin = format_emulator_bin(&exec, "retroarch", &[&rom, &core], &pre_env);
             complete.push(format!(
                 "{} --verbose -L \"{}\" \"{}\"",
                 bin, core, rom
@@ -310,9 +311,10 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let rom = opt(&info.rom);
             let exec =
                 resolve_with_default(&info.executable, app_cfg.default_executable_for("pcsx2"));
-            let bin = format_emulator_bin(&exec, "pcsx2-qt", &[&rom]);
-            complete.push(format!("{} -batch -fullscreen -- \"{}\"", bin, rom));
+            let bin = format_emulator_bin(&exec, "pcsx2-qt", &[&rom], &pre_env);
+            complete.push(format!("{} -batch -fullscreen", bin));
             complete.extend(post.clone());
+            complete.push(format!("-- \"{}\"", rom));
             complete.push(debug);
         }
         "dolphin" => {
@@ -320,7 +322,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let rom = opt(&info.rom);
             let exec =
                 resolve_with_default(&info.executable, app_cfg.default_executable_for("dolphin"));
-            let bin = format_emulator_bin(&exec, "dolphin-emu", &[&rom]);
+            let bin = format_emulator_bin(&exec, "dolphin-emu", &[&rom], &pre_env);
             complete.push(format!("{} -b -e \"{}\"", bin, rom));
             complete.extend(post.clone());
             complete.push(debug);
@@ -330,7 +332,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let rom = opt(&info.rom);
             let exec =
                 resolve_with_default(&info.executable, app_cfg.default_executable_for("eden"));
-            let bin = format_emulator_bin(&exec, "eden", &[&rom]);
+            let bin = format_emulator_bin(&exec, "eden", &[&rom], &pre_env);
             complete.push(format!("{} -f -g \"{}\"", bin, rom));
             complete.extend(post.clone());
             complete.push(debug);
@@ -340,7 +342,7 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             let rom = opt(&info.rom);
             let exec =
                 resolve_with_default(&info.executable, app_cfg.default_executable_for("rpcs3"));
-            let bin = format_emulator_bin(&exec, "rpcs3", &[&rom]);
+            let bin = format_emulator_bin(&exec, "rpcs3", &[&rom], &pre_env);
             complete.push(format!("{} --no-gui \"{}\"", bin, rom));
             complete.extend(post.clone());
             complete.push(debug);
@@ -360,13 +362,18 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
     complete.join(" ")
 }
 
-fn format_emulator_bin(raw: &str, fallback: &str, extra_paths: &[&str]) -> String {
+fn format_emulator_bin(
+    raw: &str,
+    fallback: &str,
+    extra_paths: &[&str],
+    pre_env: &[String],
+) -> String {
     let trimmed = raw.trim();
     let effective = if trimmed.is_empty() { fallback } else { trimmed };
     let normalized = normalize_flatpak_export(effective);
     let effective = normalized.as_deref().unwrap_or(effective);
     if effective.starts_with("flatpak ") {
-        inject_flatpak_filesystems(effective, extra_paths)
+        inject_flatpak_flags(effective, extra_paths, pre_env)
     } else {
         format!("\"{}\"", effective)
     }
@@ -412,7 +419,7 @@ fn is_forbidden_flatpak_fs_dir(path: &Path) -> bool {
     PREFIXES.iter().any(|p| s.starts_with(p))
 }
 
-fn inject_flatpak_filesystems(flatpak_cmd: &str, extra_paths: &[&str]) -> String {
+fn inject_flatpak_flags(flatpak_cmd: &str, extra_paths: &[&str], pre_env: &[String]) -> String {
     let Some(rest) = flatpak_cmd.strip_prefix("flatpak run ") else {
         return flatpak_cmd.to_string();
     };
@@ -437,16 +444,23 @@ fn inject_flatpak_filesystems(flatpak_cmd: &str, extra_paths: &[&str]) -> String
             push_dir(parent.to_path_buf());
         }
     }
-    if dirs.is_empty() {
-        return flatpak_cmd.to_string();
-    }
-    let flags: Vec<String> = dirs
+    let mut flags: Vec<String> = dirs
         .into_iter()
         .map(|d| {
             let escaped = d.to_string_lossy().replace('"', "\\\"");
             format!("--filesystem=\"{}\"", escaped)
         })
         .collect();
+    for entry in pre_env {
+        for tok in split_shell_tokens(entry) {
+            if is_env_assignment_token(&tok) {
+                flags.push(format!("--env={}", tok));
+            }
+        }
+    }
+    if flags.is_empty() {
+        return flatpak_cmd.to_string();
+    }
     format!("flatpak run {} {}", flags.join(" "), rest)
 }
 
@@ -496,6 +510,47 @@ fn is_env_assignment_token(tok: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn split_shell_tokens(raw: &str) -> Vec<String> {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut tokens = Vec::new();
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+        let tok_start = i;
+        let mut quote: Option<u8> = None;
+        while i < len {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == b'\\' && q == b'"' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+            } else if b == b'\'' || b == b'"' {
+                quote = Some(b);
+                i += 1;
+            } else if b == b'\\' && i + 1 < len {
+                i += 2;
+            } else if b.is_ascii_whitespace() {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        tokens.push(raw[tok_start..i].to_string());
+    }
+    tokens
 }
 
 /// Splits a shell prefix fragment into leading `KEY=VALUE` environment assignments
@@ -990,5 +1045,90 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pcsx2_places_add_arguments_before_double_dash_rom() {
+        let mut info = LauncherInfo::new("pcsx2");
+        info.executable = Some("/usr/bin/pcsx2-qt".into());
+        info.rom = Some("/roms/ps2/Shadow.iso".into());
+        let l = Launcher {
+            name: "Shadow".into(),
+            info,
+            settings: vec![LauncherSetting {
+                name: "Add arguments".into(),
+                value: "-slowboot -nogui".into(),
+            }],
+        };
+        let cmd = build(&l, &paths());
+        assert_eq!(
+            cmd,
+            "\"/usr/bin/pcsx2-qt\" -batch -fullscreen -slowboot -nogui -- \"/roms/ps2/Shadow.iso\" &> /dev/null"
+        );
+    }
+
+    #[test]
+    fn flatpak_emulator_forwards_pre_env_via_env_flags() {
+        let mut info = LauncherInfo::new("pcsx2");
+        info.executable = Some("flatpak run net.pcsx2.PCSX2".into());
+        info.rom = Some("/nonexistent/roms/Game.iso".into());
+        let l = Launcher {
+            name: "PS2 Flatpak".into(),
+            info,
+            settings: vec![
+                LauncherSetting {
+                    name: "Set Qt platform".into(),
+                    value: "QT_QPA_PLATFORM=wayland".into(),
+                },
+                LauncherSetting {
+                    name: "Disable VSync".into(),
+                    value: "vblank_mode=0 __GL_SYNC_TO_VBLANK=0".into(),
+                },
+            ],
+        };
+        let cmd = build(&l, &paths());
+        assert!(
+            cmd.contains("flatpak run --env=QT_QPA_PLATFORM=wayland --env=vblank_mode=0 --env=__GL_SYNC_TO_VBLANK=0 net.pcsx2.PCSX2"),
+            "expected forwarded --env flags in: {cmd}"
+        );
+    }
+
+    #[test]
+    fn legendary_supports_pre_launch_and_post_launch() {
+        let mut info = LauncherInfo::new("legendary");
+        info.id = Some("EpicApp".into());
+        info.runner_type = Some("wine".into());
+        info.runner = Some("/usr/bin/wine".into());
+        info.pre_launch = Some("echo before".into());
+        info.post_launch = Some("echo after".into());
+        let l = Launcher {
+            name: "Epic Game".into(),
+            info,
+            settings: vec![],
+        };
+        let cmd = build(&l, &paths());
+        assert!(cmd.starts_with("echo before; "), "missing pre_launch: {cmd}");
+        assert!(cmd.ends_with("; echo after"), "missing post_launch: {cmd}");
+    }
+
+    #[test]
+    fn legendary_umu_wineland_skips_enable_wayland() {
+        let mut info = LauncherInfo::new("legendary");
+        info.id = Some("EpicApp".into());
+        info.runner_type = Some("umu".into());
+        info.runner = Some("/opt/compat/Wineland-10".into());
+        let l = Launcher {
+            name: "Epic Wineland".into(),
+            info,
+            settings: vec![LauncherSetting {
+                name: "Enable Wayland".into(),
+                value: "PROTON_ENABLE_WAYLAND=1".into(),
+            }],
+        };
+        let cmd = build(&l, &paths());
+        assert!(
+            !cmd.contains("PROTON_ENABLE_WAYLAND=1"),
+            "Wineland should skip Enable Wayland: {cmd}"
+        );
     }
 }

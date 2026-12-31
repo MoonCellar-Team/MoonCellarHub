@@ -609,6 +609,8 @@ fn settings_card(editor: &mut Editor, ui: &mut Ui, gpu: &str) {
         let ctx = settings::AvailabilityCtx {
             launcher_type: Some(ctx_like.0.as_str()),
             runner_type: Some(runner_type.as_str()),
+            runtime: editor.launcher.info.runtime.as_deref(),
+            runner: editor.launcher.info.runner.as_deref(),
             gpu: &ctx_like.2,
         };
         let launcher_name = editor.launcher.name.clone();

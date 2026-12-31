@@ -45,7 +45,10 @@ pub struct Tools {
     pub steam: bool,
     pub gamemoderun: bool,
     pub mangohud: bool,
+    pub vkbasalt: bool,
     pub strangle: bool,
+    pub gamescope: bool,
+    pub obs_gamecapture: bool,
     pub winetricks: bool,
     pub legendary: bool,
     pub retroarch: bool,
@@ -360,10 +363,22 @@ pub fn scan_tools() -> Tools {
         steam: Path::new("/usr/bin/steam").exists()
             || Path::new("/usr/games/steam").exists()
             || shell::which("steam").is_some(),
-        gamemoderun: Path::new("/usr/bin/gamemoderun").exists(),
+        gamemoderun: Path::new("/usr/bin/gamemoderun").exists()
+            || shell::which("gamemoderun").is_some(),
         mangohud: shell::which("mangohud").is_some(),
+        vkbasalt: [
+            "/usr/lib/libvkbasalt.so",
+            "/usr/lib64/libvkbasalt.so",
+            "/usr/lib/x86_64-linux-gnu/libvkbasalt.so",
+            "/opt/vkBasalt/lib/libvkbasalt.so",
+        ]
+        .iter()
+        .any(|p| Path::new(p).exists()),
         strangle: Path::new("/usr/local/bin/strangle").exists()
-            || Path::new("/usr/bin/strangle").exists(),
+            || Path::new("/usr/bin/strangle").exists()
+            || shell::which("strangle").is_some(),
+        gamescope: shell::which("gamescope").is_some(),
+        obs_gamecapture: shell::which("obs-gamecapture").is_some(),
         winetricks: shell::which("winetricks").is_some(),
         legendary: shell::which("legendary").is_some(),
         retroarch: shell::which("retroarch").is_some(),
