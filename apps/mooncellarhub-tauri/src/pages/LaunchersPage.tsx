@@ -1,7 +1,22 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
-import { ImportModal } from "../components/ImportModal";
-import { SteamBulkExportModal } from "../components/SteamBulkExportModal";
-import { SteamExportModal } from "../components/SteamExportModal";
+import {
+  type CSSProperties,
+  Suspense,
+  lazy,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+const ImportModal = lazy(() =>
+  import("../components/ImportModal").then((m) => ({ default: m.ImportModal })),
+);
+const SteamBulkExportModal = lazy(() =>
+  import("../components/SteamBulkExportModal").then((m) => ({ default: m.SteamBulkExportModal })),
+);
+const SteamExportModal = lazy(() =>
+  import("../components/SteamExportModal").then((m) => ({ default: m.SteamExportModal })),
+);
 import { type MessageKey, useI18n } from "../lib/i18n";
 import { artworkSrc, invokeOrFallback } from "../lib/tauri";
 import {
@@ -82,6 +97,32 @@ function formatPlaytime(
   }
   return t("launchers.playtimeMinutes", { minutes: 0 });
 }
+
+const LivePlaytime = memo(function LivePlaytime({
+  running,
+  staticSeconds,
+}: {
+  running?: RunningLauncher;
+  staticSeconds: number;
+}) {
+  const { t } = useI18n();
+  const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    if (!running) return;
+    setNowUnix(Math.floor(Date.now() / 1000));
+    const timer = window.setInterval(() => {
+      setNowUnix(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  const totalSeconds = running
+    ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+    : staticSeconds;
+
+  return <>{formatPlaytime(totalSeconds, Boolean(running), t)}</>;
+});
 
 const ZOOM_STORAGE_KEY = "mooncellarhub.launchers.zoom";
 const ZOOM_MIN = 65;
@@ -218,6 +259,7 @@ export function LaunchersPage({
   launcherArtwork,
   launcherExports,
   artworkRev,
+  artworkRevs,
   launcherPlaytime,
   runningLaunchers,
   steamAccounts,
@@ -250,6 +292,7 @@ export function LaunchersPage({
   launcherArtwork: Record<string, LauncherArtwork>;
   launcherExports: Record<string, LauncherExportStatus>;
   artworkRev: number;
+  artworkRevs?: Record<string, number>;
   launcherPlaytime: Record<string, number>;
   runningLaunchers: RunningLauncher[];
   steamAccounts: SteamAccount[];
@@ -300,8 +343,9 @@ export function LaunchersPage({
   const [openInfoName, setOpenInfoName] = useState<string | null>(null);
   const [openExportName, setOpenExportName] = useState<string | null>(null);
   const [openMoreName, setOpenMoreName] = useState<string | null>(null);
-  const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
   const toolbarRef = useRef<HTMLDivElement>(null);
+
+  const revFor = (name: string) => artworkRev + (artworkRevs?.[name] ?? 0);
 
   const changeViewMode = (idx: number) => {
     const next = VIEW_MODES[idx] ?? "list";
@@ -358,15 +402,6 @@ export function LaunchersPage({
     }
     return map;
   }, [runningLaunchers]);
-
-  useEffect(() => {
-    if (runningLaunchers.length === 0) return;
-    setNowUnix(Math.floor(Date.now() / 1000));
-    const timer = window.setInterval(() => {
-      setNowUnix(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [runningLaunchers.length]);
 
   const faugusCount = useMemo(
     () => faugusSources.reduce((acc, s) => acc + s.gamesCount, 0),
@@ -485,7 +520,8 @@ export function LaunchersPage({
     const slug = launcher.info.mooncellarSlug?.trim();
     if (!slug) return;
     const totalSeconds = running
-      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
+      ? running.basePlaytimeSeconds +
+        Math.max(0, Math.floor(Date.now() / 1000) - running.startedAtUnix)
       : (launcherPlaytime[launcher.name] ?? 0);
     const url = buildMooncellarPlaythroughUrl(
       mooncellarWebUrl || "https://mooncellar.space",
@@ -1013,20 +1049,18 @@ export function LaunchersPage({
                 <div className="mch-poster-grid" style={posterGridStyle}>
                   {items.map((launcher) => {
                     const art = launcherArtwork[launcher.name];
-                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+                    const rev = revFor(launcher.name);
+                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, rev);
                     const posterSrc =
-                      artworkSrc(art?.poster, artworkRev) || artworkSrc(art?.banner, artworkRev);
+                      artworkSrc(art?.poster, rev) || artworkSrc(art?.banner, rev);
                     const running = runningByName.get(launcher.name);
                     const isFav = Boolean(launcher.info.favorite);
                     const favLabel = isFav
                       ? t("launchers.removeFavorite")
                       : t("launchers.addFavorite");
-                    const totalPlaytimeSeconds = running
-                      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                      : (launcherPlaytime[launcher.name] ?? 0);
+                    const staticPlaytimeSeconds = launcherPlaytime[launcher.name] ?? 0;
                     const popoverOpen =
                       openExportName === launcher.name || openMoreName === launcher.name;
-                    const playtimeLabel = formatPlaytime(totalPlaytimeSeconds, Boolean(running), t);
                     return (
                       <div
                         key={launcher.name}
@@ -1035,7 +1069,13 @@ export function LaunchersPage({
                         <div className="mch-poster-card__media">
                           <div className="mch-poster-card__art">
                             {posterSrc ? (
-                              <img src={posterSrc} alt="" draggable={false} />
+                              <img
+                                src={posterSrc}
+                                alt=""
+                                draggable={false}
+                                loading="lazy"
+                                decoding="async"
+                              />
                             ) : iconSrc ? (
                               <div className="mch-poster-card__fallback">
                                 <img
@@ -1043,6 +1083,8 @@ export function LaunchersPage({
                                   src={iconSrc}
                                   alt=""
                                   draggable={false}
+                                  loading="lazy"
+                                  decoding="async"
                                 />
                               </div>
                             ) : (
@@ -1086,7 +1128,7 @@ export function LaunchersPage({
                           </span>
                           <div
                             className="mch-poster-card__meta"
-                            title={`${launcher.info.type}${launcher.info.category ? ` · ${launcher.info.category}` : ""} · ${playtimeLabel}`}
+                            title={`${launcher.info.type}${launcher.info.category ? ` · ${launcher.info.category}` : ""}`}
                           >
                             <span>{launcher.info.type}</span>
                             {launcher.info.category && (
@@ -1097,7 +1139,7 @@ export function LaunchersPage({
                             )}
                             <span className="mch-meta-dot">·</span>
                             <span className={running ? "mch-playtime--active" : undefined}>
-                              {playtimeLabel}
+                              <LivePlaytime running={running} staticSeconds={staticPlaytimeSeconds} />
                             </span>
                           </div>
                         </div>
@@ -1113,19 +1155,18 @@ export function LaunchersPage({
                 <div className="mch-banner-grid" style={bannerGridStyle}>
                   {items.map((launcher) => {
                     const art = launcherArtwork[launcher.name];
-                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, artworkRev);
+                    const rev = revFor(launcher.name);
+                    const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, rev);
                     const bannerSrc =
-                      artworkSrc(art?.banner, artworkRev) ||
-                      artworkSrc(art?.hero, artworkRev) ||
-                      artworkSrc(art?.poster, artworkRev);
+                      artworkSrc(art?.banner, rev) ||
+                      artworkSrc(art?.hero, rev) ||
+                      artworkSrc(art?.poster, rev);
                     const running = runningByName.get(launcher.name);
                     const isFav = Boolean(launcher.info.favorite);
                     const favLabel = isFav
                       ? t("launchers.removeFavorite")
                       : t("launchers.addFavorite");
-                    const totalPlaytimeSeconds = running
-                      ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                      : (launcherPlaytime[launcher.name] ?? 0);
+                    const staticPlaytimeSeconds = launcherPlaytime[launcher.name] ?? 0;
                     const popoverOpen =
                       openExportName === launcher.name || openMoreName === launcher.name;
                     return (
@@ -1135,7 +1176,13 @@ export function LaunchersPage({
                       >
                         <div className="mch-banner-card__media">
                           {bannerSrc ? (
-                            <img src={bannerSrc} alt="" draggable={false} />
+                            <img
+                              src={bannerSrc}
+                              alt=""
+                              draggable={false}
+                              loading="lazy"
+                              decoding="async"
+                            />
                           ) : (
                             <div className="mch-banner-card__fallback" />
                           )}
@@ -1164,7 +1211,14 @@ export function LaunchersPage({
                           </div>
                           <div className="mch-banner-card__overlay">
                             {iconSrc ? (
-                              <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
+                              <img
+                                className="mch-icon-thumb"
+                                src={iconSrc}
+                                alt=""
+                                draggable={false}
+                                loading="lazy"
+                                decoding="async"
+                              />
                             ) : (
                               <div className="mch-icon-thumb">HUB</div>
                             )}
@@ -1188,7 +1242,7 @@ export function LaunchersPage({
                             title={t("launchers.playtimeTitle")}
                           >
                             <Icon name="clock" size={12} />
-                            {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                            <LivePlaytime running={running} staticSeconds={staticPlaytimeSeconds} />
                           </span>
                         </div>
                       </div>
@@ -1201,12 +1255,12 @@ export function LaunchersPage({
             return (
               <div className="mch-list">
                 {items.map((launcher) => {
-                  const iconSrc = launcherIcons[launcher.name];
+                  const art = launcherArtwork[launcher.name];
+                  const rev = revFor(launcher.name);
+                  const iconSrc = launcherIcons[launcher.name] || artworkSrc(art?.icon, rev);
                   const running = runningByName.get(launcher.name);
                   const isFav = Boolean(launcher.info.favorite);
-                  const totalPlaytimeSeconds = running
-                    ? running.basePlaytimeSeconds + Math.max(0, nowUnix - running.startedAtUnix)
-                    : (launcherPlaytime[launcher.name] ?? 0);
+                  const staticPlaytimeSeconds = launcherPlaytime[launcher.name] ?? 0;
                   const targetPath =
                     launcher.info.exec ||
                     launcher.info.rom ||
@@ -1221,7 +1275,14 @@ export function LaunchersPage({
                       className={`mch-list-row mch-list-row--launcher${isFav ? " mch-list-row--favorite" : ""}${running ? " mch-list-row--running" : ""}${popoverOpen ? " mch-list-row--popover-open" : ""}`}
                     >
                       {iconSrc ? (
-                        <img className="mch-icon-thumb" src={iconSrc} alt="" draggable={false} />
+                        <img
+                          className="mch-icon-thumb"
+                          src={iconSrc}
+                          alt=""
+                          draggable={false}
+                          loading="lazy"
+                          decoding="async"
+                        />
                       ) : (
                         <div className="mch-icon-thumb">HUB</div>
                       )}
@@ -1286,7 +1347,7 @@ export function LaunchersPage({
                             title={t("launchers.playtimeTitle")}
                           >
                             <Icon name="clock" size={12} />
-                            {formatPlaytime(totalPlaytimeSeconds, Boolean(running), t)}
+                            <LivePlaytime running={running} staticSeconds={staticPlaytimeSeconds} />
                           </span>
                         </div>
                       </div>
@@ -1399,42 +1460,54 @@ export function LaunchersPage({
         />
       </Modal>
 
-      <ImportModal
-        open={importOpen}
-        initialMode={importMode}
-        faugusSources={faugusSources}
-        lutrisSources={lutrisSources}
-        wlibSources={wlibSources}
-        legacyHlu={legacyHlu}
-        busy={busy}
-        onClose={() => setImportOpen(false)}
-        onImportFaugus={onImportFaugus}
-        onImportLutris={onImportLutris}
-        onImportWlib={onImportWlib}
-        onImportLegacy={onImportLegacy}
-        onNotify={onNotify}
-      />
+      {importOpen && (
+        <Suspense fallback={null}>
+          <ImportModal
+            open={importOpen}
+            initialMode={importMode}
+            faugusSources={faugusSources}
+            lutrisSources={lutrisSources}
+            wlibSources={wlibSources}
+            legacyHlu={legacyHlu}
+            busy={busy}
+            onClose={() => setImportOpen(false)}
+            onImportFaugus={onImportFaugus}
+            onImportLutris={onImportLutris}
+            onImportWlib={onImportWlib}
+            onImportLegacy={onImportLegacy}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
 
-      <SteamExportModal
-        open={Boolean(steamTarget)}
-        launcher={steamTarget}
-        artwork={steamTarget ? launcherArtwork[steamTarget.name] : undefined}
-        artworkRev={artworkRev}
-        steamAccounts={steamAccounts}
-        onClose={() => setSteamTarget(null)}
-        onArtworkUpdated={onArtworkUpdated}
-        onSteamChanged={onRefreshState}
-        onNotify={onNotify}
-      />
+      {steamTarget && (
+        <Suspense fallback={null}>
+          <SteamExportModal
+            open={Boolean(steamTarget)}
+            launcher={steamTarget}
+            artwork={launcherArtwork[steamTarget.name]}
+            artworkRev={revFor(steamTarget.name)}
+            steamAccounts={steamAccounts}
+            onClose={() => setSteamTarget(null)}
+            onArtworkUpdated={onArtworkUpdated}
+            onSteamChanged={onRefreshState}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
 
-      <SteamBulkExportModal
-        open={steamBulkOpen}
-        launchers={launchers}
-        steamAccounts={steamAccounts}
-        onClose={() => setSteamBulkOpen(false)}
-        onDone={onRefreshState}
-        onNotify={onNotify}
-      />
+      {steamBulkOpen && (
+        <Suspense fallback={null}>
+          <SteamBulkExportModal
+            open={steamBulkOpen}
+            launchers={launchers}
+            steamAccounts={steamAccounts}
+            onClose={() => setSteamBulkOpen(false)}
+            onDone={onRefreshState}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

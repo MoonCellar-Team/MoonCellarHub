@@ -5,11 +5,8 @@ use mooncellarhub_core::{
     },
     store, HubPaths,
 };
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Mutex,
-};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalSize, Size, WebviewWindow, Window, WindowEvent};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
@@ -64,21 +61,57 @@ impl Inner {
 #[derive(Default)]
 pub struct WindowState {
     inner: Mutex<Inner>,
-    save_generation: AtomicU64,
     io_lock: Mutex<()>,
+    debouncer: OnceLock<Arc<(Mutex<Option<Instant>>, Condvar)>>,
 }
 
 impl WindowState {
     fn schedule_save(&self, app: &AppHandle) {
-        let gen = self.save_generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio_like_sleep(SAVE_DEBOUNCE).await;
-            let state = handle.state::<WindowState>();
-            if state.save_generation.load(Ordering::Acquire) == gen {
-                state.flush_to_paths(&HubPaths::detect());
-            }
+        let signal = self.debouncer.get_or_init(|| {
+            let pair = Arc::new((Mutex::new(None::<Instant>), Condvar::new()));
+            let bg = Arc::clone(&pair);
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                let (lock, cvar) = &*bg;
+                let mut guard = match lock.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+                loop {
+                    while guard.is_none() {
+                        guard = match cvar.wait(guard) {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                    }
+                    let deadline = guard.unwrap();
+                    let now = Instant::now();
+                    if deadline > now {
+                        let (g, _) = match cvar.wait_timeout(guard, deadline - now) {
+                            Ok(res) => res,
+                            Err(_) => return,
+                        };
+                        guard = g;
+                        continue;
+                    }
+                    *guard = None;
+                    drop(guard);
+                    handle
+                        .state::<WindowState>()
+                        .flush_to_paths(&HubPaths::detect());
+                    guard = match lock.lock() {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+            });
+            pair
         });
+        let (lock, cvar) = &**signal;
+        if let Ok(mut deadline) = lock.lock() {
+            *deadline = Some(Instant::now() + SAVE_DEBOUNCE);
+            cvar.notify_one();
+        }
     }
 
     fn flush_to_paths(&self, paths: &HubPaths) {
@@ -128,10 +161,6 @@ impl WindowState {
             guard.last_saved = Some(target);
         }
     }
-}
-
-async fn tokio_like_sleep(duration: Duration) {
-    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
 }
 
 fn physical_to_valid_logical(size: PhysicalSize<u32>, scale_factor: f64) -> Option<(u32, u32)> {
@@ -231,7 +260,12 @@ pub fn apply_pending_maximize(window: &WebviewWindow) {
 /// Synchronously persists any pending window size changes.
 pub fn flush(app: &AppHandle) {
     let state = app.state::<WindowState>();
-    state.save_generation.fetch_add(1, Ordering::AcqRel);
+    if let Some(signal) = state.debouncer.get() {
+        let (lock, _) = &**signal;
+        if let Ok(mut guard) = lock.lock() {
+            *guard = None;
+        }
+    }
     state.flush_to_paths(&HubPaths::detect());
 }
 

@@ -3,8 +3,41 @@
 use crate::model::*;
 use crate::paths::HubPaths;
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        ino: meta.ino(),
+    })
+}
+
+fn app_config_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, AppConfig)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, AppConfig)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn launchers_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, Vec<Launcher>)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, Vec<Launcher>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
     if !path.exists() {
@@ -28,6 +61,12 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Resul
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, body).with_context(|| format!("cannot write {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))?;
+    if let Ok(mut map) = app_config_cache().lock() {
+        map.remove(path);
+    }
+    if let Ok(mut map) = launchers_cache().lock() {
+        map.remove(path);
+    }
     Ok(())
 }
 
@@ -84,9 +123,27 @@ pub fn load_packages(paths: &HubPaths) -> Result<PackagesFile> {
 }
 
 pub fn load_launchers(paths: &HubPaths) -> Result<Vec<Launcher>> {
-    let mut launchers: Vec<Launcher> = read_json(&paths.launchers_file())?;
+    let file = paths.launchers_file();
+    let stamp = file_stamp(&file);
+    if let Some(ref st) = stamp {
+        if let Ok(map) = launchers_cache().lock() {
+            if let Some((cached_stamp, cached)) = map.get(&file) {
+                if cached_stamp == st {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+    }
+    let mut launchers: Vec<Launcher> = read_json(&file)?;
     launchers.retain(|l| !l.name.trim().is_empty());
     sort_launchers(&mut launchers);
+    if let Some(st) = stamp {
+        if let Ok(mut map) = launchers_cache().lock() {
+            map.insert(file, (st, launchers.clone()));
+        }
+    } else if let Ok(mut map) = launchers_cache().lock() {
+        map.remove(&file);
+    }
     Ok(launchers)
 }
 
@@ -95,7 +152,26 @@ pub fn save_launchers(paths: &HubPaths, value: &[Launcher]) -> Result<()> {
 }
 
 pub fn load_app_config(paths: &HubPaths) -> Result<AppConfig> {
-    read_json(&paths.app_config_file())
+    let file = paths.app_config_file();
+    let stamp = file_stamp(&file);
+    if let Some(ref st) = stamp {
+        if let Ok(map) = app_config_cache().lock() {
+            if let Some((cached_stamp, cached)) = map.get(&file) {
+                if cached_stamp == st {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+    }
+    let cfg: AppConfig = read_json(&file)?;
+    if let Some(st) = stamp {
+        if let Ok(mut map) = app_config_cache().lock() {
+            map.insert(file, (st, cfg.clone()));
+        }
+    } else if let Ok(mut map) = app_config_cache().lock() {
+        map.remove(&file);
+    }
+    Ok(cfg)
 }
 
 pub fn save_app_config(paths: &HubPaths, value: &AppConfig) -> Result<()> {
@@ -326,6 +402,49 @@ mod tests {
         save_prefixes(&paths, &emptied).unwrap();
         let reloaded = load_prefixes(&paths).unwrap();
         assert!(reloaded.umu.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_cache_tracks_creation_update_and_deletion() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-cache-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = HubPaths::with_root(&root);
+
+        assert!(load_launchers(&paths).unwrap().is_empty());
+
+        let first = vec![Launcher {
+            name: "Alpha".to_string(),
+            info: LauncherInfo::new("linux"),
+            settings: vec![],
+        }];
+        save_launchers(&paths, &first).unwrap();
+        let loaded1 = load_launchers(&paths).unwrap();
+        assert_eq!(loaded1.len(), 1);
+        assert_eq!(loaded1[0].name, "Alpha");
+
+        let second = vec![
+            Launcher {
+                name: "Alpha".to_string(),
+                info: LauncherInfo::new("linux"),
+                settings: vec![],
+            },
+            Launcher {
+                name: "Beta".to_string(),
+                info: LauncherInfo::new("proton"),
+                settings: vec![],
+            },
+        ];
+        save_launchers(&paths, &second).unwrap();
+        let loaded2 = load_launchers(&paths).unwrap();
+        assert_eq!(loaded2.len(), 2);
+
+        let _ = fs::remove_file(paths.launchers_file());
+        assert!(load_launchers(&paths).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

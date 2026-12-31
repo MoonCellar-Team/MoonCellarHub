@@ -316,16 +316,11 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
                 .collect(),
         };
 
-        let mut launcher_icons = HashMap::new();
+        let launcher_icons = HashMap::new();
         let mut launcher_artwork = HashMap::new();
         let mut launcher_exports = HashMap::new();
         let launchers_in_steam = steam_shortcuts::list_launchers_in_steam(&paths, &launchers);
         for launcher in &launchers {
-            if let Some(p) = launcher_ops::find_icon(&paths, &launcher.name) {
-                if let Some(url) = read_icon_data_url(&p) {
-                    launcher_icons.insert(launcher.name.clone(), url);
-                }
-            }
             let art = collect_launcher_artwork(&paths, &launcher.name);
             if art.icon.is_some()
                 || art.poster.is_some()
@@ -1158,37 +1153,39 @@ async fn retroarch_remove_core(core_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn copy_to_clipboard(text: String) -> Result<(), String> {
-    let candidates: &[(&str, &[&str])] = &[
-        ("wl-copy", &[]),
-        ("xclip", &["-selection", "clipboard"]),
-        ("xsel", &["--clipboard", "--input"]),
-    ];
-    for (bin, args) in candidates {
-        let mut cmd = std::process::Command::new(bin);
-        cmd
-            .args(*args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        shell::clean_host_command(&mut cmd);
-        if let Ok(mut child) = cmd.spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            if let Ok(status) = child.wait() {
-                if status.success() {
-                    return Ok(());
+async fn copy_to_clipboard(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let candidates: &[(&str, &[&str])] = &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ];
+        for (bin, args) in candidates {
+            let mut cmd = std::process::Command::new(bin);
+            cmd.args(*args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            shell::clean_host_command(&mut cmd);
+            if let Ok(mut child) = cmd.spawn() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                if let Ok(status) = child.wait() {
+                    if status.success() {
+                        return Ok(());
+                    }
                 }
             }
         }
-    }
-    Err(tr(
-        "No system clipboard tool found (wl-copy / xclip / xsel)",
-        "Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)",
-    )
-    .to_string())
+        Err(tr(
+            "No system clipboard tool found (wl-copy / xclip / xsel)",
+            "Не найден системный инструмент буфера обмена (wl-copy / xclip / xsel)",
+        )
+        .to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1200,14 +1197,18 @@ fn tray_status(state: tauri::State<'_, tray::TrayState>) -> TrayStatusDto {
 }
 
 #[tauri::command]
-fn set_close_to_tray(
+async fn set_close_to_tray(
     enabled: bool,
     state: tauri::State<'_, tray::TrayState>,
 ) -> Result<TrayStatusDto, String> {
-    let paths = paths_or_err()?;
-    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-    cfg.close_to_tray = enabled;
-    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+        cfg.close_to_tray = enabled;
+        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     state.set_close_to_tray(enabled);
     Ok(TrayStatusDto {
         available: state.is_available(),
@@ -1221,25 +1222,34 @@ fn get_language(state: tauri::State<'_, tray::TrayState>) -> String {
 }
 
 #[tauri::command]
-fn set_language(app: AppHandle, language: String) -> Result<String, String> {
-    let paths = paths_or_err()?;
+async fn set_language(app: AppHandle, language: String) -> Result<String, String> {
     let normalized = mooncellarhub_core::model::normalize_language(&language).to_string();
-    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-    cfg.language = normalized.clone();
-    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+    let norm_for_io = normalized.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+        cfg.language = norm_for_io;
+        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     tray::refresh_language(&app, &normalized);
     Ok(normalized)
 }
 
 #[tauri::command]
-fn save_default_launcher_executables(
+async fn save_default_launcher_executables(
     executables: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let paths = paths_or_err()?;
-    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-    cfg.set_default_launcher_executables(executables);
-    store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
-    Ok(cfg.default_launcher_executables)
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
+        cfg.set_default_launcher_executables(executables);
+        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+        Ok(cfg.default_launcher_executables)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1592,7 +1602,11 @@ async fn pick_path(
 pub fn run() {
     tauri::Builder::default()
         .register_uri_scheme_protocol("mchart", |_ctx, request| {
-            artwork_cmd::serve_artwork_protocol(request.uri().path())
+            let if_none_match = request
+                .headers()
+                .get("if-none-match")
+                .and_then(|v| v.to_str().ok());
+            artwork_cmd::serve_artwork_protocol(request.uri().path(), if_none_match)
         })
         .manage(process_manager::ProcessManager::default())
         .manage(download_manager::DownloadManager::default())

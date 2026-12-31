@@ -6,6 +6,7 @@ use crate::paths::HubPaths;
 use crate::shell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const STEAM_BLOCK_LIST: [&str; 4] = ["228980", "1391110", "1161040", "1826330"];
 const STEAM_PROTON_LIST: [&str; 4] = ["1580130", "1493710", "1887720", "1420170"];
@@ -324,38 +325,43 @@ pub fn scan_cores() -> Vec<RetroCore> {
     cores
 }
 
-/// Vendor string used by the `video` settings limitation, mirroring the
-/// original `lspci | grep VGA` check with a sysfs fallback.
+/// Vendor string used by the `video` settings limitation.
+/// Prefers fast in-process sysfs inspection, falls back to `lspci | grep VGA`,
+/// and caches the result for the lifetime of the process.
 pub fn gpu_info() -> String {
-    if let Some(out) = shell::run_ok("lspci | grep VGA") {
-        if !out.is_empty() {
-            return out;
-        }
-    }
-    let mut vendors = Vec::new();
-    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let vendor_path = entry.path().join("device/vendor");
-            let Ok(vendor) = std::fs::read_to_string(vendor_path) else {
-                continue;
-            };
-            let vendor = vendor.trim().to_lowercase();
-            let name = match vendor.as_str() {
-                "0x10de" => "NVIDIA",
-                "0x1002" => "AMD",
-                "0x8086" => "Intel",
-                _ => continue,
-            };
-            if !vendors.iter().any(|v| v == name) {
-                vendors.push(name.to_string());
+    static GPU_CACHE: OnceLock<String> = OnceLock::new();
+    GPU_CACHE
+        .get_or_init(|| {
+            let mut vendors = Vec::new();
+            if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+                for entry in entries.flatten() {
+                    let vendor_path = entry.path().join("device/vendor");
+                    let Ok(vendor) = std::fs::read_to_string(vendor_path) else {
+                        continue;
+                    };
+                    let vendor = vendor.trim().to_lowercase();
+                    let name = match vendor.as_str() {
+                        "0x10de" => "NVIDIA",
+                        "0x1002" => "AMD",
+                        "0x8086" => "Intel",
+                        _ => continue,
+                    };
+                    if !vendors.iter().any(|v| v == name) {
+                        vendors.push(name.to_string());
+                    }
+                }
             }
-        }
-    }
-    if vendors.is_empty() {
-        String::new()
-    } else {
-        format!("VGA compatible controller: {}", vendors.join(" / "))
-    }
+            if !vendors.is_empty() {
+                return format!("VGA compatible controller: {}", vendors.join(" / "));
+            }
+            if let Some(out) = shell::run_ok("lspci | grep VGA") {
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+            String::new()
+        })
+        .clone()
 }
 
 pub fn scan_tools() -> Tools {

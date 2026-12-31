@@ -236,7 +236,7 @@ export function SteamExportModal({
                   <div key={slot} className="mch-steam-slot">
                     <div className={`mch-steam-slot__thumb mch-steam-slot__thumb--${slot}`}>
                       {src ? (
-                        <img src={src} alt="" draggable={false} />
+                        <img src={src} alt="" draggable={false} loading="lazy" decoding="async" />
                       ) : (
                         <span>{t("steamExport.slotMissing")}</span>
                       )}

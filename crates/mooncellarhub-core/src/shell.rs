@@ -1,6 +1,9 @@
 //! Thin wrapper around `bash -c`, matching how the original script executed
 //! every command through the user's shell.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
@@ -218,9 +221,58 @@ fn spawn_streaming(cmd: &mut Command, on_line: &mut dyn FnMut(&str)) -> Output {
     }
 }
 
-/// `command -v <program>` — used to tell installed helper tools apart.
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// In-process equivalent of `command -v <program>`, skipping AppImage `$APPDIR` entries.
 pub fn which(program: &str) -> Option<String> {
-    run_ok(&format!("command -v {}", program)).filter(|s| !s.is_empty())
+    let program = program.trim();
+    if program.is_empty() {
+        return None;
+    }
+    if program.contains('/') {
+        let p = Path::new(program);
+        return is_executable_file(p).then(|| p.to_string_lossy().into_owned());
+    }
+    let path_var = std::env::var_os("PATH")?;
+    let appdir = std::env::var("APPDIR")
+        .ok()
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+    for dir in std::env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if let Some(ref appdir) = appdir {
+            let dir_str = dir.to_string_lossy();
+            if dir_str == appdir.as_str()
+                || dir_str
+                    .strip_prefix(appdir.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                continue;
+            }
+        }
+        let candidate = dir.join(program);
+        if is_executable_file(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -273,5 +325,12 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             "/opt/custom/lib||/usr/local/bin:/usr/bin:/bin|"
         );
+    }
+
+    #[test]
+    fn which_finds_sh_and_skips_missing() {
+        let found = which("sh");
+        assert!(found.is_some(), "expected sh to be found in PATH");
+        assert!(which("definitely-not-a-real-binary-xyz-987654").is_none());
     }
 }

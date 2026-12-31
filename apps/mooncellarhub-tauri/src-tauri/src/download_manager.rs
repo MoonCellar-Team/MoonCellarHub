@@ -20,9 +20,61 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
+
+const LOG_BATCH_INTERVAL: Duration = Duration::from_millis(120);
+const LOG_BATCH_MAX_LINES: usize = 64;
+
+/// Batches high-frequency subprocess log lines before emitting `mooncellarhub-log`
+/// so verbose installers cannot flood the WebKitGTK IPC bridge.
+fn emit_log(app: &AppHandle, line: String) {
+    static BATCHER: OnceLock<Arc<(Mutex<Vec<String>>, Condvar)>> = OnceLock::new();
+    let pair = BATCHER.get_or_init(|| {
+        let shared = Arc::new((Mutex::new(Vec::<String>::new()), Condvar::new()));
+        let bg = Arc::clone(&shared);
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let (lock, cvar) = &*bg;
+            let mut guard = match lock.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            loop {
+                while guard.is_empty() {
+                    guard = match cvar.wait(guard) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                }
+                let (g, _) = match cvar.wait_timeout(guard, LOG_BATCH_INTERVAL) {
+                    Ok(res) => res,
+                    Err(_) => return,
+                };
+                guard = g;
+                if guard.is_empty() {
+                    continue;
+                }
+                let batch = std::mem::take(&mut *guard);
+                drop(guard);
+                let _ = handle.emit("mooncellarhub-log", batch.join("\n"));
+                guard = match lock.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+            }
+        });
+        shared
+    });
+    let (lock, cvar) = &**pair;
+    if let Ok(mut buf) = lock.lock() {
+        buf.push(line);
+        if buf.len() == 1 || buf.len() >= LOG_BATCH_MAX_LINES {
+            cvar.notify_one();
+        }
+    }
+}
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -116,7 +168,7 @@ impl DownloadTaskReporter {
 
 impl Reporter for DownloadTaskReporter {
     fn log(&self, line: &str) {
-        let _ = self.app.emit("mooncellarhub-log", line.to_string());
+        emit_log(&self.app, line.to_string());
     }
 
     fn progress(&self, fraction: f32, label: &str) {
@@ -466,13 +518,22 @@ impl DownloadManager {
     }
 
     pub fn rescan_task(&self, app: &AppHandle, id: &str) -> Result<DownloadTask, String> {
+        let lookup = {
+            let list = self.tasks.lock().map_err(|_| "Download manager lock poisoned".to_string())?;
+            list.iter()
+                .find(|t| t.id == id)
+                .map(|t| (PathBuf::from(&t.install_dir), t.executable_hint.clone()))
+        };
+        let Some((install_dir, executable_hint)) = lookup else {
+            return Err("Download task not found".to_string());
+        };
+
+        let executables = sources::find_candidate_executables(&install_dir, executable_hint.as_deref());
+
         let mut updated: Option<DownloadTask> = None;
         if let Ok(mut list) = self.tasks.lock() {
             if let Some(t) = list.iter_mut().find(|t| t.id == id) {
-                t.executables = sources::find_candidate_executables(
-                    &PathBuf::from(&t.install_dir),
-                    t.executable_hint.as_deref(),
-                );
+                t.executables = executables;
                 updated = Some(t.clone());
             }
         }
@@ -858,7 +919,7 @@ fn run_legendary_download(
             if trimmed.is_empty() {
                 return;
             }
-            let _ = app_c.emit("mooncellarhub-log", trimmed.to_string());
+            emit_log(&app_c, trimmed.to_string());
             if trimmed.contains("ERROR:") || trimmed.contains("CRITICAL:") {
                 if let Ok(mut err) = last_error_c.lock() {
                     *err = trimmed.to_string();
@@ -1015,7 +1076,7 @@ fn run_aria2c_download(
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     last_err = trimmed.to_string();
-                    let _ = app_c.emit("mooncellarhub-log", trimmed.to_string());
+                    emit_log(&app_c, trimmed.to_string());
                 }
             });
             last_err
@@ -1059,7 +1120,7 @@ fn run_aria2c_download(
                 }
             } else {
                 last_line = trimmed.to_string();
-                let _ = app.emit("mooncellarhub-log", trimmed.to_string());
+                emit_log(app, trimmed.to_string());
             }
         });
     }
@@ -1194,7 +1255,7 @@ fn run_http_download(
                 }
             } else if trimmed.starts_with("curl:") {
                 last_error_line = trimmed.to_string();
-                let _ = app.emit("mooncellarhub-log", trimmed.to_string());
+                emit_log(app, trimmed.to_string());
             }
         });
     }

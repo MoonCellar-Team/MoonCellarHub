@@ -24,6 +24,7 @@ pub const EVENT_RUNNING_LAUNCHERS: &str = "mooncellarhub-running-launchers";
 pub const EVENT_PLAYTIME_UPDATED: &str = "mooncellarhub-playtime-updated";
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const POST_EXIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const PLAYTIME_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 const PRESENCE_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(45);
 const STOP_GRACE_PERIOD: Duration = Duration::from_secs(3);
@@ -345,8 +346,15 @@ fn monitor_process(
             }
         }
 
-        if child_exited && find_pids_for_run(pgid, &run_id).is_empty() {
-            break;
+        if child_exited {
+            #[cfg(unix)]
+            let pgrp_alive = pgid > 0 && unsafe { kill(-pgid, 0) == 0 };
+            #[cfg(not(unix))]
+            let pgrp_alive = false;
+
+            if !pgrp_alive && find_pids_for_run(pgid, &run_id).is_empty() {
+                break;
+            }
         }
 
         if last_flush.elapsed() >= PLAYTIME_FLUSH_INTERVAL {
@@ -363,7 +371,11 @@ fn monitor_process(
             });
         }
 
-        std::thread::sleep(POLL_INTERVAL);
+        std::thread::sleep(if child_exited {
+            POST_EXIT_POLL_INTERVAL
+        } else {
+            POLL_INTERVAL
+        });
     }
 
     // Finalize entry: remove from active map and persist remaining playtime.

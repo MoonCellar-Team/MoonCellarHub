@@ -8,6 +8,7 @@ import {
 import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
+import { useDownloads } from "../lib/liveStore";
 import { invokeOrFallback } from "../lib/tauri";
 import { useAdaptivePageSize } from "../lib/useAdaptivePageSize";
 import { Box, Button, Input, StatusBadge, SubTabs } from "../mooncellar-ui";
@@ -30,7 +31,7 @@ const MAX_PAGE_SIZE = 60;
 
 export function MoonCellarPage({
   config,
-  downloads,
+  downloads: downloadsProp,
   busy,
   onOpenSettings,
   onOpenDownloads,
@@ -40,7 +41,7 @@ export function MoonCellarPage({
   onNotify,
 }: {
   config: MoonCellarConfig;
-  downloads: DownloadTask[];
+  downloads?: DownloadTask[];
   busy: boolean;
   onOpenSettings: () => void;
   onOpenDownloads: () => void;
@@ -50,6 +51,8 @@ export function MoonCellarPage({
   onNotify: (title: string, text: string) => void;
 }) {
   const { t } = useI18n();
+  const liveDownloads = useDownloads();
+  const downloads = downloadsProp ?? liveDownloads;
   const [activeTab, setActiveTab] = useState<CatalogTab>("all");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -138,6 +141,11 @@ export function MoonCellarPage({
       (a.gameName || a.slug).localeCompare(b.gameName || b.slug),
     );
   }, [downloads, downloadedDirs]);
+
+  const installedKey = useMemo(
+    () => installedEntries.map((e) => `${e.slug}:${e.installDir}`).join("|"),
+    [installedEntries],
+  );
 
   const getDownloadedDir = useCallback(
     (game: MoonCellarGame): string | null => {
@@ -376,7 +384,7 @@ export function MoonCellarPage({
       void loadCategoryTab(activeTab, query);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridReady, activeTab, categoryGameIds, installedEntries]);
+  }, [gridReady, activeTab, categoryGameIds, installedKey]);
 
   useEffect(() => {
     if (!gridReady) return;

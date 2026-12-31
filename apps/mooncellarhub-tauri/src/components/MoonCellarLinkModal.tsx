@@ -134,6 +134,8 @@ export function MoonCellarLinkModal({
                       <img
                         src={game.cover}
                         alt=""
+                        loading="lazy"
+                        decoding="async"
                         style={{
                           width: 40,
                           height: 54,
@@ -210,6 +212,8 @@ export function MoonCellarLinkModal({
                   <img
                     src={resolved.cover}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     style={{
                       width: 48,
                       height: 64,
