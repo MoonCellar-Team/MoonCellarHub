@@ -43,6 +43,7 @@ pub struct PackageUpdatesReport {
     pub luxtorpeda: UpdateItemStatus,
     pub legendary: UpdateItemStatus,
     pub winetricks: UpdateItemStatus,
+    pub aria2c: UpdateItemStatus,
     pub release_packages: HashMap<String, UpdateItemStatus>,
     pub git_packages: HashMap<String, UpdateItemStatus>,
     pub umu_updates_count: usize,
@@ -72,6 +73,7 @@ enum RemoteTarget {
     Luxtorpeda(ReleasePackage),
     Legendary,
     Winetricks,
+    Aria2c,
     ReleasePkg(String, ReleasePackage),
     GitPkg(String, GitPackage),
 }
@@ -85,6 +87,7 @@ impl RemoteTarget {
             Self::Luxtorpeda(pkg) => format!("release:Luxtorpeda:{}/{}", pkg.author, pkg.git_name),
             Self::Legendary => "tool:legendary".to_string(),
             Self::Winetricks => "tool:winetricks".to_string(),
+            Self::Aria2c => "tool:aria2c".to_string(),
             Self::ReleasePkg(name, pkg) => {
                 format!("release:{name}:{}/{}", pkg.author, pkg.git_name)
             }
@@ -383,6 +386,15 @@ fn fetch_remote_version(target: &RemoteTarget) -> Result<(String, Option<String>
                 .context("missing tag_name in winetricks release")?;
             Ok((tag.to_string(), None))
         }
+        RemoteTarget::Aria2c => {
+            let json = http::get_json(packages::ARIA2_STATIC_LATEST_API, None)
+                .context("failed to query aria2c latest release")?;
+            let tag = json["tag_name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .context("missing tag_name in aria2c release")?;
+            Ok((tag.to_string(), None))
+        }
         RemoteTarget::ReleasePkg(_, pkg) => fetch_latest_github_release_for_package(pkg),
         RemoteTarget::GitPkg(_, pkg) => {
             let sha = git_remote_head(&pkg.url)?;
@@ -464,6 +476,7 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
     let lux_status = packages::luxtorpeda_status(paths);
     let leg_status = legendary::status(paths);
     let wt_status = packages::winetricks_status(paths);
+    let aria2c_status = packages::aria2c_status(paths);
     let lux_pkg = packages::luxtorpeda_package(&pkgs);
 
     // Collect local installed info + remote targets to check.
@@ -507,6 +520,12 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
                 .as_deref()
                 .and_then(detect_winetricks_cli_version)
         })
+    } else {
+        None
+    };
+
+    let aria2c_ver = if aria2c_status.installed {
+        aria2c_status.version.clone()
     } else {
         None
     };
@@ -555,6 +574,9 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
     }
     if wt_status.installed {
         targets.push(RemoteTarget::Winetricks);
+    }
+    if aria2c_status.installed {
+        targets.push(RemoteTarget::Aria2c);
     }
     for (name, pkg) in &pkgs.release {
         if DEDICATED_RELEASE_PACKAGES.contains(&name.as_str()) {
@@ -671,6 +693,13 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
         resolved.remove("tool:winetricks"),
     );
 
+    let aria2c = build_status(
+        "aria2c",
+        aria2c_status.installed,
+        aria2c_ver,
+        resolved.remove("tool:aria2c"),
+    );
+
     let mut release_packages = HashMap::new();
     for (name, pkg) in &pkgs.release {
         if DEDICATED_RELEASE_PACKAGES.contains(&name.as_str()) {
@@ -740,7 +769,8 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
     let proton_updates_count = proton.values().filter(|v| v.update_available).count();
     let tools_updates_count = usize::from(luxtorpeda.update_available)
         + usize::from(legendary.update_available)
-        + usize::from(winetricks.update_available);
+        + usize::from(winetricks.update_available)
+        + usize::from(aria2c.update_available);
     let catalog_updates_count = release_packages
         .values()
         .filter(|v| v.update_available)
@@ -757,6 +787,7 @@ pub fn check_all_updates(paths: &HubPaths, refresh: bool) -> PackageUpdatesRepor
         luxtorpeda,
         legendary,
         winetricks,
+        aria2c,
         release_packages,
         git_packages,
         umu_updates_count,

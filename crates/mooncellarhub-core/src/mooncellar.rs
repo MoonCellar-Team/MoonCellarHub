@@ -49,6 +49,9 @@ pub struct MoonCellarConfig {
     pub default_download_dir: Option<String>,
     #[serde(default)]
     pub torrent_handler: TorrentHandler,
+    /// Optional download speed cap in KiB/s (`None` or `0` = unlimited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_speed_limit_kbps: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jackett_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +83,7 @@ impl Default for MoonCellarConfig {
             adult_consent: false,
             default_download_dir: None,
             torrent_handler: TorrentHandler::System,
+            download_speed_limit_kbps: None,
             jackett_url: None,
             jackett_api_key: None,
             sources: Vec::new(),
@@ -88,6 +92,10 @@ impl Default for MoonCellarConfig {
 }
 
 impl MoonCellarConfig {
+    pub fn effective_download_speed_limit_kbps(&self) -> Option<u64> {
+        self.download_speed_limit_kbps.filter(|&v| v > 0)
+    }
+
     pub fn normalized_api_url(&self) -> String {
         let trimmed = self.api_base_url.trim().trim_end_matches('/');
         if trimmed.is_empty() {

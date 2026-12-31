@@ -9,6 +9,7 @@
 use mooncellarhub_core::ddl;
 use mooncellarhub_core::http;
 use mooncellarhub_core::legendary;
+use mooncellarhub_core::packages;
 use mooncellarhub_core::site_auth;
 use mooncellarhub_core::sources::{self, TorrentHandler};
 use mooncellarhub_core::{shell, HubPaths, Reporter};
@@ -63,6 +64,7 @@ pub struct StartDownloadParams {
     pub uri: String,
     pub target_dir: PathBuf,
     pub torrent_handler: TorrentHandler,
+    pub speed_limit_kbps: Option<u64>,
     pub executable_hint: Option<String>,
     pub headers: BTreeMap<String, String>,
     pub archive_password: Option<String>,
@@ -239,11 +241,19 @@ impl DownloadManager {
             return Ok(task);
         }
 
-        if is_torrent && !sources::has_aria2c() {
-            return Err(
-                "aria2c is not installed on this system. Install aria2 or switch torrent handler to System client in Settings.".to_string(),
-            );
-        }
+        let aria2c_bin = if is_torrent {
+            let paths = HubPaths::detect();
+            match packages::resolve_aria2c(&paths) {
+                Some((bin, _)) => Some(bin),
+                None => {
+                    return Err(
+                        "aria2c is not installed. Install aria2c in Packages -> Tools or switch torrent handler to System client in Settings.".to_string(),
+                    );
+                }
+            }
+        } else {
+            None
+        };
 
         let kind = if is_torrent { "aria2c" } else { "http" }.to_string();
         let task = DownloadTask {
@@ -293,6 +303,7 @@ impl DownloadManager {
         let hint = params.executable_hint;
         let headers = params.headers;
         let archive_password = params.archive_password;
+        let speed_limit_kbps = params.speed_limit_kbps.filter(|&v| v > 0);
         let task_id = id.clone();
 
         std::thread::spawn(move || {
@@ -301,8 +312,12 @@ impl DownloadManager {
                     &app,
                     &tasks_arc,
                     &task_id,
+                    aria2c_bin
+                        .as_deref()
+                        .unwrap_or_else(|| std::path::Path::new("aria2c")),
                     &uri,
                     &target_dir,
+                    speed_limit_kbps,
                     &cancelled,
                     &pid_slot,
                 )
@@ -314,6 +329,7 @@ impl DownloadManager {
                     &uri,
                     &target_dir,
                     &headers,
+                    speed_limit_kbps,
                     archive_password.as_deref(),
                     &cancelled,
                     &pid_slot,
@@ -953,8 +969,10 @@ fn run_aria2c_download(
     app: &AppHandle,
     tasks: &Arc<Mutex<Vec<DownloadTask>>>,
     task_id: &str,
+    aria2c_bin: &std::path::Path,
     uri: &str,
     dest_dir: &PathBuf,
+    speed_limit_kbps: Option<u64>,
     cancelled: &Arc<AtomicBool>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
 ) -> Result<(), String> {
@@ -964,15 +982,18 @@ fn run_aria2c_download(
         format!("Downloading via aria2c into {}", dir_str),
     );
 
-    let mut cmd = Command::new("aria2c");
+    let mut cmd = Command::new(aria2c_bin);
     cmd.args([
         "--dir",
         &dir_str,
         "--seed-time=0",
         "--summary-interval=1",
         "--console-log-level=notice",
-        uri,
-    ])
+    ]);
+    if let Some(kbps) = speed_limit_kbps.filter(|&v| v > 0) {
+        cmd.arg(format!("--max-overall-download-limit={kbps}K"));
+    }
+    cmd.arg(uri)
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -1077,6 +1098,7 @@ fn run_http_download(
     uri: &str,
     dest_dir: &PathBuf,
     headers: &BTreeMap<String, String>,
+    speed_limit_kbps: Option<u64>,
     archive_password: Option<&str>,
     cancelled: &Arc<AtomicBool>,
     pid_slot: &Arc<Mutex<Option<u32>>>,
@@ -1107,6 +1129,11 @@ fn run_http_download(
         "20",
         "-K",
         "-",
+    ]);
+    if let Some(kbps) = speed_limit_kbps.filter(|&v| v > 0) {
+        cmd.args(["--limit-rate", &format!("{kbps}k")]);
+    }
+    cmd.args([
         "-o",
         &archive_path.to_string_lossy(),
         &effective_uri,

@@ -20,6 +20,7 @@ import {
 } from "../mooncellar-ui";
 import type {
   AddToSteamResult,
+  Aria2cStatus,
   BrowserCookieImportResult,
   CompatTool,
   DeviceCodeResponse,
@@ -60,6 +61,7 @@ export function SettingsPage({
   steamAccounts,
   isTauri,
   mooncellarConfig,
+  aria2cStatus,
   defaultLauncherExecutables,
   runners,
   protonTools,
@@ -71,6 +73,7 @@ export function SettingsPage({
   onQuit,
   onCopy,
   onNotify,
+  onOpenPackagesTools,
   onBack,
 }: {
   locale: Locale;
@@ -80,6 +83,7 @@ export function SettingsPage({
   steamAccounts: SteamAccount[];
   isTauri: boolean;
   mooncellarConfig: MoonCellarConfig;
+  aria2cStatus: Aria2cStatus;
   defaultLauncherExecutables: Record<string, string>;
   runners: PrefixLists;
   protonTools: CompatTool[];
@@ -93,6 +97,7 @@ export function SettingsPage({
   onQuit: () => void;
   onCopy: (text: string) => void;
   onNotify: (title: string, text: string) => void;
+  onOpenPackagesTools?: () => void;
   onBack: () => void;
 }) {
   const { t } = useI18n();
@@ -200,10 +205,18 @@ export function SettingsPage({
   const [defaultDownloadDir, setDefaultDownloadDir] = useState(
     mooncellarConfig.defaultDownloadDir ?? "",
   );
+  const formatLimitMb = (kbps?: number): string => {
+    if (!kbps || kbps <= 0) return "";
+    const mb = kbps / 1024;
+    return Number.isInteger(mb) ? String(mb) : mb.toFixed(1).replace(/\.0$/, "");
+  };
+  const [speedLimitMb, setSpeedLimitMb] = useState(
+    formatLimitMb(mooncellarConfig.downloadSpeedLimitKbps),
+  );
   const [jackettUrl, setJackettUrl] = useState(mooncellarConfig.jackettUrl ?? "");
   const [jackettApiKey, setJackettApiKey] = useState(mooncellarConfig.jackettApiKey ?? "");
   const [jackettTesting, setJackettTesting] = useState(false);
-  const [aria2cAvailable, setAria2cAvailable] = useState<boolean | null>(null);
+  const [aria2cAvailable, setAria2cAvailable] = useState<boolean>(aria2cStatus.installed);
 
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceLocation, setNewSourceLocation] = useState("");
@@ -485,15 +498,29 @@ export function SettingsPage({
     setApiBaseUrl(mooncellarConfig.apiBaseUrl);
     setWebBaseUrl(mooncellarConfig.webBaseUrl);
     setDefaultDownloadDir(mooncellarConfig.defaultDownloadDir ?? "");
+    setSpeedLimitMb(formatLimitMb(mooncellarConfig.downloadSpeedLimitKbps));
     setJackettUrl(mooncellarConfig.jackettUrl ?? "");
     setJackettApiKey(mooncellarConfig.jackettApiKey ?? "");
   }, [mooncellarConfig]);
 
   useEffect(() => {
-    void invokeOrFallback<boolean>("mooncellar_has_aria2c", undefined, () => false).then(
-      setAria2cAvailable,
-    );
-  }, []);
+    setAria2cAvailable(aria2cStatus.installed);
+  }, [aria2cStatus.installed]);
+
+  const saveSpeedLimitFromInput = () => {
+    const normalized = speedLimitMb.trim().replace(",", ".");
+    if (!normalized) {
+      void saveMcConfig({ downloadSpeedLimitKbps: undefined });
+      return;
+    }
+    const parsed = Number.parseFloat(normalized);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      onNotify(t("common.error"), t("mc.speedLimitInvalid"));
+      return;
+    }
+    const kbps = parsed === 0 ? undefined : Math.max(1, Math.round(parsed * 1024));
+    void saveMcConfig({ downloadSpeedLimitKbps: kbps });
+  };
 
   // Poll device-code sign-in while active
   useEffect(() => {
@@ -1310,11 +1337,16 @@ export function SettingsPage({
           <div className="mch-field-col">
             <div className="mc-row mc-row--between">
               <span className="mch-field-label">{t("mc.torrentHandlerLabel")}</span>
-              {aria2cAvailable !== null && (
+              <div className="mc-row">
                 <StatusBadge tone={aria2cAvailable ? "positive" : "attention"}>
                   {aria2cAvailable ? t("mc.aria2cAvailable") : t("mc.aria2cMissing")}
                 </StatusBadge>
-              )}
+                {!aria2cAvailable && onOpenPackagesTools && (
+                  <Button kind="ghost" onClick={onOpenPackagesTools}>
+                    {t("wine.installWinetricksBtn")}
+                  </Button>
+                )}
+              </div>
             </div>
             <Segmented
               items={[t("mc.torrentSystem"), t("mc.torrentAria2c")]}
@@ -1327,6 +1359,56 @@ export function SettingsPage({
               }
             />
           </div>
+        </div>
+
+        <div className="mch-field-col">
+          <div className="mc-row mc-row--between">
+            <span className="mch-field-label">{t("mc.speedLimitLabel")}</span>
+            <StatusBadge tone={mooncellarConfig.downloadSpeedLimitKbps ? "accent" : "positive"}>
+              {mooncellarConfig.downloadSpeedLimitKbps
+                ? t("mc.speedLimitActive", {
+                    mb: formatLimitMb(mooncellarConfig.downloadSpeedLimitKbps),
+                  })
+                : t("mc.speedLimitUnlimited")}
+            </StatusBadge>
+          </div>
+          <div className="mc-row">
+            <Input
+              value={speedLimitMb}
+              onChange={setSpeedLimitMb}
+              placeholder={t("mc.speedLimitPlaceholder")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveSpeedLimitFromInput();
+              }}
+            />
+            <Button kind="ghost" disabled={mcBusy} onClick={saveSpeedLimitFromInput}>
+              {t("common.save")}
+            </Button>
+          </div>
+          <div className="mc-row" style={{ flexWrap: "wrap", gap: "var(--gap-x1)" }}>
+            {[
+              { label: t("mc.speedLimitUnlimited"), kbps: undefined },
+              { label: "1 MB/s", kbps: 1024 },
+              { label: "5 MB/s", kbps: 5120 },
+              { label: "10 MB/s", kbps: 10240 },
+              { label: "25 MB/s", kbps: 25600 },
+              { label: "50 MB/s", kbps: 51200 },
+            ].map((preset) => {
+              const active =
+                (preset.kbps ?? 0) === (mooncellarConfig.downloadSpeedLimitKbps ?? 0);
+              return (
+                <Button
+                  key={preset.label}
+                  kind={active ? "accent" : "ghost"}
+                  disabled={mcBusy}
+                  onClick={() => void saveMcConfig({ downloadSpeedLimitKbps: preset.kbps }, true)}
+                >
+                  {preset.label}
+                </Button>
+              );
+            })}
+          </div>
+          <span className="mc-caption">{t("mc.speedLimitHint")}</span>
         </div>
 
         <Segmented

@@ -12,11 +12,14 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub const WINETRICKS_LATEST_API: &str =
     "https://api.github.com/repos/Winetricks/winetricks/releases/latest";
 pub const WINETRICKS_RAW_BASE: &str =
     "https://raw.githubusercontent.com/Winetricks/winetricks";
+pub const ARIA2_STATIC_LATEST_API: &str =
+    "https://api.github.com/repos/abcfy2/aria2-static-build/releases/latest";
 
 /// Legacy git packages that are no longer needed on modern Wine/Proton/UMU
 /// (Media Foundation works out of the box and upstream repos are archived).
@@ -49,6 +52,28 @@ pub struct WinetricksStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WinetricksInstallResult {
+    pub version: String,
+    pub binary_path: String,
+    pub install_dir: String,
+    pub in_path: bool,
+    pub path_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Aria2cStatus {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub version: Option<String>,
+    pub in_path: bool,
+    pub install_dir: String,
+    pub install_dir_in_path: bool,
+    pub path_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Aria2cInstallResult {
     pub version: String,
     pub binary_path: String,
     pub install_dir: String,
@@ -198,6 +223,245 @@ pub fn install_winetricks(
 
     Ok(WinetricksInstallResult {
         version,
+        binary_path: dest_path.to_string_lossy().into_owned(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        in_path,
+        path_hint,
+    })
+}
+
+/// Resolves the `aria2c` executable and whether it is reachable via `PATH`.
+pub fn resolve_aria2c(paths: &HubPaths) -> Option<(PathBuf, bool)> {
+    legendary::resolve_user_binary(paths, "aria2c")
+}
+
+/// True when `aria2c` is available either in `PATH` or in a managed user bin directory.
+pub fn aria2c_available(paths: &HubPaths) -> bool {
+    resolve_aria2c(paths).is_some()
+}
+
+/// Parses `aria2c --version` stdout (e.g. `"aria2 version 1.37.0\n..."` -> `"1.37.0"`).
+pub fn parse_aria2c_version(output: &str) -> Option<String> {
+    let first_line = output.lines().next()?.trim();
+    if let Some(rest) = first_line.strip_prefix("aria2 version ") {
+        let ver = rest.split_whitespace().next()?.trim();
+        if !ver.is_empty() {
+            return Some(ver.to_string());
+        }
+    }
+    first_line
+        .split_whitespace()
+        .find(|tok| tok.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+/// Runs `<bin> --version` and extracts the reported aria2 version.
+pub fn detect_aria2c_cli_version(bin: &Path) -> Option<String> {
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version");
+    shell::clean_host_command(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_aria2c_version(&stdout)
+}
+
+pub fn aria2c_status(paths: &HubPaths) -> Aria2cStatus {
+    let (install_dir, install_dir_in_path) = legendary::resolve_install_dir(paths);
+    let resolved = resolve_aria2c(paths);
+    let marker_version = fs::read_to_string(paths.root().join(".aria2c-version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    match resolved {
+        Some((bin, in_path)) => {
+            let version = detect_aria2c_cli_version(&bin).or(marker_version);
+            let path_hint = if !in_path {
+                bin.parent()
+                    .map(|dir| legendary::path_export_hint(dir, paths.home()))
+            } else {
+                None
+            };
+            Aria2cStatus {
+                installed: true,
+                binary_path: Some(bin.to_string_lossy().into_owned()),
+                version,
+                in_path,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+        None => {
+            let path_hint = if !install_dir_in_path {
+                Some(legendary::path_export_hint(&install_dir, paths.home()))
+            } else {
+                None
+            };
+            Aria2cStatus {
+                installed: false,
+                binary_path: None,
+                version: None,
+                in_path: false,
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                install_dir_in_path,
+                path_hint,
+            }
+        }
+    }
+}
+
+fn aria2c_static_asset_pattern() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("x86_64-linux-musl_static.zip"),
+        "aarch64" => Ok("aarch64-linux-musl_static.zip"),
+        other => bail!("unsupported CPU architecture for static aria2c: {other}"),
+    }
+}
+
+fn find_extracted_aria2c(dir: &Path) -> Option<PathBuf> {
+    let direct = dir.join("aria2c");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_extracted_aria2c(&p) {
+                return Some(found);
+            }
+        } else if p.file_name().and_then(|n| n.to_str()) == Some("aria2c") && p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Downloads the latest static Linux musl `aria2c` build from `abcfy2/aria2-static-build`
+/// into a user bin directory on `PATH` (or `~/.local/bin` by default).
+pub fn install_aria2c(
+    paths: &HubPaths,
+    reporter: &dyn Reporter,
+) -> Result<Aria2cInstallResult> {
+    let asset_suffix = aria2c_static_asset_pattern()?;
+    reporter.log("Checking latest static aria2c release from abcfy2/aria2-static-build...");
+    let json = http::get_json(ARIA2_STATIC_LATEST_API, None)
+        .context("failed to query abcfy2/aria2-static-build latest release")?;
+    let version = json["tag_name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("missing tag_name in aria2c release metadata")?
+        .to_string();
+
+    let assets = json["assets"]
+        .as_array()
+        .context("missing assets array in aria2c release metadata")?;
+    let download_url = assets
+        .iter()
+        .find_map(|a| {
+            let name = a["name"].as_str()?;
+            if name.ends_with(asset_suffix) {
+                a["browser_download_url"].as_str().map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .with_context(|| format!("no {asset_suffix} asset found in aria2c release {version}"))?;
+
+    let (install_dir, in_path) = legendary::resolve_install_dir(paths);
+    fs::create_dir_all(&install_dir)
+        .with_context(|| format!("failed to create directory {}", install_dir.display()))?;
+
+    let work_dir = std::env::temp_dir().join(format!(
+        "mooncellarhub-aria2c-install-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&work_dir);
+    fs::create_dir_all(&work_dir)
+        .with_context(|| format!("failed to create temp dir {}", work_dir.display()))?;
+    let zip_path = work_dir.join("aria2c.zip");
+    let extract_dir = work_dir.join("extracted");
+    fs::create_dir_all(&extract_dir)?;
+
+    reporter.log(&format!(
+        "Downloading static aria2c ({version}) into {}...",
+        install_dir.display()
+    ));
+    if let Err(err) = http::download(&download_url, &zip_path, reporter) {
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err(err);
+    }
+
+    reporter.progress(0.95, "extracting aria2c...");
+    let mut unzip_cmd = Command::new("unzip");
+    unzip_cmd
+        .arg("-o")
+        .arg(&zip_path)
+        .arg("-d")
+        .arg(&extract_dir);
+    shell::clean_host_command(&mut unzip_cmd);
+    let unzip_out = unzip_cmd
+        .output()
+        .context("failed to run unzip (is unzip installed?)")?;
+    if !unzip_out.status.success() {
+        let _ = fs::remove_dir_all(&work_dir);
+        let stderr = String::from_utf8_lossy(&unzip_out.stderr);
+        bail!("failed to extract aria2c archive: {}", stderr.trim());
+    }
+
+    let Some(extracted_bin) = find_extracted_aria2c(&extract_dir) else {
+        let _ = fs::remove_dir_all(&work_dir);
+        bail!("aria2c binary not found inside downloaded archive");
+    };
+
+    let bytes = fs::read(&extracted_bin)
+        .with_context(|| format!("failed to read {}", extracted_bin.display()))?;
+    if !bytes.starts_with(b"\x7fELF") {
+        let _ = fs::remove_dir_all(&work_dir);
+        bail!("downloaded aria2c file is not a valid Linux ELF executable");
+    }
+
+    let tmp_dest = install_dir.join(".aria2c.download.tmp");
+    let dest_path = install_dir.join("aria2c");
+    let _ = fs::remove_file(&tmp_dest);
+    fs::write(&tmp_dest, &bytes)
+        .with_context(|| format!("failed to write {}", tmp_dest.display()))?;
+    fs::set_permissions(&tmp_dest, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("failed to chmod {}", tmp_dest.display()))?;
+    fs::rename(&tmp_dest, &dest_path)
+        .with_context(|| format!("failed to save {}", dest_path.display()))?;
+    let _ = fs::remove_dir_all(&work_dir);
+
+    let reported_version = detect_aria2c_cli_version(&dest_path).unwrap_or(version);
+    let _ = fs::create_dir_all(paths.root());
+    let _ = fs::write(
+        paths.root().join(".aria2c-version"),
+        format!("{reported_version}\n"),
+    );
+
+    let path_hint = if !in_path {
+        let hint = legendary::path_export_hint(&install_dir, paths.home());
+        reporter.log(&format!(
+            "Directory {} is not in PATH. Add it to your shell config: {}",
+            install_dir.display(),
+            hint
+        ));
+        Some(hint)
+    } else {
+        reporter.log(&format!(
+            "aria2c {reported_version} installed to {} (directory is already in PATH)",
+            dest_path.display()
+        ));
+        None
+    };
+
+    Ok(Aria2cInstallResult {
+        version: reported_version,
         binary_path: dest_path.to_string_lossy().into_owned(),
         install_dir: install_dir.to_string_lossy().into_owned(),
         in_path,
@@ -692,6 +956,42 @@ mod tests {
         let status = winetricks_status(&paths);
         assert!(status.installed);
         assert_eq!(status.version.as_deref(), Some("20250102"));
+        assert_eq!(
+            status.binary_path.as_deref(),
+            Some(bin.to_string_lossy().as_ref())
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_aria2c_version_output() {
+        assert_eq!(
+            parse_aria2c_version("aria2 version 1.37.0\nCopyright (C) 2006, 2019 Tatsuhiro Tsujikawa\n"),
+            Some("1.37.0".to_string())
+        );
+        assert_eq!(parse_aria2c_version(""), None);
+    }
+
+    #[test]
+    fn aria2c_status_detects_sandboxed_binary() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-aria2c-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = HubPaths::with_root(&root);
+
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let bin = bin_dir.join("aria2c");
+        fs::write(&bin, "#!/bin/sh\necho 'aria2 version 1.37.0'\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(aria2c_available(&paths));
+        let status = aria2c_status(&paths);
+        assert!(status.installed);
+        assert_eq!(status.version.as_deref(), Some("1.37.0"));
         assert_eq!(
             status.binary_path.as_deref(),
             Some(bin.to_string_lossy().as_ref())

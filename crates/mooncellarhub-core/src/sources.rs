@@ -129,7 +129,11 @@ pub struct DownloadOutcome {
 }
 
 pub fn has_aria2c() -> bool {
-    shell::run_ok("command -v aria2c").is_some()
+    crate::packages::aria2c_available(&HubPaths::detect())
+}
+
+pub fn has_aria2c_in(paths: &HubPaths) -> bool {
+    crate::packages::aria2c_available(paths)
 }
 
 pub fn cache_path(paths: &HubPaths, source_id: &str) -> PathBuf {
@@ -567,6 +571,27 @@ pub fn download_release_with_headers(
     headers: &BTreeMap<String, String>,
     reporter: &dyn Reporter,
 ) -> Result<DownloadOutcome> {
+    download_release_with_options(
+        uri,
+        dest_dir,
+        torrent_handler,
+        executable_hint,
+        headers,
+        None,
+        reporter,
+    )
+}
+
+/// Downloads a release URI into `dest_dir` with optional custom HTTP headers and speed limit (KiB/s).
+pub fn download_release_with_options(
+    uri: &str,
+    dest_dir: &Path,
+    torrent_handler: TorrentHandler,
+    executable_hint: Option<&str>,
+    headers: &BTreeMap<String, String>,
+    speed_limit_kbps: Option<u64>,
+    reporter: &dyn Reporter,
+) -> Result<DownloadOutcome> {
     let uri = uri.trim();
     if uri.is_empty() {
         bail!("Download URI is empty");
@@ -596,22 +621,30 @@ pub fn download_release_with_headers(
                 })
             }
             TorrentHandler::Aria2c => {
-                if !has_aria2c() {
-                    bail!("aria2c is not installed on this system. Install aria2 or switch torrent handler to System client in Settings.");
-                }
+                let Some((aria2c_bin, _)) = crate::packages::resolve_aria2c(&HubPaths::detect()) else {
+                    bail!("aria2c is not installed. Install aria2c in Packages -> Tools or switch torrent handler to System client in Settings.");
+                };
+                let aria2c_str = aria2c_bin.to_string_lossy().into_owned();
                 reporter.log(&format!("Downloading via aria2c into {}", dest_dir.display()));
                 reporter.progress(0.05, "starting aria2c...");
                 let dir_str = dest_dir.to_string_lossy().into_owned();
+                let limit_arg = speed_limit_kbps
+                    .filter(|&v| v > 0)
+                    .map(|kbps| format!("--max-overall-download-limit={kbps}K"));
+                let mut args: Vec<&str> = vec![
+                    "--dir",
+                    &dir_str,
+                    "--seed-time=0",
+                    "--summary-interval=2",
+                    "--console-log-level=notice",
+                ];
+                if let Some(ref limit) = limit_arg {
+                    args.push(limit);
+                }
+                args.push(uri);
                 let out = shell::run_program_streaming(
-                    "aria2c",
-                    &[
-                        "--dir",
-                        &dir_str,
-                        "--seed-time=0",
-                        "--summary-interval=2",
-                        "--console-log-level=notice",
-                        uri,
-                    ],
+                    &aria2c_str,
+                    &args,
                     &mut |line| {
                         reporter.log(line);
                         if let Some(pct) = parse_aria2_percent(line) {
@@ -638,7 +671,7 @@ pub fn download_release_with_headers(
     let filename = infer_filename_from_url(uri);
     let archive_path = dest_dir.join(&filename);
     reporter.log(&format!("Downloading {} -> {}", uri, archive_path.display()));
-    http::download_with_headers(uri, &archive_path, headers, reporter)?;
+    http::download_with_headers_and_limit(uri, &archive_path, headers, speed_limit_kbps, reporter)?;
 
     if is_archive_path(&archive_path) {
         reporter.progress(0.95, "extracting archive...");

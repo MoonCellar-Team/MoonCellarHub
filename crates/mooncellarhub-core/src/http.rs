@@ -461,12 +461,26 @@ pub fn download_with_headers(
     headers: &BTreeMap<String, String>,
     reporter: &dyn Reporter,
 ) -> Result<()> {
+    download_with_headers_and_limit(url, dest, headers, None, reporter)
+}
+
+/// Streams a URL into `dest` with optional custom HTTP headers and optional speed limit in KiB/s.
+pub fn download_with_headers_and_limit(
+    url: &str,
+    dest: &Path,
+    headers: &BTreeMap<String, String>,
+    speed_limit_kbps: Option<u64>,
+    reporter: &dyn Reporter,
+) -> Result<()> {
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir)?;
     }
     let total = remote_size(url, headers);
     let mut cmd = Command::new("curl");
     cmd.args(["-sSL", "--fail"]);
+    if let Some(kbps) = speed_limit_kbps.filter(|&v| v > 0) {
+        cmd.args(["--limit-rate", &format!("{kbps}k")]);
+    }
     apply_curl_headers(&mut cmd, headers);
     cmd.args(["-o", &dest.to_string_lossy(), url])
         .stdin(Stdio::null())

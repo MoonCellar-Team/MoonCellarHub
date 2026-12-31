@@ -568,12 +568,13 @@ pub async fn mooncellar_download_release(
         };
         let reporter = TauriReporter { app };
         let hdrs = headers.unwrap_or_default();
-        sources::download_release_with_headers(
+        sources::download_release_with_options(
             &uri,
             &target_dir,
             cfg.torrent_handler,
             executable_hint.as_deref(),
             &hdrs,
+            cfg.effective_download_speed_limit_kbps(),
             &reporter,
         )
         .map_err(|e| e.to_string())
@@ -584,7 +585,10 @@ pub async fn mooncellar_download_release(
 
 #[tauri::command]
 pub async fn mooncellar_has_aria2c() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(|| Ok(sources::has_aria2c()))
+    tauri::async_runtime::spawn_blocking(|| {
+        let paths = paths_or_err()?;
+        Ok(sources::has_aria2c_in(&paths))
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -693,6 +697,7 @@ pub async fn mooncellar_start_download(
             uri,
             target_dir,
             torrent_handler: cfg.torrent_handler,
+            speed_limit_kbps: cfg.effective_download_speed_limit_kbps(),
             executable_hint,
             headers: headers.unwrap_or_default(),
             archive_password: None,

@@ -230,6 +230,16 @@ export interface WinetricksInstallResult {
   pathHint: string | null;
 }
 
+export interface Aria2cStatus {
+  installed: boolean;
+  binaryPath: string | null;
+  version: string | null;
+  inPath: boolean;
+  installDir: string;
+  installDirInPath: boolean;
+  pathHint: string | null;
+}
+
 export interface LuxtorpedaStatus {
   installed: boolean;
   path: string | null;
@@ -254,6 +264,7 @@ export interface PackageUpdatesReport {
   luxtorpeda: UpdateItemStatus;
   legendary: UpdateItemStatus;
   winetricks: UpdateItemStatus;
+  aria2c: UpdateItemStatus;
   releasePackages: Record<string, UpdateItemStatus>;
   gitPackages: Record<string, UpdateItemStatus>;
   umuUpdatesCount: number;
@@ -431,6 +442,7 @@ export interface AppState {
   legendaryDefaultDir: string;
   legendaryStatus: LegendaryStatus;
   winetricksStatus: WinetricksStatus;
+  aria2cStatus: Aria2cStatus;
   luxtorpeda: LuxtorpedaStatus;
   umu: UmuStatus;
   faugusSources: FaugusSource[];
@@ -735,6 +747,7 @@ export interface MoonCellarConfig {
   adultConsent: boolean;
   defaultDownloadDir?: string;
   torrentHandler: TorrentHandler;
+  downloadSpeedLimitKbps?: number;
   jackettUrl?: string;
   jackettApiKey?: string;
   sources: DownloadSource[];

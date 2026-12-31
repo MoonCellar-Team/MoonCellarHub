@@ -114,6 +114,15 @@ const EMPTY_STATE: AppState = {
     installDirInPath: false,
     pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
   },
+  aria2cStatus: {
+    installed: false,
+    binaryPath: null,
+    version: null,
+    inPath: false,
+    installDir: "~/.local/bin",
+    installDirInPath: false,
+    pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+  },
   luxtorpeda: {
     installed: false,
     path: null,
@@ -681,6 +690,10 @@ export function App() {
     await queueDownload("Winetricks", "winetricks_install");
   };
 
+  const installAria2c = async () => {
+    await queueDownload("aria2c", "aria2c_install");
+  };
+
   const cancelDownload = async (id: string) => {
     try {
       await invokeOrFallback("mooncellar_cancel_download", { id }, () => {});
@@ -833,6 +846,7 @@ export function App() {
           steamAccounts={state.steamAccounts}
           isTauri={isTauriRuntime()}
           mooncellarConfig={mooncellarConfig}
+          aria2cStatus={state.aria2cStatus}
           defaultLauncherExecutables={state.defaultLauncherExecutables}
           runners={state.runners}
           protonTools={state.umu.protonTools}
@@ -852,6 +866,11 @@ export function App() {
           onQuit={quitApp}
           onCopy={copyText}
           onNotify={(title, text) => pushToast(title, text)}
+          onOpenPackagesTools={() => {
+            setPackagesInitialSection(2);
+            setHeaderView(null);
+            setTab(4);
+          }}
           onBack={() => setHeaderView(null)}
         />
       )}
@@ -1050,6 +1069,7 @@ export function App() {
           luxtorpeda={state.luxtorpeda}
           legendary={state.legendaryStatus}
           winetricks={state.winetricksStatus}
+          aria2c={state.aria2cStatus}
           busy={busy}
           downloads={downloads}
           retroCatalogRev={retroCatalogRev}
@@ -1102,6 +1122,7 @@ export function App() {
           }
           onLegendaryInstall={installLegendary}
           onWinetricksInstall={installWinetricks}
+          onAria2cInstall={installAria2c}
           onCancelDownload={cancelDownload}
           onOpenDownloads={() => setHeaderView("downloads")}
           onReload={reload}

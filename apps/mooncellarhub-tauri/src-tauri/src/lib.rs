@@ -151,6 +151,7 @@ struct AppStateDto {
     legendary_default_dir: String,
     legendary_status: legendary::LegendaryStatus,
     winetricks_status: packages::WinetricksStatus,
+    aria2c_status: packages::Aria2cStatus,
     luxtorpeda: packages::LuxtorpedaStatus,
     umu: umu::UmuStatus,
     faugus_sources: Vec<faugus_import::FaugusSource>,
@@ -347,6 +348,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
         let umu_status = umu::status(&paths);
         let legendary_status = legendary::status(&paths);
         let winetricks_status = packages::winetricks_status(&paths);
+        let aria2c_status = packages::aria2c_status(&paths);
         let luxtorpeda = packages::luxtorpeda_status(&paths);
         let faugus_sources = faugus_import::detect_installations(&paths);
         let lutris_sources = lutris_import::detect_installations(&paths);
@@ -378,6 +380,7 @@ async fn load_state(app: AppHandle) -> Result<AppStateDto, String> {
             legendary_default_dir: legendary::default_install_base(&paths),
             legendary_status,
             winetricks_status,
+            aria2c_status,
             luxtorpeda,
             umu: umu_status,
             faugus_sources,
@@ -998,6 +1001,30 @@ async fn winetricks_install(
         move |reporter, _cancelled| {
             let res = packages::install_winetricks(&paths, reporter).map_err(|e| format!("{e:#}"))?;
             Ok(Some(format!("Winetricks {} installed", res.version)))
+        },
+    )
+}
+
+#[tauri::command]
+async fn aria2c_install(
+    app: AppHandle,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = paths.home().join(".local/bin").to_string_lossy().into_owned();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "tool".to_string(),
+            slug: "aria2c".to_string(),
+            title: "aria2c".to_string(),
+            subtitle: "Tool · Install / Update".to_string(),
+            uri: "tool://aria2c".to_string(),
+            install_dir,
+        },
+        move |reporter, _cancelled| {
+            let res = packages::install_aria2c(&paths, reporter).map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!("aria2c {} installed", res.version)))
         },
     )
 }
@@ -1626,6 +1653,7 @@ pub fn run() {
             luxtorpeda_install_release,
             legendary_install,
             winetricks_install,
+            aria2c_install,
             check_package_updates,
             retroarch_list_cores_catalog,
             retroarch_install_core,

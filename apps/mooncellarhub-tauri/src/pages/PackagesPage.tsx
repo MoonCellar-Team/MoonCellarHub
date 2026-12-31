@@ -15,6 +15,7 @@ import {
   SubTabs,
 } from "../mooncellar-ui";
 import type {
+  Aria2cStatus,
   DownloadTask,
   LegendaryStatus,
   LuxtorpedaStatus,
@@ -43,6 +44,7 @@ export function PackagesPage({
   luxtorpeda,
   legendary,
   winetricks,
+  aria2c,
   busy,
   downloads,
   retroCatalogRev = 0,
@@ -69,6 +71,7 @@ export function PackagesPage({
   onLuxtorpedaInstallRelease,
   onLegendaryInstall,
   onWinetricksInstall,
+  onAria2cInstall,
   onCancelDownload,
   onOpenDownloads,
   onReload,
@@ -80,6 +83,7 @@ export function PackagesPage({
   luxtorpeda: LuxtorpedaStatus;
   legendary: LegendaryStatus;
   winetricks: WinetricksStatus;
+  aria2c: Aria2cStatus;
   busy: boolean;
   downloads: DownloadTask[];
   retroCatalogRev?: number;
@@ -106,6 +110,7 @@ export function PackagesPage({
   onLuxtorpedaInstallRelease: (asset: ReleaseAsset) => void;
   onLegendaryInstall: () => void | Promise<void>;
   onWinetricksInstall: () => void | Promise<void>;
+  onAria2cInstall: () => void | Promise<void>;
   onCancelDownload: (id: string) => void | Promise<void>;
   onOpenDownloads: () => void;
   onReload: () => Promise<void>;
@@ -356,6 +361,10 @@ export function PackagesPage({
     await onWinetricksInstall();
   };
 
+  const handleAria2cInstall = async () => {
+    await onAria2cInstall();
+  };
+
   const handleCheckAllUpdates = async () => {
     const tasks: Array<Promise<unknown>> = [];
     if (onCheckPackageUpdates) {
@@ -381,6 +390,8 @@ export function PackagesPage({
   const legHasUpdate = Boolean(legendary.installed && legUpd?.updateAvailable);
   const wtUpd = packageUpdates?.winetricks;
   const wtHasUpdate = Boolean(winetricks.installed && wtUpd?.updateAvailable);
+  const aria2cUpd = packageUpdates?.aria2c;
+  const aria2cHasUpdate = Boolean(aria2c.installed && aria2cUpd?.updateAvailable);
 
   const legendaryPathHint = legendary.installed && !legendary.inPath ? legendary.pathHint : null;
 
@@ -398,6 +409,14 @@ export function PackagesPage({
     : winetricks.installDir;
 
   const winetricksWarnDir = winetricks.installed && !winetricks.inPath ? winetricksBinaryDir : null;
+
+  const aria2cPathHint = aria2c.installed && !aria2c.inPath ? aria2c.pathHint : null;
+
+  const aria2cBinaryDir = aria2c.binaryPath
+    ? aria2c.binaryPath.replace(/\/[^/]+$/, "")
+    : aria2c.installDir;
+
+  const aria2cWarnDir = aria2c.installed && !aria2c.inPath ? aria2cBinaryDir : null;
 
   return (
     <Box>
@@ -742,6 +761,56 @@ export function PackagesPage({
                   : t("packages.winetricksInstall")}
               </Button>
             </div>
+
+            <div className="mch-list-row">
+              <div className="mch-list-row__main">
+                <div className="mc-row">
+                  <span className="mch-list-row__title">aria2c</span>
+                  <StatusBadge tone={aria2c.installed ? "positive" : "attention"}>
+                    {aria2c.installed
+                      ? aria2cUpd?.installedVersion || aria2c.version || t("common.installed")
+                      : t("common.notInstalled")}
+                  </StatusBadge>
+                  {aria2cHasUpdate && aria2cUpd?.latestVersion && (
+                    <StatusBadge tone="attention">
+                      {t("packages.updateTo", { version: aria2cUpd.latestVersion })}
+                    </StatusBadge>
+                  )}
+                  {aria2c.installed && !aria2cHasUpdate && aria2cUpd?.latestVersion && !aria2cUpd.error && (
+                    <StatusBadge tone="positive">{t("packages.upToDate")}</StatusBadge>
+                  )}
+                  {aria2c.installed ? (
+                    <StatusBadge tone={aria2c.inPath ? "positive" : "attention"}>
+                      {aria2c.inPath
+                        ? t("packages.legendaryInPath")
+                        : t("packages.legendaryNotInPath")}
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge tone={aria2c.installDirInPath ? "accent" : "attention"}>
+                      {aria2c.installDirInPath
+                        ? t("packages.legendaryPathFound")
+                        : t("packages.legendaryDefaultDir")}
+                    </StatusBadge>
+                  )}
+                </div>
+                <span className="mch-list-row__sub">
+                  {aria2c.binaryPath
+                    ? aria2c.binaryPath
+                    : aria2c.installDirInPath
+                      ? t("packages.legendaryWillInstallInPath", { dir: aria2c.installDir })
+                      : t("packages.legendaryWillInstallDefault", { dir: aria2c.installDir })}
+                </span>
+              </div>
+              <Button
+                kind={!aria2c.installed || aria2cHasUpdate ? "accent" : "ghost"}
+                onClick={handleAria2cInstall}
+                disabled={busy || (aria2c.installed && (checkingPackageUpdates || !aria2cHasUpdate))}
+              >
+                {aria2c.installed
+                  ? t("packages.aria2cUpdate")
+                  : t("packages.aria2cInstall")}
+              </Button>
+            </div>
           </div>
 
           {legendaryPathHint && legendaryWarnDir && (
@@ -777,6 +846,26 @@ export function PackagesPage({
               <CodeBox value={winetricksPathHint} onCopy={onCopy} copyLabel={t("common.copy")} />
             </div>
           )}
+
+          {aria2cPathHint &&
+            aria2cWarnDir &&
+            aria2cWarnDir !== legendaryWarnDir &&
+            aria2cWarnDir !== winetricksWarnDir && (
+              <div className="mch-field-col">
+                <p className="mc-caption">
+                  {t("packages.legendaryPathWarnPrefix")}
+                  <code>{aria2cWarnDir}</code>
+                  {t("packages.legendaryPathWarnMid")}
+                  <code>PATH</code>
+                  {t("packages.aria2cPathWarnSuffix")}
+                  <code>~/.bashrc</code>
+                  {t("packages.legendaryPathWarnOr")}
+                  <code>~/.zshrc</code>
+                  {t("packages.legendaryPathWarnEnd")}
+                </p>
+                <CodeBox value={aria2cPathHint} onCopy={onCopy} copyLabel={t("common.copy")} />
+              </div>
+            )}
         </>
       )}
 
