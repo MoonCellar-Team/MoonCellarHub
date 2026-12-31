@@ -1347,6 +1347,23 @@
 .mch-banner-card__footer {
   padding: var(--padding-x2) var(--padding-x3);
   border-top: 1px solid var(--color-border-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--gap-x2);
+  min-width: 0;
+}
+
+.mch-banner-card__actions {
+  min-width: 0;
+}
+
+.mch-banner-card__playtime {
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 24px;
+  box-sizing: border-box;
 }
 
 /* Steam export slots */
@@ -2660,6 +2677,31 @@
   top: 10px;
   right: 10px;
   z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mch-banner-card__top .mc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.mch-banner-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-positive);
+  box-shadow: 0 0 6px var(--color-positive);
+  flex-shrink: 0;
+}
+
+.mch-banner-live-dot--stopping {
+  background: var(--color-attention, #f5a524);
+  box-shadow: 0 0 6px var(--color-attention, #f5a524);
 }
 
 .mch-popover__item--favorite {
