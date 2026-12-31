@@ -1419,6 +1419,11 @@
 }
 
 /* MoonCellar catalog game cards */
+.mch-mc-grid-host {
+  width: 100%;
+  min-width: 0;
+}
+
 .mch-mc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));

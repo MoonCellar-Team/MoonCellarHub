@@ -9,6 +9,7 @@ import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
 import { isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { invokeOrFallback } from "../lib/tauri";
+import { useAdaptivePageSize } from "../lib/useAdaptivePageSize";
 import { Box, Button, Input, StatusBadge, SubTabs } from "../mooncellar-ui";
 import type {
   DownloadTask,
@@ -22,7 +23,10 @@ import type {
 
 type CatalogTab = "all" | "installed" | "playing" | "wishlist" | "backlog";
 
-const PAGE_SIZE = 24;
+const GRID_MIN_CARD_WIDTH = 176;
+const GRID_GAP = 12; // matches var(--gap-x3)
+const TARGET_PAGE_SIZE = 24;
+const MAX_PAGE_SIZE = 60;
 
 export function MoonCellarPage({
   config,
@@ -63,6 +67,23 @@ export function MoonCellarPage({
   const [selected, setSelected] = useState<MoonCellarGame | null>(null);
   const [downloadedDirs, setDownloadedDirs] = useState<Record<string, string>>({});
   const resolvedInstalledCache = useRef<Map<string, MoonCellarGame>>(new Map());
+
+  const gridHostRef = useRef<HTMLDivElement | null>(null);
+  const {
+    columns,
+    pageSize,
+    ready: gridReady,
+  } = useAdaptivePageSize(gridHostRef, {
+    minItemWidth: GRID_MIN_CARD_WIDTH,
+    gap: GRID_GAP,
+    targetCount: TARGET_PAGE_SIZE,
+    maxCount: MAX_PAGE_SIZE,
+  });
+  const activeQueryRef = useRef("");
+  const searchSeqRef = useRef(0);
+  const prevPageSizeRef = useRef<number | null>(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   const refreshDownloadedDirs = useCallback(async () => {
     const dirs = await invokeOrFallback<Record<string, string>>(
@@ -216,21 +237,27 @@ export function MoonCellarPage({
   }, [loadLibrary]);
 
   const searchAll = useCallback(
-    async (nextQuery: string, nextPage: number) => {
+    async (nextQuery: string, nextPage: number, take: number) => {
+      const seq = ++searchSeqRef.current;
+      activeQueryRef.current = nextQuery;
       setLoading(true);
       try {
         const res = await invokeOrFallback<MoonCellarSearchResult>(
           "mooncellar_search_games",
-          { query: nextQuery.trim(), page: nextPage, take: PAGE_SIZE },
+          { query: nextQuery.trim(), page: nextPage, take },
           () => ({ results: [], total: 0 }),
         );
+        if (seq !== searchSeqRef.current) return;
         setResults(res.results);
         setTotal(res.total);
         setPage(nextPage);
       } catch (err) {
+        if (seq !== searchSeqRef.current) return;
         onNotify("MoonCellar", String(err));
       } finally {
-        setLoading(false);
+        if (seq === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [onNotify],
@@ -330,7 +357,7 @@ export function MoonCellarPage({
 
   const runSearch = (nextQuery: string, nextPage = 1, tab: CatalogTab = activeTab) => {
     if (tab === "all") {
-      void searchAll(nextQuery, nextPage);
+      void searchAll(nextQuery, nextPage, pageSize);
     } else if (tab === "installed") {
       void loadInstalledTab(nextQuery);
     } else {
@@ -339,21 +366,46 @@ export function MoonCellarPage({
   };
 
   useEffect(() => {
+    if (!gridReady) return;
+    prevPageSizeRef.current = pageSize;
     if (activeTab === "all") {
-      void searchAll(query, 1);
+      void searchAll(query, 1, pageSize);
     } else if (activeTab === "installed") {
       void loadInstalledTab(query);
     } else {
       void loadCategoryTab(activeTab, query);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, categoryGameIds, installedEntries]);
+  }, [gridReady, activeTab, categoryGameIds, installedEntries]);
+
+  useEffect(() => {
+    if (!gridReady) return;
+    const prevSize = prevPageSizeRef.current;
+    if (prevSize === null || prevSize === pageSize) {
+      prevPageSizeRef.current = pageSize;
+      return;
+    }
+    const firstIndex = Math.max(0, (pageRef.current - 1) * prevSize);
+    const nextPage = Math.floor(firstIndex / pageSize) + 1;
+    prevPageSizeRef.current = pageSize;
+
+    if (activeTab === "all") {
+      void searchAll(activeQueryRef.current, nextPage, pageSize);
+    } else {
+      setPage(nextPage);
+    }
+  }, [gridReady, pageSize, activeTab, searchAll]);
+
+  const gridStyle = useMemo(
+    () => ({ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }),
+    [columns],
+  );
 
   const visibleGames = useMemo(() => {
     if (activeTab === "all") return results;
-    const start = (page - 1) * PAGE_SIZE;
-    return categoryGames.slice(start, start + PAGE_SIZE);
-  }, [activeTab, categoryGames, page, results]);
+    const start = (page - 1) * pageSize;
+    return categoryGames.slice(start, start + pageSize);
+  }, [activeTab, categoryGames, page, pageSize, results]);
 
   const handleOpenOnWeb = useCallback(
     (slug: string) => openGameOnWeb(slug, config.webBaseUrl),
@@ -446,37 +498,39 @@ export function MoonCellarPage({
           </Button>
         </div>
 
-        {activeTab !== "all" && activeTab !== "installed" && !isSignedIn ? (
-          <div className="mch-list-row">
-            <span className="mc-caption">{t("mc.signInForLists")}</span>
-            <Button kind="accent" onClick={onOpenSettings}>
-              {t("mc.signIn")}
-            </Button>
-          </div>
-        ) : visibleGames.length === 0 && !loading ? (
-          <p className="mc-caption">
-            {activeTab === "all"
-              ? t("mc.noGamesFound")
-              : activeTab === "installed"
-                ? t("mc.emptyInstalled")
-                : t("mc.emptyCategory")}
-          </p>
-        ) : (
-          <div className="mch-mc-grid">
-            {visibleGames.map((game) => (
-              <MoonCellarCard
-                key={game.id}
-                game={game}
-                statusKey={primaryStatusKey(playthroughsByGame.get(game.id))}
-                userRating={ratingByGame.get(game.id)?.rating}
-                downloadedDir={getDownloadedDir(game)}
-                onSelect={setSelected}
-                onOpenOnWeb={handleOpenOnWeb}
-                onCreateLauncher={handleCreateLauncher}
-              />
-            ))}
-          </div>
-        )}
+        <div ref={gridHostRef} className="mch-mc-grid-host">
+          {activeTab !== "all" && activeTab !== "installed" && !isSignedIn ? (
+            <div className="mch-list-row">
+              <span className="mc-caption">{t("mc.signInForLists")}</span>
+              <Button kind="accent" onClick={onOpenSettings}>
+                {t("mc.signIn")}
+              </Button>
+            </div>
+          ) : visibleGames.length === 0 && !loading ? (
+            <p className="mc-caption">
+              {activeTab === "all"
+                ? t("mc.noGamesFound")
+                : activeTab === "installed"
+                  ? t("mc.emptyInstalled")
+                  : t("mc.emptyCategory")}
+            </p>
+          ) : (
+            <div className="mch-mc-grid" style={gridStyle}>
+              {visibleGames.map((game) => (
+                <MoonCellarCard
+                  key={game.id}
+                  game={game}
+                  statusKey={primaryStatusKey(playthroughsByGame.get(game.id))}
+                  userRating={ratingByGame.get(game.id)?.rating}
+                  downloadedDir={getDownloadedDir(game)}
+                  onSelect={setSelected}
+                  onOpenOnWeb={handleOpenOnWeb}
+                  onCreateLauncher={handleCreateLauncher}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="mc-row mc-row--between">
           <span className="mc-caption">{t("mc.pageOf", { page, total })}</span>
@@ -485,7 +539,7 @@ export function MoonCellarPage({
               kind="ghost"
               disabled={loading || page <= 1}
               onClick={() => {
-                if (activeTab === "all") void searchAll(query, page - 1);
+                if (activeTab === "all") void searchAll(query, page - 1, pageSize);
                 else setPage((p) => Math.max(1, p - 1));
               }}
             >
@@ -493,9 +547,9 @@ export function MoonCellarPage({
             </Button>
             <Button
               kind="ghost"
-              disabled={loading || page * PAGE_SIZE >= total}
+              disabled={loading || page * pageSize >= total}
               onClick={() => {
-                if (activeTab === "all") void searchAll(query, page + 1);
+                if (activeTab === "all") void searchAll(query, page + 1, pageSize);
                 else setPage((p) => p + 1);
               }}
             >
