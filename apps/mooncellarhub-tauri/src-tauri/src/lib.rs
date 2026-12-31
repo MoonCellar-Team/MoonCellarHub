@@ -19,7 +19,7 @@ use mooncellarhub_core::model::{
 };
 use mooncellarhub_core::{
     command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update, wine,
+    package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update,
     wlib_import, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
