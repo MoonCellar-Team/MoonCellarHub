@@ -1,5 +1,5 @@
-//! Package management: git builds (DXVK, vkd3d-proton, mf-install) and
-//! release archives (DXVK binaries, GE-Proton, GE-Wine, Luxtorpeda).
+//! Package management: git builds (DXVK, vkd3d-proton) and
+//! release archives (DXVK binaries, vkd3d-proton binaries, Luxtorpeda).
 
 use crate::http;
 use crate::legendary;
@@ -17,6 +17,13 @@ pub const WINETRICKS_LATEST_API: &str =
     "https://api.github.com/repos/Winetricks/winetricks/releases/latest";
 pub const WINETRICKS_RAW_BASE: &str =
     "https://raw.githubusercontent.com/Winetricks/winetricks";
+
+/// Legacy git packages that are no longer needed on modern Wine/Proton/UMU
+/// (Media Foundation works out of the box and upstream repos are archived).
+pub const OBSOLETE_GIT_PACKAGES: [&str; 2] = ["MF", "MF-Cab"];
+
+/// Legacy release packages discontinued upstream in favor of UMU + Proton.
+pub const OBSOLETE_RELEASE_PACKAGES: [&str; 1] = ["GE-Wine"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -339,16 +346,25 @@ pub fn install_git(
         if !reset.ok() {
             bail!("git reset failed: {}", reset.error_line());
         }
-        let _ = shell::run(&format!(
-            "cd \"{}\" && git submodule--helper update --recursive",
-            dir_str
-        ));
         let pull = shell::run(&format!(
             "cd \"{}\" && git pull \"{}\"",
             dir_str, package.url
         ));
         if !pull.ok() {
             bail!("git pull failed: {}", pull.error_line());
+        }
+        let has_submodules = package
+            .url_args
+            .as_deref()
+            .map(|args| args.contains("recursive"))
+            .unwrap_or(false)
+            || dir.join(".gitmodules").is_file();
+        if has_submodules {
+            let sub = run_step(
+                &format!("cd \"{}\" && git submodule update --init --recursive", dir_str),
+                reporter,
+            )?;
+            ensure_ok(sub, "git submodule update")?;
         }
     } else {
         let recursive = package
@@ -612,12 +628,6 @@ pub fn install_named_git(
         .get(name)
         .with_context(|| format!("unknown git package: {}", name))?;
     install_git(paths, name, package, reporter)
-}
-
-/// GE-Wine installs into `Packages/GE-Wine`, so the runner list needs the
-/// path after the release has been unpacked.
-pub fn ge_wine_runner(paths: &HubPaths) -> PathBuf {
-    paths.packages().join("GE-Wine/bin/wine")
 }
 
 /// Destination of an installed release folder (used by the UI to explain

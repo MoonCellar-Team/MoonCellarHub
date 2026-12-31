@@ -53,7 +53,14 @@ pub fn load_settings_catalog(paths: &HubPaths) -> Result<Vec<SettingGroup>> {
 }
 
 pub fn load_packages(paths: &HubPaths) -> Result<PackagesFile> {
-    read_json(&paths.packages_file())
+    let mut pkgs: PackagesFile = read_json(&paths.packages_file())?;
+    for name in crate::packages::OBSOLETE_GIT_PACKAGES {
+        pkgs.git.remove(name);
+    }
+    for name in crate::packages::OBSOLETE_RELEASE_PACKAGES {
+        pkgs.release.remove(name);
+    }
+    Ok(pkgs)
 }
 
 pub fn load_launchers(paths: &HubPaths) -> Result<Vec<Launcher>> {
@@ -234,6 +241,39 @@ mod tests {
         assert_eq!(loaded.len(), 2);
         assert!(loaded.iter().find(|l| l.name == "Elden Ring").unwrap().info.favorite);
         assert!(!loaded.iter().find(|l| l.name == "Hollow Knight").unwrap().info.favorite);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_packages_filters_obsolete_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "mooncellarhub-obsolete-pkgs-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let paths = HubPaths::with_root(&root);
+
+        let raw = r#"{
+          "git": {
+            "DXVK": { "url": "https://github.com/doitsujin/dxvk.git" },
+            "MF": { "url": "https://github.com/z0z0z/mf-install.git" },
+            "MF-Cab": { "url": "https://github.com/z0z0z/mf-installcab.git" }
+          },
+          "release": {
+            "DXVK": { "author": "doitsujin", "git_name": "dxvk", "extension": "tar.gz", "flags": ["archive"] },
+            "GE-Wine": { "author": "GloriousEggroll", "git_name": "wine-ge-custom", "extension": "tar.xz", "flags": ["archive", "install"] }
+          }
+        }"#;
+        fs::write(paths.packages_file(), raw).unwrap();
+
+        let pkgs = load_packages(&paths).unwrap();
+        assert!(pkgs.git.contains_key("DXVK"));
+        assert!(!pkgs.git.contains_key("MF"));
+        assert!(!pkgs.git.contains_key("MF-Cab"));
+        assert!(pkgs.release.contains_key("DXVK"));
+        assert!(!pkgs.release.contains_key("GE-Wine"));
 
         let _ = fs::remove_dir_all(&root);
     }

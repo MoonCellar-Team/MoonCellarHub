@@ -855,14 +855,6 @@ async fn install_latest_package(
                 .ok_or_else(|| format!("No releases found for {pkg_name}"))?;
             packages::install_named_release(&paths, &pkgs, &pkg_name, asset, reporter)
                 .map_err(|e| format!("{e:#}"))?;
-            if pkg_name == "GE-Wine" {
-                if let Some(runner) = wine::ge_wine_runner(&paths) {
-                    let mut lists = store::load_runners(&paths).map_err(|e| format!("{e:#}"))?;
-                    list_push(&mut lists, "proton", &runner.name, &runner.path);
-                    store::save_runners(&paths, &lists).map_err(|e| format!("{e:#}"))?;
-                    reporter.log("GE-Wine added to runners list");
-                }
-            }
             Ok(Some(format!("{pkg_name} installed")))
         },
     )

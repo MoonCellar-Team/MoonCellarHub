@@ -294,32 +294,9 @@ pub fn vkd3d_release_command(paths: &HubPaths, prefix: &str) -> String {
     format!("WINEPREFIX=\"{}\" \"{}\" install", prefix, script.display())
 }
 
-pub fn mf_command(paths: &HubPaths) -> String {
-    format!(
-        "cd \"{}\" && ./mf-install.sh uninstall",
-        paths.packages().join("mf-install").display()
-    )
-}
-
-pub fn mf_cab_command(paths: &HubPaths) -> String {
-    format!(
-        "cd \"{}\" && ./install-mf-64.sh uninstall",
-        paths.packages().join("mf-installcab").display()
-    )
-}
-
 /// The default Proton prefix created by `ensure_paths` (`<userPath>/.proton`).
 pub fn default_proton_prefix(paths: &HubPaths) -> String {
     paths.proton().to_string_lossy().into_owned()
-}
-
-/// After GE-Wine is unpacked its runner is registered automatically.
-pub fn ge_wine_runner(paths: &HubPaths) -> Option<NamedPath> {
-    let path = paths.packages().join("GE-Wine/bin/wine");
-    path.exists().then(|| NamedPath {
-        name: "GE-Wine".to_string(),
-        path: path.to_string_lossy().into_owned(),
-    })
 }
 
 /// Directory listing helper for the "add runner" dialog: executables called
