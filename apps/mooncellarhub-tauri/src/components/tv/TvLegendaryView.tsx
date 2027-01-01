@@ -378,7 +378,7 @@ export function TvLegendaryView({
                     onOpenPackages();
                   }}
                 >
-                  <span>📦 {t("legendary.goToPackages")}</span>
+                  <span>{t("legendary.goToPackages")}</span>
                 </button>
               )}
 
@@ -393,7 +393,7 @@ export function TvLegendaryView({
                     onOpenAuthModal();
                   }}
                 >
-                  <span>🔑 {t("legendary.signIn")}</span>
+                  <span>{t("legendary.signIn")}</span>
                 </button>
               ) : (
                 <button
@@ -406,7 +406,7 @@ export function TvLegendaryView({
                     onSignOut();
                   }}
                 >
-                  <span>⏻ {t("legendary.signOut")}</span>
+                  <span>{t("legendary.signOut")}</span>
                 </button>
               )}
             </div>

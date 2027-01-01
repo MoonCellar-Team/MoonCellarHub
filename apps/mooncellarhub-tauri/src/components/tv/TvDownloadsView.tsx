@@ -291,7 +291,7 @@ export function TvDownloadsView({
                         void onDeleteFiles(target);
                       }}
                     >
-                      <span>🗑 {t("downloads.deleteFiles")}</span>
+                      <span>{t("downloads.deleteFiles")}</span>
                     </button>
                   )}
                 </>

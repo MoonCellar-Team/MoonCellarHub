@@ -14,6 +14,73 @@ export interface TvNavItem {
   badge?: number;
 }
 
+type QuickIconName = "downloads" | "logs" | "settings" | "packages" | "desktop" | "power";
+
+function QuickMenuIcon({ name }: { name: QuickIconName }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.85,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className: "mch-tv-drawer-btn__icon",
+    "aria-hidden": true,
+  };
+
+  switch (name) {
+    case "downloads":
+      return (
+        <svg {...common}>
+          <path d="M12 4v11" />
+          <path d="m7.5 11.5 4.5 4.5 4.5-4.5" />
+          <path d="M5 19.5h14" />
+        </svg>
+      );
+    case "logs":
+      return (
+        <svg {...common}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+          <path d="m8 10 2.5 2L8 14" />
+          <path d="M13 14h3.5" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .69.4 1.31 1.03 1.58.15.06.31.1.48.1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+        </svg>
+      );
+    case "packages":
+      return (
+        <svg {...common}>
+          <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+          <path d="M12 12 20 7.5" />
+          <path d="M12 12v9" />
+          <path d="M12 12 4 7.5" />
+        </svg>
+      );
+    case "desktop":
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="12" rx="2" />
+          <path d="M8.5 20h7" />
+          <path d="M12 16.5V20" />
+        </svg>
+      );
+    case "power":
+      return (
+        <svg {...common}>
+          <path d="M12 3.5v8" />
+          <path d="M6.8 6.8a7.5 7.5 0 1 0 10.4 0" />
+        </svg>
+      );
+  }
+}
+
 export function TvShell({
   navItems,
   activeNavId,
@@ -180,7 +247,10 @@ export function TvShell({
                 onOpenDownloads();
               }}
             >
-              <span>↓ {t("downloads.title")}</span>
+              <span className="mch-tv-drawer-btn__label">
+                <QuickMenuIcon name="downloads" />
+                <span>{t("downloads.title")}</span>
+              </span>
               {activeCount > 0 && (
                 <span className="mch-tv-chip mch-tv-chip--cyan">
                   {activeSpeed > 0 ? formatSpeed(activeSpeed) : activeCount}
@@ -197,7 +267,10 @@ export function TvShell({
                 onOpenLogs();
               }}
             >
-              <span>⚡ {t("tab.logs")}</span>
+              <span className="mch-tv-drawer-btn__label">
+                <QuickMenuIcon name="logs" />
+                <span>{t("tab.logs")}</span>
+              </span>
               <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
                 {t("tv.logsCount")}
               </span>
@@ -212,7 +285,10 @@ export function TvShell({
                 onOpenSettings();
               }}
             >
-              <span>⚙ {t("shell.settings")}</span>
+              <span className="mch-tv-drawer-btn__label">
+                <QuickMenuIcon name="settings" />
+                <span>{t("shell.settings")}</span>
+              </span>
             </button>
 
             {packageUpdatesCount > 0 && (
@@ -225,7 +301,10 @@ export function TvShell({
                   onOpenPackages();
                 }}
               >
-                <span>📦 {t("tab.packages")}</span>
+                <span className="mch-tv-drawer-btn__label">
+                  <QuickMenuIcon name="packages" />
+                  <span>{t("tab.packages")}</span>
+                </span>
                 <span className="mch-tv-chip mch-tv-chip--attention">
                   {t("tv.updatesCount", { count: packageUpdatesCount })}
                 </span>
@@ -241,7 +320,10 @@ export function TvShell({
                 onSwitchToDesktop();
               }}
             >
-              <span>🖥 {t("uiMode.switchToDesktop")}</span>
+              <span className="mch-tv-drawer-btn__label">
+                <QuickMenuIcon name="desktop" />
+                <span>{t("uiMode.switchToDesktop")}</span>
+              </span>
             </button>
 
             {runningCount > 0 && (
@@ -254,7 +336,10 @@ export function TvShell({
                   onForceKillAll();
                 }}
               >
-                <span>⏻ {t("tv.forceKillRunning")}</span>
+                <span className="mch-tv-drawer-btn__label">
+                  <QuickMenuIcon name="power" />
+                  <span>{t("tv.forceKillRunning")}</span>
+                </span>
                 <span style={{ fontSize: 12 }}>
                   {t("tv.activeRunningCount", { count: runningCount })}
                 </span>

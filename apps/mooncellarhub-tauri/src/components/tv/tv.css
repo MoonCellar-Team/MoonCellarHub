@@ -869,6 +869,22 @@ html[data-mch-ui-mode="tv"] #root {
   color: var(--color-red);
 }
 
+.mch-tv-drawer-btn__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mch-tv-drawer-btn__icon {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.mch-tv-drawer-btn--danger .mch-tv-drawer-btn__icon {
+  color: currentColor;
+}
+
 /* Quick Utilities Overlay (aligned with .mc-modal) */
 .mch-tv-quick-panel {
   position: fixed;
