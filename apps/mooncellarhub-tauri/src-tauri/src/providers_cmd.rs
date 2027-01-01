@@ -4,6 +4,8 @@
 use crate::download_manager::{DownloadManager, DownloadTask, StartDownloadParams};
 use crate::paths_or_err;
 use mooncellarhub_core::http;
+use mooncellarhub_core::http_index;
+use mooncellarhub_core::internet_archive::{self, IaItemMetadata, IaSearchItem};
 use mooncellarhub_core::mooncellar;
 use mooncellarhub_core::site_auth::{
     self, BrowserCookieImportResult, SiteAuthEntry, SiteAuthStore, SiteAuthTestResult,
@@ -97,6 +99,8 @@ pub async fn site_auth_test(domain: String) -> Result<SiteAuthTestResult, String
         let result = match matched_source.map(|s| (s.kind, s.location.as_str())) {
             Some((SourceKind::Xenforo, base_url)) => xenforo::test_auth(&paths, base_url),
             Some((SourceKind::TorrentApi, base_url)) => torrent_api::test_auth(&paths, base_url),
+            Some((SourceKind::InternetArchive, _)) => internet_archive::test_auth(&paths),
+            Some((SourceKind::HttpIndex, base_url)) => http_index::test_auth(&paths, base_url),
             _ => {
                 let store = site_auth::load_store(&paths);
                 let test_url = format!("https://{}/", norm);
@@ -354,6 +358,99 @@ pub async fn torrent_api_start_download(
             game_cover,
             release_title,
             uri: torrent_path.to_string_lossy().into_owned(),
+            target_dir,
+            torrent_handler: cfg.torrent_handler,
+            speed_limit_kbps: cfg.effective_download_speed_limit_kbps(),
+            executable_hint: None,
+            headers: BTreeMap::new(),
+            archive_password: None,
+        },
+    )
+}
+
+#[tauri::command]
+pub async fn internet_archive_search(
+    location: String,
+    query: String,
+    refresh: Option<bool>,
+) -> Result<Vec<IaSearchItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        internet_archive::search_collection(&paths, &location, &query, refresh.unwrap_or(false))
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn internet_archive_item_files(
+    identifier: String,
+    refresh: Option<bool>,
+) -> Result<IaItemMetadata, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        internet_archive::fetch_item_metadata(&paths, &identifier, refresh.unwrap_or(false))
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn internet_archive_start_download(
+    app: AppHandle,
+    game_id: Option<String>,
+    game_slug: String,
+    game_name: String,
+    game_cover: Option<String>,
+    release_title: String,
+    file_url: String,
+    dest_dir: Option<String>,
+) -> Result<DownloadTask, String> {
+    if !internet_archive::is_archive_org_url(&file_url) {
+        return Err("Internet Archive download URL must point to archive.org".to_string());
+    }
+
+    let paths = paths_or_err()?;
+    let cfg = mooncellar::load_config(&paths).unwrap_or_default();
+    let target_dir = if let Some(d) = dest_dir.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(d)
+    } else {
+        let base_dir = cfg
+            .default_download_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.downloads_dir());
+        let safe_slug: String = game_slug
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        base_dir.join(if safe_slug.is_empty() {
+            "archive-game".to_string()
+        } else {
+            safe_slug
+        })
+    };
+
+    let mgr = app.state::<DownloadManager>();
+    mgr.start(
+        app.clone(),
+        StartDownloadParams {
+            game_id,
+            game_slug,
+            game_name,
+            game_cover,
+            release_title,
+            uri: file_url,
             target_dir,
             torrent_handler: cfg.torrent_handler,
             speed_limit_kbps: cfg.effective_download_speed_limit_kbps(),

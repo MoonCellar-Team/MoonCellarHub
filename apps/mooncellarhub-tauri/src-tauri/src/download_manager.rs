@@ -1204,6 +1204,12 @@ fn run_http_download(
     );
 
     let config = http::format_curl_config(&effective_headers);
+    let part_path = PathBuf::from(format!("{}.part", archive_path.to_string_lossy()));
+    let used_resume = part_path.is_file()
+        && part_path
+            .metadata()
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
     let mut cmd = Command::new("curl");
     cmd.args([
         "-L",
@@ -1215,12 +1221,15 @@ fn run_http_download(
         "-K",
         "-",
     ]);
+    if used_resume {
+        cmd.args(["-C", "-"]);
+    }
     if let Some(kbps) = speed_limit_kbps.filter(|&v| v > 0) {
         cmd.args(["--limit-rate", &format!("{kbps}k")]);
     }
     cmd.args([
         "-o",
-        &archive_path.to_string_lossy(),
+        &part_path.to_string_lossy(),
         &effective_uri,
     ])
     .stdin(Stdio::piped())
@@ -1292,17 +1301,32 @@ fn run_http_download(
     }
 
     if cancelled.load(Ordering::SeqCst) {
-        let _ = fs::remove_file(&archive_path);
+        let _ = fs::remove_file(&part_path);
         return Ok(());
     }
     if !status.success() {
-        let _ = fs::remove_file(&archive_path);
+        // Drop stale/incompatible partial file if the server rejected byte-range resume
+        // (curl exit 33 or HTTP 416); otherwise retain `.part` for resume on retry.
+        let range_rejected = used_resume
+            && (status.code() == Some(33) || last_error_line.contains("416"));
+        let part_empty = part_path
+            .metadata()
+            .map(|m| m.len() == 0)
+            .unwrap_or(true);
+        if range_rejected || part_empty {
+            let _ = fs::remove_file(&part_path);
+        }
         let reason = if !last_error_line.is_empty() {
             last_error_line
         } else {
             format!("curl exited with status {}", status)
         };
         return Err(reason);
+    }
+
+    if let Err(e) = fs::rename(&part_path, &archive_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!("Failed to finalize downloaded file: {}", e));
     }
 
     if sources::is_archive_path(&archive_path) {

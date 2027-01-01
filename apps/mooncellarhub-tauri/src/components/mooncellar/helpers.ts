@@ -78,3 +78,13 @@ export function openGameOnWeb(slug: string, webBaseUrl?: string): void {
     window.open(url, "_blank", "noopener,noreferrer");
   });
 }
+
+export function buildBrowserSearchUrl(template: string, query: string): string {
+  const trimmed = template.trim();
+  if (!trimmed) return "";
+  const encoded = encodeURIComponent(query.trim());
+  if (trimmed.includes("{query}")) {
+    return trimmed.replace(/\{query\}/g, encoded);
+  }
+  return trimmed.includes("?") ? `${trimmed}&q=${encoded}` : `${trimmed}?q=${encoded}`;
+}

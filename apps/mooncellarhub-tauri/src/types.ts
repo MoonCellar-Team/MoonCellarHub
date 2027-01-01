@@ -718,7 +718,14 @@ export function parseMarkup(text: string): Array<{ text: string; tone?: "cyan" |
   return out;
 }
 
-export type SourceKind = "url" | "file" | "xenforo" | "torrentApi";
+export type SourceKind =
+  | "url"
+  | "file"
+  | "xenforo"
+  | "torrentApi"
+  | "internetArchive"
+  | "httpIndex"
+  | "browserSearch";
 export type TorrentHandler = "system" | "aria2c";
 
 export interface MoonCellarAccount {
@@ -1093,4 +1100,33 @@ export interface TorrentApiItem {
   leechers?: number | null;
   uploadedAt?: string | null;
   category?: string | null;
+}
+
+export interface IaFile {
+  name: string;
+  url: string;
+  sizeBytes?: number | null;
+  sizeLabel?: string | null;
+  mtime?: string | null;
+  format?: string | null;
+  md5?: string | null;
+  sha1?: string | null;
+}
+
+export interface IaItemMetadata {
+  identifier: string;
+  title: string;
+  mediatype?: string | null;
+  date?: string | null;
+  files: IaFile[];
+}
+
+export interface IaSearchItem {
+  identifier: string;
+  title: string;
+  detailsUrl: string;
+  mediatype?: string | null;
+  date?: string | null;
+  sizeBytes?: number | null;
+  downloads?: number | null;
 }
