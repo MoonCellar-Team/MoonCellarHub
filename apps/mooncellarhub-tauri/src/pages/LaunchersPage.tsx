@@ -339,7 +339,7 @@ export function LaunchersPage({
   const [delDesktop, setDelDesktop] = useState(true);
   const [delPrefix, setDelPrefix] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [importMode, setImportMode] = useState<0 | 1 | 2>(0);
+  const [importMode, setImportMode] = useState<0 | 1 | 2 | 3>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
   const [openInfoName, setOpenInfoName] = useState<string | null>(null);
   const [openExportName, setOpenExportName] = useState<string | null>(null);
@@ -437,6 +437,10 @@ export function LaunchersPage({
   const lutrisCount = useMemo(
     () => lutrisSources.reduce((acc, s) => acc + s.supportedCount, 0),
     [lutrisSources],
+  );
+  const wlibCount = useMemo(
+    () => wlibSources.reduce((acc, s) => acc + s.installedCount, 0),
+    [wlibSources],
   );
   const legacyCount = legacyHlu?.launchersCount ?? 0;
 
@@ -905,6 +909,20 @@ export function LaunchersPage({
                 >
                   <span>{t("launchers.importFromHlu")}</span>
                   {legacyCount > 0 && <span className="mch-popover__badge">{legacyCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-mc-focusable=""
+                  className="mch-popover__item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setImportMode(3);
+                    setImportOpen(true);
+                  }}
+                >
+                  <span>{t("launchers.importFromWlib")}</span>
+                  {wlibCount > 0 && <span className="mch-popover__badge">{wlibCount}</span>}
                 </button>
               </div>
             )}
