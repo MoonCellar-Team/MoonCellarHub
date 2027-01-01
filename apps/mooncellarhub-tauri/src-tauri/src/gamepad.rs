@@ -1,3 +1,11 @@
+use std::sync::Mutex;
+
+static CONNECTED_GAMEPAD: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn current_gamepad_name() -> Option<String> {
+    CONNECTED_GAMEPAD.lock().ok().and_then(|g| g.clone())
+}
+
 #[cfg(not(mobile))]
 pub fn spawn(app: tauri::AppHandle) {
     use gilrs::{Axis, Button, EventType, Gilrs};
@@ -25,11 +33,15 @@ pub fn spawn(app: tauri::AppHandle) {
                 .gamepads()
                 .find(|(_, pad)| pad.is_connected())
                 .map(|(_, pad)| pad.name().to_string());
+            if let Ok(mut guard) = CONNECTED_GAMEPAD.lock() {
+                *guard = name.clone();
+            }
             let _ = app.emit("mc-gamepad-device", name);
         };
         emit_connected(&gilrs);
 
         let mut any_connected = gilrs.gamepads().any(|(_, pad)| pad.is_connected());
+        let mut was_active = false;
         let mut last_dir: Option<&'static str> = None;
         let mut last_dir_at = Instant::now();
 
@@ -77,15 +89,22 @@ pub fn spawn(app: tauri::AppHandle) {
             }
 
             if !any_connected {
+                was_active = false;
                 last_dir = None;
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
 
             if !active {
+                was_active = false;
                 last_dir = None;
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
+            }
+
+            if !was_active {
+                was_active = true;
+                emit_connected(&gilrs);
             }
 
             let mut cur_dir: Option<&'static str> = None;

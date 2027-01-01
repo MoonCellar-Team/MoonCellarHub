@@ -253,6 +253,13 @@ export function App() {
   const retroUpdatesCountRef = useRef(0);
   retroUpdatesCountRef.current = retroUpdatesCount;
   const [gamepadName, setGamepadName] = useState<string | null>(null);
+  useEffect(() => {
+    void invokeOrFallback<string | null>("get_connected_gamepad", undefined, () => null).then(
+      (name) => {
+        if (name) setGamepadName(name);
+      },
+    );
+  }, []);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [tray, setTray] = useState<TrayStatus>({ available: false, closeToTray: true });
   const [artworkRev, setArtworkRev] = useState(0);

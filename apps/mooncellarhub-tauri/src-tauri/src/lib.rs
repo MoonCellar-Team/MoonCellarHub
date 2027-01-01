@@ -1611,6 +1611,11 @@ fn is_steamos_gaming_mode() -> bool {
             .unwrap_or(false)
 }
 
+#[tauri::command]
+fn get_connected_gamepad() -> Option<String> {
+    gamepad::current_gamepad_name()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1643,6 +1648,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_state,
             is_steamos_gaming_mode,
+            get_connected_gamepad,
             copy_to_clipboard,
             artwork_cmd::sgdb_search,
             artwork_cmd::sgdb_icons,

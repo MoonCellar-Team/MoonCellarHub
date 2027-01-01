@@ -183,7 +183,7 @@ const en = {
   "tv.activeRunningCount": "{count} active",
   "tv.logsCount": "Open system logs",
   "tv.updatesCount": "{count} updates",
-  "tv.noGamepad": "No gamepad connected",
+  "tv.noGamepad": "Gamepad not connected",
 
   // Settings page
   "settings.title": "Application settings",
