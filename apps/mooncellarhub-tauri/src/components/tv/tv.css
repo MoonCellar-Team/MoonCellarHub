@@ -1087,6 +1087,10 @@ html[data-mch-ui-mode="tv"] #root {
   gap: var(--gap-x3);
 }
 
+.mch-tv-catalog__grid--posters {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .mch-tv-catalog-card .mch-tv-card__art {
   aspect-ratio: 16 / 9;
 }

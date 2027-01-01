@@ -36,7 +36,7 @@ const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
   const { t } = useI18n();
 
   return (
-    <div className="mch-tv-catalog__grid">
+    <div className="mch-tv-catalog__grid mch-tv-catalog__grid--posters">
       {visibleGames.map((game) => {
         const statusKey = primaryStatusKey(playthroughsByGame.get(game.id));
         const downloadedDir = getDownloadedDir(game);
