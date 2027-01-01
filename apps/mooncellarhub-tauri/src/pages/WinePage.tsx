@@ -329,12 +329,7 @@ export function WinePage({
         items={[
           { id: "0", label: "Wine", badge: prefixes.wine.length || undefined },
           { id: "1", label: "Proton", badge: prefixes.proton.length || undefined },
-          {
-            id: "2",
-            label: "UMU",
-            badge: prefixes.umu.length || undefined,
-            tone: umu.installed ? "positive" : "attention",
-          },
+          { id: "2", label: "UMU", badge: prefixes.umu.length || undefined },
         ]}
         activeId={String(kindIdx)}
         onSelect={(id) => setKindIdx(Number(id))}

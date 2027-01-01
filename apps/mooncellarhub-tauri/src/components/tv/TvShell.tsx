@@ -171,6 +171,7 @@ export function TvShell({
     }
     return { activeCount: count, activeSpeed: speed };
   }, [downloads]);
+  const quickTotalBadge = activeCount + packageUpdatesCount + runningCount;
 
   return (
     <div className="mch-tv-app">
@@ -216,6 +217,11 @@ export function TvShell({
               ? formatSpeed(activeSpeed)
               : t("tv.quickUtilities")}
           </span>
+          {quickTotalBadge > 0 && (
+            <span className="mch-tv-nav-badge">
+              {quickTotalBadge > 99 ? "99+" : quickTotalBadge}
+            </span>
+          )}
           <GamepadGlyph button="VIEW" />
         </button>
       </header>
