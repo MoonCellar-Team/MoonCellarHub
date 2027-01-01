@@ -40,8 +40,17 @@ import type {
   TorrentHandler,
   TrayStatus,
 } from "../types";
+import { buildBrowserSearchUrl } from "../components/mooncellar/helpers";
 
-const SOURCE_KINDS: SourceKind[] = ["url", "file", "xenforo", "torrentApi"];
+const SOURCE_KINDS: SourceKind[] = [
+  "url",
+  "file",
+  "xenforo",
+  "torrentApi",
+  "internetArchive",
+  "httpIndex",
+  "browserSearch",
+];
 
 function extractHostDomain(raw: string): string {
   const trimmed = raw.trim();
@@ -805,7 +814,10 @@ export function SettingsPage({
         obj.kind === "file" ||
         obj.kind === "url" ||
         obj.kind === "xenforo" ||
-        obj.kind === "torrentApi"
+        obj.kind === "torrentApi" ||
+        obj.kind === "internetArchive" ||
+        obj.kind === "httpIndex" ||
+        obj.kind === "browserSearch"
           ? obj.kind
           : /^https?:\/\//i.test(location)
             ? "url"
@@ -1478,6 +1490,9 @@ export function SettingsPage({
             t("mc.sourceKindFile"),
             t("mc.sourceKindXenforo"),
             t("mc.sourceKindTorrentApi"),
+            t("mc.sourceKindInternetArchive"),
+            t("mc.sourceKindHttpIndex"),
+            t("mc.sourceKindBrowserSearch"),
           ]}
           current={newSourceKindIdx}
           onChange={setNewSourceKindIdx}
@@ -1503,7 +1518,15 @@ export function SettingsPage({
             <Input
               value={newSourceLocation}
               onChange={setNewSourceLocation}
-              placeholder={t("mc.sourceLocationPlaceholder")}
+              placeholder={
+                SOURCE_KINDS[newSourceKindIdx] === "internetArchive"
+                  ? t("mc.sourceLocationPlaceholderIa")
+                  : SOURCE_KINDS[newSourceKindIdx] === "httpIndex"
+                    ? t("mc.sourceLocationPlaceholderHttpIndex")
+                    : SOURCE_KINDS[newSourceKindIdx] === "browserSearch"
+                      ? t("mc.sourceLocationPlaceholderBrowserSearch")
+                      : t("mc.sourceLocationPlaceholder")
+              }
               onKeyDown={(e) => {
                 if (e.key === "Enter") void addSource();
               }}
@@ -1517,6 +1540,18 @@ export function SettingsPage({
             {t("mc.addSource")}
           </Button>
         </div>
+
+        {SOURCE_KINDS[newSourceKindIdx] === "browserSearch" && (
+          <div className="mch-field-col">
+            <span className="mc-caption">{t("mc.browserSearchHint")}</span>
+            {newSourceLocation.trim() && (
+              <span className="mc-caption" style={{ wordBreak: "break-all" }}>
+                {t("mc.browserSearchPreview")}{" "}
+                <code>{buildBrowserSearchUrl(newSourceLocation, "Elden Ring")}</code>
+              </span>
+            )}
+          </div>
+        )}
 
         {newSourceKindIdx === 1 && (
           <div className="mch-field-col">
@@ -1542,9 +1577,13 @@ export function SettingsPage({
                     {src.name}{" "}
                     <span className="mc-caption">
                       (
-                      {src.kind === "xenforo" || src.kind === "torrentApi"
-                        ? t("mc.sourceLive")
-                        : t("mc.sourceItems", { count: src.itemCount })}
+                      {src.kind === "browserSearch"
+                        ? t("mc.sourceBrowserSearch")
+                        : src.kind === "xenforo" ||
+                            src.kind === "torrentApi" ||
+                            (src.kind === "internetArchive" && src.itemCount === 0)
+                          ? t("mc.sourceLive")
+                          : t("mc.sourceItems", { count: src.itemCount })}
                       )
                     </span>
                   </span>
@@ -1571,13 +1610,15 @@ export function SettingsPage({
                       {t("mc.sourceEditScript")}
                     </Button>
                   )}
-                  <Button
-                    kind="ghost"
-                    disabled={mcBusy}
-                    onClick={() => void syncSource(src.id)}
-                  >
-                    {t("mc.syncSource")}
-                  </Button>
+                  {src.kind !== "browserSearch" && (
+                    <Button
+                      kind="ghost"
+                      disabled={mcBusy}
+                      onClick={() => void syncSource(src.id)}
+                    >
+                      {t("mc.syncSource")}
+                    </Button>
+                  )}
                   <Button
                     kind="danger"
                     disabled={mcBusy}

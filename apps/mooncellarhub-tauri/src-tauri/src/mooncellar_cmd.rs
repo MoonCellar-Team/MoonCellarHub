@@ -333,6 +333,35 @@ pub async fn mooncellar_import_sources(
                     skipped += 1;
                     continue;
                 }
+            } else if item.kind == SourceKind::InternetArchive {
+                match mooncellarhub_core::internet_archive::normalize_location(&location) {
+                    Ok((_, canonical)) => location = canonical,
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            } else if item.kind == SourceKind::HttpIndex {
+                match mooncellarhub_core::http_index::parse_scoped_url(&location) {
+                    Ok(mut scoped) => {
+                        if !scoped.path.ends_with('/') {
+                            scoped.path.push('/');
+                        }
+                        location = scoped.to_url_string();
+                    }
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            } else if item.kind == SourceKind::BrowserSearch {
+                match sources::validate_browser_search_template(&location) {
+                    Ok(valid) => location = valid,
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
             }
             let dedup_key = location.trim_end_matches('/').to_string();
             if existing_locations.contains(&dedup_key) {

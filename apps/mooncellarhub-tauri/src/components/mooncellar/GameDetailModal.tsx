@@ -17,7 +17,8 @@ import type { DownloadSource, DownloadTask, MatchedRelease, MoonCellarGame } fro
 import { PathPicker } from "../PathPicker";
 import { useTvFocusTrap } from "../tv/useTvFocusTrap";
 import { ForumResultsList } from "./ForumResultsList";
-import { mooncellarStatusLabel } from "./helpers";
+import { buildBrowserSearchUrl, mooncellarStatusLabel, openExternalUrl } from "./helpers";
+import { InternetArchiveResultsList } from "./InternetArchiveResultsList";
 import { TorrentApiResultsList } from "./TorrentApiResultsList";
 
 function DownloadGlyph({ size = 14 }: { size?: number }) {
@@ -101,6 +102,7 @@ export function GameDetailModal({
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingFiles, setDeletingFiles] = useState(false);
+  const [focusedBrowserSearch, setFocusedBrowserSearch] = useState(false);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const gameRef = useRef(game);
@@ -133,8 +135,17 @@ export function GameDetailModal({
   const liveSources = useMemo(
     () =>
       sources.filter(
-        (s) => s.enabled && (s.kind === "xenforo" || s.kind === "torrentApi"),
+        (s) =>
+          s.enabled &&
+          (s.kind === "xenforo" ||
+            s.kind === "torrentApi" ||
+            (s.kind === "internetArchive" && s.itemCount === 0)),
       ),
+    [sources],
+  );
+
+  const browserSearchSources = useMemo(
+    () => sources.filter((s) => s.enabled && s.kind === "browserSearch"),
     [sources],
   );
 
@@ -261,7 +272,12 @@ export function GameDetailModal({
       ]);
       return;
     }
-    const prompts: TvHudPrompt[] = [{ key: "A", label: t("tv.hudSelect") }];
+    const prompts: TvHudPrompt[] = [
+      {
+        key: "A",
+        label: focusedBrowserSearch ? t("liveForum.openBrowser") : t("tv.hudSelect"),
+      },
+    ];
     if (allPanes.length > 1) {
       prompts.push({ key: "LT", label: t("mc.sourcesTitle") });
       prompts.push({ key: "RT", label: t("mc.sourcesTitle") });
@@ -271,7 +287,7 @@ export function GameDetailModal({
     }
     prompts.push({ key: "B", label: t("tv.hudBack") });
     onTvHudChange(prompts);
-  }, [allPanes.length, confirmDeleteOpen, game, onTvHudChange, t, tvMode]);
+  }, [allPanes.length, confirmDeleteOpen, focusedBrowserSearch, game, onTvHudChange, t, tvMode]);
 
   useEffect(() => {
     setSelectedPane({ kind: "all" });
@@ -279,6 +295,7 @@ export function GameDetailModal({
     setCustomInstallDir("");
     setActiveTaskId(null);
     setReleases([]);
+    setFocusedBrowserSearch(false);
 
     const currentGame = gameRef.current;
     if (!gameId || !currentGame) {
@@ -712,6 +729,32 @@ export function GameDetailModal({
                   })}
                 </>
               )}
+
+              {browserSearchSources.length > 0 && (
+                <>
+                  <div className="mch-mc-source-rail__divider" />
+                  <span className="mch-tv-releases__rail-subhead">{t("mc.searchInBrowser")}</span>
+                  {browserSearchSources.map((src) => {
+                    const label = src.name || src.location;
+                    const targetUrl = buildBrowserSearchUrl(src.location, game.name);
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        data-mc-focusable=""
+                        className="mch-tv-releases__source-btn mch-tv-focusable"
+                        title={targetUrl}
+                        onFocus={() => setFocusedBrowserSearch(true)}
+                        onBlur={() => setFocusedBrowserSearch(false)}
+                        onClick={() => void openExternalUrl(targetUrl)}
+                      >
+                        <span className="mch-tv-releases__source-name">{label}</span>
+                        <span className="mch-tv-chip" aria-hidden="true">↗</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </aside>
 
             <div className="mch-tv-releases__pane">
@@ -851,6 +894,21 @@ export function GameDetailModal({
                     source={src}
                     game={game}
                     active={selectedPane.kind === "live" && selectedPane.sourceId === src.id}
+                    customInstallDir={customInstallDir}
+                    activeForGame={activeForGame}
+                    startingDownload={startingDownload}
+                    busy={busy}
+                    onStartingDownloadChange={setStartingDownload}
+                    onDownloadStarted={setActiveTaskId}
+                    onNotify={onNotify}
+                  />
+                ) : src.kind === "internetArchive" ? (
+                  <InternetArchiveResultsList
+                    key={`${game.id}:${src.id}`}
+                    source={src}
+                    game={game}
+                    active={selectedPane.kind === "live" && selectedPane.sourceId === src.id}
+                    tvMode
                     customInstallDir={customInstallDir}
                     activeForGame={activeForGame}
                     startingDownload={startingDownload}
@@ -1130,6 +1188,30 @@ export function GameDetailModal({
                   })}
                 </>
               )}
+
+              {browserSearchSources.length > 0 && (
+                <>
+                  <div className="mch-mc-source-rail__divider" />
+                  <span className="mch-mc-source-rail__heading">{t("mc.searchInBrowser")}</span>
+                  {browserSearchSources.map((src) => {
+                    const label = src.name || src.location;
+                    const targetUrl = buildBrowserSearchUrl(src.location, game.name);
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        data-mc-focusable=""
+                        className="mch-mc-source-tab"
+                        title={targetUrl}
+                        onClick={() => void openExternalUrl(targetUrl)}
+                      >
+                        <span className="mch-mc-source-tab__name">{label}</span>
+                        <span className="mch-mc-source-tab__count" aria-hidden="true">↗</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </aside>
 
             <div className="mch-mc-results-pane">
@@ -1202,6 +1284,20 @@ export function GameDetailModal({
               {liveSources.map((src) =>
                 src.kind === "xenforo" ? (
                   <ForumResultsList
+                    key={`${game.id}:${src.id}`}
+                    source={src}
+                    game={game}
+                    active={selectedPane.kind === "live" && selectedPane.sourceId === src.id}
+                    customInstallDir={customInstallDir}
+                    activeForGame={activeForGame}
+                    startingDownload={startingDownload}
+                    busy={busy}
+                    onStartingDownloadChange={setStartingDownload}
+                    onDownloadStarted={setActiveTaskId}
+                    onNotify={onNotify}
+                  />
+                ) : src.kind === "internetArchive" ? (
+                  <InternetArchiveResultsList
                     key={`${game.id}:${src.id}`}
                     source={src}
                     game={game}

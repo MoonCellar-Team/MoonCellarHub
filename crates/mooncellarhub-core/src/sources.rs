@@ -30,6 +30,12 @@ pub enum SourceKind {
     Xenforo,
     /// Live JSON torrent search & `.torrent` API (`location` = base URL).
     TorrentApi,
+    /// Internet Archive (`archive.org`) single item (MDAPI sync) or collection/search (live).
+    InternetArchive,
+    /// Open HTTP/HTTPS directory index (Nginx JSON / HTML autoindex) or WebDAV (`PROPFIND`).
+    HttpIndex,
+    /// URL template with `{query}` opened in the system browser (zero HTTP requests).
+    BrowserSearch,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,6 +156,45 @@ pub fn cache_path(paths: &HubPaths, source_id: &str) -> PathBuf {
     paths.sources_cache_dir().join(format!("{}.json", safe_id))
 }
 
+/// Validates a `SourceKind::BrowserSearch` URL template.
+///
+/// Requires an `http://` or `https://` URL with a non-empty host and no whitespace or
+/// control characters. The `{query}` placeholder is recommended but optional (when omitted,
+/// the UI appends `?q=<encoded>` or `&q=<encoded>`).
+pub fn validate_browser_search_template(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("Browser search URL template cannot be empty");
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| {
+            anyhow::anyhow!("Browser search URL template must start with http:// or https://")
+        })?;
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("Browser search URL template must not contain spaces or control characters");
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.starts_with('.') || authority.contains('{') {
+        bail!("Browser search URL template must have a valid host");
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Expands a validated `BrowserSearch` URL template by substituting URL-encoded `query`
+/// into `{query}`, or appending `?q=` / `&q=` when `{query}` is omitted.
+pub fn expand_browser_search_url(template: &str, query: &str) -> String {
+    let encoded = crate::internet_archive::url_encode_query(query.trim());
+    if template.contains("{query}") {
+        template.replace("{query}", &encoded)
+    } else if template.contains('?') {
+        format!("{}&q={}", template, encoded)
+    } else {
+        format!("{}?q={}", template, encoded)
+    }
+}
+
 /// Executes a user-configured update script or shell command for a local file source.
 /// If `raw` points directly to an existing `.py` or `.sh` file, invokes `python3` or `bash`.
 pub fn run_source_update_command(raw: &str) -> Result<()> {
@@ -258,6 +303,75 @@ pub fn sync_source_with_updater(
                 bail!("Live source location must start with http:// or https://");
             }
             source.location = trimmed;
+            source.last_synced_unix = Some(unix_now());
+            source.item_count = 0;
+            return Ok(0);
+        }
+        SourceKind::InternetArchive => {
+            let (canonical, outcome) =
+                crate::internet_archive::sync_location(paths, &source.location)
+                    .with_context(|| format!("Failed to sync Internet Archive source '{}'", source.name))?;
+            source.location = canonical;
+            let now = unix_now();
+            match outcome {
+                crate::internet_archive::IaSyncOutcome::SingleItem { title, releases } => {
+                    if source.name.trim().is_empty() {
+                        if let Some(t) = title {
+                            source.name = t;
+                        }
+                    }
+                    let count = releases.len();
+                    let cached = CachedSourceFeed {
+                        source_id: source.id.clone(),
+                        source_name: source.name.clone(),
+                        synced_at_unix: now,
+                        headers: BTreeMap::new(),
+                        releases,
+                    };
+                    store::write_json(&cache_path(paths, &source.id), &cached)?;
+                    source.last_synced_unix = Some(now);
+                    source.item_count = count;
+                    return Ok(count);
+                }
+                crate::internet_archive::IaSyncOutcome::LiveCollection { title } => {
+                    if source.name.trim().is_empty() {
+                        if let Some(t) = title {
+                            source.name = t;
+                        }
+                    }
+                    remove_source_cache(paths, &source.id);
+                    source.last_synced_unix = Some(now);
+                    source.item_count = 0;
+                    return Ok(0);
+                }
+            }
+        }
+        SourceKind::HttpIndex => {
+            let (canonical, releases) = crate::http_index::sync_http_index(
+                paths,
+                &source.location,
+                crate::http_index::DEFAULT_MAX_DEPTH,
+                crate::http_index::MAX_CRAWL_PAGES,
+            )
+            .with_context(|| format!("Failed to index HTTP/WebDAV source '{}'", source.name))?;
+            source.location = canonical;
+            let now = unix_now();
+            let count = releases.len();
+            let cached = CachedSourceFeed {
+                source_id: source.id.clone(),
+                source_name: source.name.clone(),
+                synced_at_unix: now,
+                headers: BTreeMap::new(),
+                releases,
+            };
+            store::write_json(&cache_path(paths, &source.id), &cached)?;
+            source.last_synced_unix = Some(now);
+            source.item_count = count;
+            return Ok(count);
+        }
+        SourceKind::BrowserSearch => {
+            let validated = validate_browser_search_template(&source.location)?;
+            source.location = validated;
             source.last_synced_unix = Some(unix_now());
             source.item_count = 0;
             return Ok(0);
@@ -1195,5 +1309,50 @@ mod tests {
         assert!(found.iter().any(|p| p.ends_with("Naruto.iso")));
         assert!(found.iter().any(|p| p.ends_with("EBOOT.BIN")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_and_expands_browser_search_templates() {
+        assert_eq!(
+            validate_browser_search_template("https://example.com/search?q={query}").unwrap(),
+            "https://example.com/search?q={query}"
+        );
+        assert_eq!(
+            validate_browser_search_template("http://nas.local:8080/find").unwrap(),
+            "http://nas.local:8080/find"
+        );
+        assert!(validate_browser_search_template("").is_err());
+        assert!(validate_browser_search_template("ftp://example.com/?q={query}").is_err());
+        assert!(validate_browser_search_template("javascript:alert(1)").is_err());
+        assert!(validate_browser_search_template("https://example.com/a b").is_err());
+        assert!(validate_browser_search_template("https://{query}/search").is_err());
+
+        assert_eq!(
+            expand_browser_search_url("https://example.com/search?q={query}", "Elden Ring"),
+            "https://example.com/search?q=Elden+Ring"
+        );
+        assert_eq!(
+            expand_browser_search_url("https://example.com/search", "Hollow Knight"),
+            "https://example.com/search?q=Hollow+Knight"
+        );
+        assert_eq!(
+            expand_browser_search_url("https://example.com/search?cat=games", "DOOM"),
+            "https://example.com/search?cat=games&q=DOOM"
+        );
+
+        let paths = HubPaths::with_root(std::env::temp_dir().join("mooncellarhub-test-browser-src"));
+        let mut src = DownloadSource {
+            id: "bs-1".into(),
+            name: "Example".into(),
+            kind: SourceKind::BrowserSearch,
+            location: "https://example.com/?s={query}".into(),
+            enabled: true,
+            last_synced_unix: None,
+            item_count: 5,
+            update_command: None,
+        };
+        assert_eq!(sync_source(&paths, &mut src).unwrap(), 0);
+        assert_eq!(src.item_count, 0);
+        assert!(src.last_synced_unix.is_some());
     }
 }
