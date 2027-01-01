@@ -1,4 +1,12 @@
-export const EMULATOR_TYPES = ["pcsx2", "retroarch", "dolphin", "eden", "rpcs3"] as const;
+export const EMULATOR_TYPES = [
+  "pcsx2",
+  "retroarch",
+  "dolphin",
+  "eden",
+  "rpcs3",
+  "duckstation",
+  "ppsspp",
+] as const;
 
 export type EmulatorType = (typeof EMULATOR_TYPES)[number];
 
@@ -47,6 +55,20 @@ export const DEFAULT_LAUNCHER_EXECUTABLE_SPECS: DefaultLauncherExecutableSpec[] 
     kind: "emulator",
   },
   {
+    key: "duckstation",
+    label: "DuckStation",
+    sub: "PlayStation (PS1)",
+    placeholder: "duckstation-qt / flatpak run org.duckstation.DuckStation",
+    kind: "emulator",
+  },
+  {
+    key: "ppsspp",
+    label: "PPSSPP",
+    sub: "PlayStation Portable (PSP)",
+    placeholder: "PPSSPPSDL / flatpak run org.ppsspp.PPSSPP",
+    kind: "emulator",
+  },
+  {
     key: "wine",
     label: "Wine",
     sub: "Windows (.exe)",
@@ -79,6 +101,8 @@ export const EMULATOR_DEFAULT_BIN: Record<EmulatorType, string> = {
   dolphin: "dolphin-emu",
   eden: "eden",
   rpcs3: "rpcs3",
+  duckstation: "duckstation-qt",
+  ppsspp: "PPSSPPSDL",
 };
 
 export const EMULATOR_FLATPAK_ID: Record<EmulatorType, string> = {
@@ -87,6 +111,8 @@ export const EMULATOR_FLATPAK_ID: Record<EmulatorType, string> = {
   dolphin: "org.DolphinEmu.dolphin-emu",
   eden: "dev.eden_emu.eden",
   rpcs3: "net.rpcs3.RPCS3",
+  duckstation: "org.duckstation.DuckStation",
+  ppsspp: "org.ppsspp.PPSSPP",
 };
 
 export const EMULATOR_ROM_PLACEHOLDER: Record<EmulatorType, string> = {
@@ -95,6 +121,8 @@ export const EMULATOR_ROM_PLACEHOLDER: Record<EmulatorType, string> = {
   dolphin: "/path/to/game.rvz",
   eden: "/path/to/game.nsp",
   rpcs3: "/path/to/PS3_GAME/USRDIR/EBOOT.BIN",
+  duckstation: "/path/to/game.chd",
+  ppsspp: "/path/to/game.iso",
 };
 
 export function emulatorExecPlaceholderArgs(type: string): {
@@ -148,12 +176,29 @@ export function inferLauncherType(filePath: string, hintText?: string): string {
     lower.endsWith(".iso") ||
     lower.endsWith(".chd") ||
     lower.endsWith(".cso") ||
-    lower.endsWith(".cue")
+    lower.endsWith(".cue") ||
+    lower.endsWith(".m3u")
   ) {
     if (ctx.includes("playstation 3") || ctx.includes("ps3")) return "rpcs3";
+    if (ctx.includes("psp") || ctx.includes("playstation portable")) return "ppsspp";
+    if (
+      ctx.includes("ps1") ||
+      ctx.includes("psx") ||
+      ctx.includes("playstation 1") ||
+      ctx.includes("duckstation")
+    ) {
+      return "duckstation";
+    }
     if (ctx.includes("gamecube") || ctx.includes("wii")) return "dolphin";
     if (ctx.includes("switch")) return "eden";
+    if (lower.endsWith(".cso")) return "ppsspp";
     return "pcsx2";
+  }
+  if (lower.endsWith(".pbp")) {
+    if (ctx.includes("ps1") || ctx.includes("psx") || ctx.includes("duckstation")) {
+      return "duckstation";
+    }
+    return "ppsspp";
   }
   if (
     lower.endsWith(".gba") ||
@@ -171,8 +216,7 @@ export function inferLauncherType(filePath: string, hintText?: string): string {
     lower.endsWith(".gen") ||
     lower.endsWith(".sms") ||
     lower.endsWith(".gg") ||
-    lower.endsWith(".pce") ||
-    lower.endsWith(".pbp")
+    lower.endsWith(".pce")
   ) {
     return "retroarch";
   }

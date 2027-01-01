@@ -165,6 +165,10 @@ function inferMooncellarPlatformHint(launcher: Launcher): string | null {
       return "ps2";
     case "rpcs3":
       return "ps3";
+    case "duckstation":
+      return "ps1";
+    case "ppsspp":
+      return "psp";
     case "eden":
       return "switch";
     case "dolphin":

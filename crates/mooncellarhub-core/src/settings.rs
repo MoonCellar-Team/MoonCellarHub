@@ -544,7 +544,7 @@ cyan_-f_end - create a fullscreen window.\n"
             example_value: Some("SDL_VIDEODRIVER=input_value".to_string()),
             default_value: Some("wayland".to_string()),
             text: "Select SDL display backend (Examples: cyan_wayland_end, cyan_x11_end)".to_string(),
-            limitation: limitation(&[], &["linux", "umu-native", "retroarch", "eden"], &[]),
+            limitation: limitation(&[], &["linux", "umu-native", "retroarch", "eden", "ppsspp"], &[]),
             ..Default::default()
         },
         SettingDef {
@@ -552,7 +552,7 @@ cyan_-f_end - create a fullscreen window.\n"
             example_value: Some("QT_QPA_PLATFORM=input_value".to_string()),
             default_value: Some("wayland".to_string()),
             text: "Select Qt display platform for emulator UI (Examples: cyan_wayland_end, cyan_xcb_end)".to_string(),
-            limitation: limitation(&[], &["pcsx2", "dolphin", "eden", "rpcs3"], &[]),
+            limitation: limitation(&[], &["pcsx2", "dolphin", "eden", "rpcs3", "duckstation"], &[]),
             ..Default::default()
         },
     ];

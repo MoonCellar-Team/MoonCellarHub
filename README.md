@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MoonCellar%201.0-374151?style=flat-square" alt="License"></a>
 </p>
 
-Configure a game once — **UMU / Proton**, **Wine**, **Legendary (Epic Games)**, **RetroArch**, standalone emulators (**PCSX2**, **Dolphin**, **RPCS3**, **Eden**), or native **Linux** — and launch it from MoonCellarHub, standalone shell scripts, your desktop menu, or **Steam** with synced artwork. Built on a shared Rust core (`crates/mooncellarhub-core`) and a **Tauri 2 + React 19** UI powered by [`mooncellar-ui-kit`](https://github.com/MoonCellar-Team/mooncellar-ui-kit).
+Configure a game once — **UMU / Proton**, **Wine**, **Legendary (Epic Games)**, **RetroArch**, standalone emulators (**PCSX2**, **Dolphin**, **RPCS3**, **Eden**, **DuckStation**, **PPSSPP**), or native **Linux** — and launch it from MoonCellarHub, standalone shell scripts, your desktop menu, or **Steam** with synced artwork. Built on a shared Rust core (`crates/mooncellarhub-core`) and a **Tauri 2 + React 19** UI powered by [`mooncellar-ui-kit`](https://github.com/MoonCellar-Team/mooncellar-ui-kit).
 
 <p align="center">
   <img src="docs/screenshots/launchers.png" width="100%" alt="MoonCellarHub Launchers">
@@ -47,7 +47,7 @@ Configure a game once — **UMU / Proton**, **Wine**, **Legendary (Epic Games)**
 <details>
 <summary><b>Unified Launcher Editor</b></summary>
 
-- Supports all 10 launcher types (`umu`, `proton`, `wine`, `legendary`, `retroarch`, `pcsx2`, `dolphin`, `rpcs3`, `eden`, `linux`) — including native and Flatpak emulators.
+- Supports all 12 launcher types (`umu`, `proton`, `wine`, `legendary`, `retroarch`, `pcsx2`, `dolphin`, `rpcs3`, `eden`, `duckstation`, `ppsspp`, `linux`) — including native and Flatpak emulators.
 - Built-in **Game files** sidebar and **Disc Installer Assistant** for `.iso` / `.bin` / `.mdf` releases.
 - Prefix and Proton/runner pickers, plus **UMU** `GAMEID` / `protonfixes` search modal.
 - **SteamGridDB** &amp; **MoonCellar** artwork manager (icon, poster, banner, hero, logo).

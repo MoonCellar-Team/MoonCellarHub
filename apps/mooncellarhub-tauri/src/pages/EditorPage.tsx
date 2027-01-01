@@ -69,6 +69,8 @@ const TYPES = [
   "dolphin",
   "eden",
   "rpcs3",
+  "duckstation",
+  "ppsspp",
   "linux",
 ];
 const UMU_STORE_PRESETS: Array<{ value: string; label?: string; sub: string }> = [
