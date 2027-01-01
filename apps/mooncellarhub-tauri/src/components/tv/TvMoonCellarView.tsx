@@ -313,7 +313,12 @@ export function TvMoonCellarView({
   }, [focusedDownloadedDir, modalOpen, onTvHudChange, t]);
 
   const focusedHeroArt =
-    focusedGame?.bannerImage || focusedGame?.backgroundImage || focusedGame?.cover || null;
+    focusedGame?.bannerImage ||
+    focusedGame?.backgroundImage ||
+    focusedGame?.artworks?.[0] ||
+    focusedGame?.screenshots?.[0] ||
+    focusedGame?.cover ||
+    null;
   const focusedCommunityRating = focusedGame
     ? (focusedGame.rating ?? focusedGame.averageRating)
     : undefined;

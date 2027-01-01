@@ -471,7 +471,13 @@ export function GameDetailModal({
 
   if (tvMode) {
     if (!game) return null;
-    const heroArt = game.bannerImage || game.backgroundImage || game.cover || null;
+    const heroArt =
+      game.bannerImage ||
+      game.backgroundImage ||
+      game.artworks?.[0] ||
+      game.screenshots?.[0] ||
+      game.cover ||
+      null;
 
     return (
       <div
