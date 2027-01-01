@@ -94,6 +94,14 @@ pub struct ProcessManager {
     inner: Arc<Mutex<BTreeMap<String, RunningEntry>>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DiscoveredRun {
+    launcher_name: String,
+    run_id: String,
+    pid: u32,
+    pgid: i32,
+}
+
 impl ProcessManager {
     pub fn snapshot(&self) -> Vec<RunningLauncherDto> {
         let Ok(guard) = self.inner.lock() else {
@@ -230,10 +238,86 @@ impl ProcessManager {
         let app_handle = app.clone();
         let initial_name = launcher_name.to_string();
         std::thread::spawn(move || {
-            monitor_process(inner, app_handle, paths, child, initial_name, run_id, pgid);
+            monitor_process(
+                inner,
+                app_handle,
+                paths,
+                Some(child),
+                initial_name,
+                run_id,
+                pgid,
+            );
         });
 
         Ok(dto)
+    }
+
+    /// Scans `/proc` for live processes tagged with `MOONCELLARHUB_RUN_ID` and
+    /// `MOONCELLARHUB_LAUNCHER` (e.g. games that stayed alive across a hub restart)
+    /// and re-attaches monitoring, stop controls, playtime tracking, and presence.
+    pub fn reattach_running(&self, app: &AppHandle, paths: HubPaths) -> usize {
+        let discovered = discover_tagged_runs();
+        if discovered.is_empty() {
+            return 0;
+        }
+
+        let cfg = store::load_app_config(&paths).unwrap_or_default();
+        let now_instant = Instant::now();
+        let now_unix = unix_now_secs();
+        let mut attached = Vec::new();
+
+        if let Ok(mut guard) = self.inner.lock() {
+            for run in discovered {
+                if guard.contains_key(&run.launcher_name) {
+                    continue;
+                }
+                let base_playtime_seconds = cfg.playtime_for(&run.launcher_name);
+                let entry = RunningEntry {
+                    run_id: run.run_id.clone(),
+                    name: run.launcher_name.clone(),
+                    pid: run.pid,
+                    pgid: run.pgid,
+                    started_at: now_instant,
+                    started_at_unix: now_unix,
+                    base_playtime_seconds,
+                    flushed_seconds: 0,
+                    stopping: false,
+                };
+                guard.insert(run.launcher_name.clone(), entry);
+                attached.push(run);
+            }
+        }
+
+        if attached.is_empty() {
+            return 0;
+        }
+
+        emit_running_snapshot(app, &self.inner);
+        self.refresh_presence(paths.clone());
+
+        for run in &attached {
+            let inner = Arc::clone(&self.inner);
+            let app_handle = app.clone();
+            let paths_clone = paths.clone();
+            let initial_name = run.launcher_name.clone();
+            let run_id = run.run_id.clone();
+            let pgid = run.pgid;
+            let _ = std::thread::Builder::new()
+                .name(format!("mch-reattach-{}", run.pid))
+                .spawn(move || {
+                    monitor_process(
+                        inner,
+                        app_handle,
+                        paths_clone,
+                        None,
+                        initial_name,
+                        run_id,
+                        pgid,
+                    );
+                });
+        }
+
+        attached.len()
     }
 
     pub fn stop_launcher(&self, app: &AppHandle, name: &str) -> Result<bool, String> {
@@ -327,28 +411,32 @@ fn monitor_process(
     inner: Arc<Mutex<BTreeMap<String, RunningEntry>>>,
     app: AppHandle,
     paths: HubPaths,
-    mut child: std::process::Child,
+    mut child: Option<std::process::Child>,
     initial_name: String,
     run_id: String,
     pgid: i32,
 ) {
-    let mut child_exited = false;
+    let mut child_exited = child.is_none();
     let mut last_flush = Instant::now();
     let mut last_presence = Instant::now();
 
     loop {
         if !child_exited {
-            match child.try_wait() {
-                Ok(Some(_)) | Err(_) => {
-                    child_exited = true;
+            if let Some(ref mut proc_child) = child {
+                match proc_child.try_wait() {
+                    Ok(Some(_)) | Err(_) => {
+                        child_exited = true;
+                    }
+                    Ok(None) => {}
                 }
-                Ok(None) => {}
+            } else {
+                child_exited = true;
             }
         }
 
         if child_exited {
             #[cfg(unix)]
-            let pgrp_alive = pgid > 0 && unsafe { kill(-pgid, 0) == 0 };
+            let pgrp_alive = pgid > 1 && unsafe { kill(-pgid, 0) == 0 };
             #[cfg(not(unix))]
             let pgrp_alive = false;
 
@@ -593,6 +681,142 @@ fn environ_has_prefix(raw: &[u8], prefix: &[u8]) -> bool {
         .any(|entry| entry.starts_with(prefix) && entry.len() > prefix.len())
 }
 
+fn environ_value<'a>(raw: &'a [u8], prefix: &[u8]) -> Option<&'a str> {
+    raw.split(|&b| b == 0).find_map(|entry| {
+        let val = entry.strip_prefix(prefix)?;
+        if val.is_empty() {
+            return None;
+        }
+        std::str::from_utf8(val).ok()
+    })
+}
+
+fn parse_run_id_timestamp(run_id: &str) -> u64 {
+    let mut parts = run_id.split('-');
+    let _pid = parts.next();
+    parts
+        .next()
+        .and_then(|ts| ts.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// Discovers live MoonCellarHub-launched runs from `/proc` so the hub can
+/// re-attach to running games after a restart.
+fn discover_tagged_runs() -> Vec<DiscoveredRun> {
+    let self_pid = std::process::id() as i32;
+    let self_pgrp = fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| parse_proc_stat_state_and_pgrp(&s))
+        .map(|(_, pgrp)| pgrp)
+        .unwrap_or(0);
+    let run_id_prefix = format!("{ENV_RUN_ID}=");
+    let name_prefix = format!("{ENV_LAUNCHER_NAME}=");
+
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+
+    struct TaggedProc {
+        pid: i32,
+        pgrp: i32,
+        run_id: String,
+        launcher_name: String,
+    }
+
+    let mut tagged = Vec::new();
+    let mut untagged_pgrps: HashSet<i32> = HashSet::new();
+
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<i32>() else {
+            continue;
+        };
+        if pid <= 1 || pid == self_pid {
+            continue;
+        }
+        let proc_dir = entry.path();
+        let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) else {
+            continue;
+        };
+        let Some((state, pgrp)) = parse_proc_stat_state_and_pgrp(&stat) else {
+            continue;
+        };
+        if state == 'Z' || state == 'X' {
+            continue;
+        }
+
+        if let Ok(environ) = fs::read(proc_dir.join("environ")) {
+            if let (Some(run_id), Some(launcher_name)) = (
+                environ_value(&environ, run_id_prefix.as_bytes()),
+                environ_value(&environ, name_prefix.as_bytes()),
+            ) {
+                tagged.push(TaggedProc {
+                    pid,
+                    pgrp,
+                    run_id: run_id.to_string(),
+                    launcher_name: launcher_name.to_string(),
+                });
+                continue;
+            }
+        }
+        untagged_pgrps.insert(pgrp);
+    }
+
+    if tagged.is_empty() {
+        return Vec::new();
+    }
+
+    // Group tagged processes by (launcher_name, run_id).
+    let mut by_run: BTreeMap<(String, String), Vec<(i32, i32)>> = BTreeMap::new();
+    for proc_info in tagged {
+        by_run
+            .entry((proc_info.launcher_name, proc_info.run_id))
+            .or_default()
+            .push((proc_info.pid, proc_info.pgrp));
+    }
+
+    // Pick the newest run per launcher_name (in case multiple runs exist).
+    let mut best_by_launcher: BTreeMap<String, (u64, DiscoveredRun)> = BTreeMap::new();
+    for ((launcher_name, run_id), mut procs) in by_run {
+        procs.sort_by_key(|(pid, _)| *pid);
+        // Prefer a process that is its own dedicated process group leader.
+        let leader = procs.iter().copied().find(|(pid, pgrp)| {
+            *pid == *pgrp && *pgrp > 1 && *pgrp != self_pgrp && !untagged_pgrps.contains(pgrp)
+        });
+        let (pid, pgid) = if let Some((lpid, lpgrp)) = leader {
+            (lpid as u32, lpgrp)
+        } else {
+            let (first_pid, first_pgrp) = procs[0];
+            let safe_pgid = if first_pgrp > 1
+                && first_pgrp != self_pgrp
+                && !untagged_pgrps.contains(&first_pgrp)
+            {
+                first_pgrp
+            } else {
+                0
+            };
+            (first_pid as u32, safe_pgid)
+        };
+        let ts = parse_run_id_timestamp(&run_id);
+        let candidate = DiscoveredRun {
+            launcher_name: launcher_name.clone(),
+            run_id,
+            pid,
+            pgid,
+        };
+        match best_by_launcher.get(&launcher_name) {
+            Some((prev_ts, _)) if *prev_ts > ts => {}
+            _ => {
+                best_by_launcher.insert(launcher_name, (ts, candidate));
+            }
+        }
+    }
+
+    best_by_launcher.into_values().map(|(_, run)| run).collect()
+}
+
 /// Scans `/proc` for all live (non-zombie) processes belonging to `pgid`
 /// or carrying `MOONCELLARHUB_RUN_ID=<run_id>` in their environment.
 fn find_pids_for_run(pgid: i32, run_id: &str) -> Vec<i32> {
@@ -625,7 +849,7 @@ fn find_pids_for_run(pgid: i32, run_id: &str) -> Vec<i32> {
         if state == 'Z' || state == 'X' {
             continue;
         }
-        if proc_pgrp == pgid {
+        if pgid > 1 && proc_pgrp == pgid {
             result.push(pid);
             continue;
         }
@@ -703,6 +927,49 @@ mod tests {
         assert!(environ_has_prefix(raw, b"MOONCELLARHUB_RUN_ID="));
         assert!(environ_has_prefix(raw, b"MOONCELLARHUB_LAUNCHER="));
         assert!(!environ_has_prefix(b"MOONCELLARHUB_RUN_ID=\0", b"MOONCELLARHUB_RUN_ID="));
+        assert_eq!(
+            environ_value(raw, b"MOONCELLARHUB_RUN_ID="),
+            Some("42-100-1")
+        );
+        assert_eq!(
+            environ_value(raw, b"MOONCELLARHUB_LAUNCHER="),
+            Some("Hades II")
+        );
+        assert_eq!(parse_run_id_timestamp("42-1700000000-1"), 1700000000);
+    }
+
+    #[test]
+    fn discovers_tagged_running_process_from_proc() {
+        let run_id = format!("{}-{}-999", std::process::id(), unix_now_secs());
+        let launcher_name = format!("__mch_reattach_test_{}", std::process::id());
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
+            .arg("sleep 30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env(ENV_RUN_ID, &run_id)
+            .env(ENV_LAUNCHER_NAME, &launcher_name);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = cmd.spawn().expect("spawn tagged sleep");
+        let pgid = child.id() as i32;
+
+        std::thread::sleep(Duration::from_millis(100));
+        let discovered = discover_tagged_runs();
+        let found = discovered
+            .iter()
+            .find(|r| r.launcher_name == launcher_name && r.run_id == run_id)
+            .cloned();
+
+        signal_run(pgid, &run_id, SIGKILL);
+        let _ = child.wait();
+
+        let found = found.expect("expected discover_tagged_runs to find spawned tagged process");
+        assert_eq!(found.pgid, pgid);
     }
 
     #[test]

@@ -1644,6 +1644,8 @@ pub fn run() {
                 let _ = app
                     .asset_protocol_scope()
                     .allow_directory(paths.root(), true);
+                app.state::<process_manager::ProcessManager>()
+                    .reattach_running(app.handle(), paths);
             }
             window_state::restore(app);
             tray::setup(app);
