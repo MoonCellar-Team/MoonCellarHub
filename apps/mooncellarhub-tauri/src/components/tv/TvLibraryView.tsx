@@ -317,16 +317,27 @@ export function TvLibraryView({
           const isFav = Boolean(launcher.info.favorite);
           const exportInfo = launcherExports[launcher.name];
           const seconds = launcherPlaytime[launcher.name] ?? 0;
+          const isSelected = focusedLauncher?.name === launcher.name;
 
           return (
             <button
               key={launcher.name}
               type="button"
-              className="mch-tv-card mch-tv-focusable"
+              className={`mch-tv-card mch-tv-focusable${isSelected ? " is-selected" : ""}`}
               data-mc-focusable=""
               onFocus={() => setFocusedName(launcher.name)}
-              onMouseEnter={() => setFocusedName(launcher.name)}
-              onClick={() => (isRunning ? onStop(launcher.name) : onRun(launcher.name))}
+              onClick={(e) => {
+                if (e.detail > 0) {
+                  document.querySelectorAll("[data-mc-focused='true']").forEach((prev) => {
+                    if (prev !== e.currentTarget) prev.removeAttribute("data-mc-focused");
+                  });
+                  e.currentTarget.setAttribute("data-mc-focused", "true");
+                  setFocusedName(launcher.name);
+                  return;
+                }
+                if (isRunning) onStop(launcher.name);
+                else onRun(launcher.name);
+              }}
             >
               <div className="mch-tv-card__art">
                 {imgSrc && <img className="mch-tv-card__img" src={imgSrc} alt="" loading="lazy" />}

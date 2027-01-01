@@ -559,16 +559,26 @@ export function TvLegendaryView({
                   const hasUpdate = Boolean(updateInfo?.updateAvailable);
                   const task = activeTaskByApp[g.appName];
                   const artSrc = g.bannerUrl || g.posterUrl || null;
+                  const isSelected = focusedGame?.appName === g.appName;
 
                   return (
                     <button
                       key={g.appName}
                       type="button"
-                      className="mch-tv-card mch-tv-catalog-card mch-tv-focusable"
+                      className={`mch-tv-card mch-tv-catalog-card mch-tv-focusable${isSelected ? " is-selected" : ""}`}
                       data-mc-focusable=""
                       onFocus={() => setFocusedAppName(g.appName)}
-                      onMouseEnter={() => setFocusedAppName(g.appName)}
-                      onClick={() => handlePrimaryAction(g)}
+                      onClick={(e) => {
+                        if (e.detail > 0) {
+                          document.querySelectorAll("[data-mc-focused='true']").forEach((prev) => {
+                            if (prev !== e.currentTarget) prev.removeAttribute("data-mc-focused");
+                          });
+                          e.currentTarget.setAttribute("data-mc-focused", "true");
+                          setFocusedAppName(g.appName);
+                          return;
+                        }
+                        handlePrimaryAction(g);
+                      }}
                     >
                       <div className="mch-tv-card__art">
                         {artSrc && (

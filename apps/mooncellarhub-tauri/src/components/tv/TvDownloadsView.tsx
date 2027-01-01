@@ -138,11 +138,17 @@ export function TvDownloadsView({
               <button
                 key={task.id}
                 type="button"
-                className="mch-tv-dl-card mch-tv-focusable"
+                className={`mch-tv-dl-card mch-tv-focusable${focusedId === task.id ? " is-selected" : ""}`}
                 data-mc-focusable=""
                 onFocus={() => setFocusedId(task.id)}
-                onMouseEnter={() => setFocusedId(task.id)}
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.detail > 0) {
+                    document.querySelectorAll("[data-mc-focused='true']").forEach((prev) => {
+                      if (prev !== e.currentTarget) prev.removeAttribute("data-mc-focused");
+                    });
+                    e.currentTarget.setAttribute("data-mc-focused", "true");
+                    setFocusedId(task.id);
+                  }
                   if (canCreate) onCreateLauncher(task);
                   else if (active) void onCancel(task.id);
                   else setDrawerTask(task);

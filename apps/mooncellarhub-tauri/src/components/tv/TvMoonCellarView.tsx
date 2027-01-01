@@ -23,7 +23,6 @@ interface TvMoonCellarGridProps {
   downloadsBySlug: Map<string, DownloadTask>;
   getDownloadedDir: (game: MoonCellarGame) => string | null;
   onFocusGame: (gameId: string) => void;
-  onHoverGame: (gameId: string) => void;
   onActivateGame: (game: MoonCellarGame) => void;
 }
 
@@ -34,7 +33,6 @@ const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
   downloadsBySlug,
   getDownloadedDir,
   onFocusGame,
-  onHoverGame,
   onActivateGame,
 }: TvMoonCellarGridProps) {
   const { t } = useI18n();
@@ -57,8 +55,17 @@ const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
             className="mch-tv-card mch-tv-catalog-card mch-tv-focusable"
             data-mc-focusable=""
             onFocus={() => onFocusGame(game.id)}
-            onMouseEnter={() => onHoverGame(game.id)}
-            onClick={() => onActivateGame(game)}
+            onClick={(e) => {
+              if (e.detail > 0) {
+                document.querySelectorAll("[data-mc-focused='true']").forEach((prev) => {
+                  if (prev !== e.currentTarget) prev.removeAttribute("data-mc-focused");
+                });
+                e.currentTarget.setAttribute("data-mc-focused", "true");
+                onFocusGame(game.id);
+                return;
+              }
+              onActivateGame(game);
+            }}
           >
             <div className="mch-tv-card__art">
               {artSrc && (
@@ -203,7 +210,6 @@ export function TvMoonCellarView({
   const releasesCacheRef = useRef<Map<string, MatchedRelease[]>>(new Map());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const lastPointerMoveRef = useRef(0);
 
   const downloadsBySlug = useMemo(() => {
     const map = new Map<string, DownloadTask>();
@@ -353,11 +359,6 @@ export function TvMoonCellarView({
     setFocusedGameId((prev) => (prev === gameId ? prev : gameId));
   }, []);
 
-  const handleHoverGame = useCallback((gameId: string) => {
-    if (Date.now() - lastPointerMoveRef.current > 160) return;
-    setFocusedGameId((prev) => (prev === gameId ? prev : gameId));
-  }, []);
-
   const handleActivateGame = useCallback((game: MoonCellarGame) => {
     handlePrimaryActionRef.current(game);
   }, []);
@@ -472,13 +473,7 @@ export function TvMoonCellarView({
 
       <div className="mch-tv-catalog__body">
         <div className="mch-tv-catalog__left">
-          <div
-            ref={scrollRef}
-            className="mch-tv-catalog__scroll"
-            onPointerMove={() => {
-              lastPointerMoveRef.current = Date.now();
-            }}
-          >
+          <div ref={scrollRef} className="mch-tv-catalog__scroll">
             {activeTab !== "all" && activeTab !== "installed" && !isSignedIn ? (
               <div className="mch-tv-catalog__empty">
                 <p>{t("mc.signInForLists")}</p>
@@ -510,7 +505,6 @@ export function TvMoonCellarView({
                 downloadsBySlug={downloadsBySlug}
                 getDownloadedDir={getDownloadedDir}
                 onFocusGame={handleFocusGame}
-                onHoverGame={handleHoverGame}
                 onActivateGame={handleActivateGame}
               />
             )}
