@@ -15,6 +15,7 @@
   1. Decide which existing options apply and which must be excluded via `limitation.launcher` / `limitation.video` / `limitation.file` or runner/runtime context rules.
   2. Verify command generation (`crates/mooncellarhub-core/src/command.rs`) — argument placement (`Add arguments`), `preLaunch`/`postLaunch`, and Flatpak `--env=` forwarding when applicable.
   3. Identify useful launcher-specific options to add to the built-in catalog (with proper limitations and `en`/`ru` i18n labels) and exclude obsolete or no-op options.
+- **Dual UI Layouts (Desktop + TV / Gamepad Mode):** MoonCellarHub ships **two first-class UI layouts** — **Desktop** and **TV / Gamepad mode** (e.g. `GameDetailModal` Desktop vs TV branches, `LaunchersPage` vs `TvLaunchersView`, `MoonCellarPage` vs `TvMoonCellarView`, `TvTwoPane`, `data-mc-focusable` / `mch-tv-focusable`, and footer button hints). Every UI feature, modal, panel, or task specification **must** account for and implement both Desktop and TV/gamepad layouts with full D-pad/controller navigation — never Desktop-only.
 - **Checks:**
   - Rust workspace: `cargo test --workspace`
   - Tauri frontend: `cd apps/mooncellarhub-tauri && bun run build`
