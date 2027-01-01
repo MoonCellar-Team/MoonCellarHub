@@ -516,6 +516,8 @@ const en = {
   "launchers.deleteDesc": "The launcher will be removed from the list. Optionally remove related files:",
   "launchers.deleteScript": "Remove generated .sh script",
   "launchers.deleteDesktop": "Remove .desktop shortcut",
+  "launchers.deletePrefix": "Remove prefix directory",
+  "launchers.deletePrefixShared": "Used by other launchers ({count})",
 
   // Editor page
   "editor.editTitle": "Editing: {name}",
@@ -1396,6 +1398,8 @@ const ru: Record<MessageKey, string> = {
   "launchers.deleteDesc": "Лаунчер будет удалён из списка. Дополнительно можно удалить связанные файлы:",
   "launchers.deleteScript": "Удалить сгенерированный .sh скрипт",
   "launchers.deleteDesktop": "Удалить ярлык .desktop",
+  "launchers.deletePrefix": "Удалить папку префикса",
+  "launchers.deletePrefixShared": "Используется в других лаунчерах ({count})",
 
   // Editor page
   "editor.editTitle": "Редактирование: {name}",

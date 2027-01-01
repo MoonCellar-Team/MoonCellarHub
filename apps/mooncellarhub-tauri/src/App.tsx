@@ -1129,8 +1129,8 @@ export function App() {
             onGenerate={(kind, only) =>
               void runTask(t("task.generate"), "generate_launchers", { kind, only: only ?? null })
             }
-            onDelete={(name, scripts, desktop) =>
-              void runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
+            onDelete={(name, scripts, desktop, prefix) =>
+              void runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop, prefix })
             }
             onHudChange={updateTvHudPrompts}
             actionSignal={tvActionSignal}
@@ -1170,8 +1170,8 @@ export function App() {
           onRemoveExport={(kind, name) =>
             runTask(t("task.generate"), "remove_launcher_export", { kind, name })
           }
-          onDelete={(name, scripts, desktop) =>
-            runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
+          onDelete={(name, scripts, desktop, prefix) =>
+            runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop, prefix })
           }
           onImportFaugus={async (options) => {
             await runTask(t("task.importFaugus"), "faugus_import_games", { options });

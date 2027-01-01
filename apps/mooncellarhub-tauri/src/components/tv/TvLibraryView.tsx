@@ -65,7 +65,7 @@ export function TvLibraryView({
   onStop: (name: string) => void;
   onToggleFavorite: (name: string, favorite: boolean) => void;
   onGenerate: (kind: "scripts" | "desktop" | "steam", only?: string) => void;
-  onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
+  onDelete: (name: string, scripts: boolean, desktop: boolean, prefix?: boolean) => void;
   onHudChange: (prompts: TvHudPrompt[]) => void;
   actionSignal: { type: string; seq: number } | null;
 }) {
@@ -488,7 +488,7 @@ export function TvLibraryView({
                 onClick={() => {
                   const name = drawerLauncher.name;
                   setDrawerLauncher(null);
-                  onDelete(name, true, true);
+                  onDelete(name, true, true, false);
                 }}
               >
                 <span>✕ {t("common.delete")}</span>

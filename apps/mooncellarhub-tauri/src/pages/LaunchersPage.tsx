@@ -310,7 +310,7 @@ export function LaunchersPage({
   onForceKillAll: () => void;
   onGenerate: (kind: "scripts" | "desktop" | "all", only?: string) => void;
   onRemoveExport: (kind: "scripts" | "desktop" | "steam", name: string) => void;
-  onDelete: (name: string, scripts: boolean, desktop: boolean) => void;
+  onDelete: (name: string, scripts: boolean, desktop: boolean, prefix: boolean) => void;
   onImportFaugus: (options: FaugusImportOptions) => Promise<void>;
   onImportLutris: (options: LutrisImportOptions) => Promise<void>;
   onImportWlib: (options: WlibImportOptions) => Promise<void>;
@@ -337,6 +337,7 @@ export function LaunchersPage({
   const [steamBulkOpen, setSteamBulkOpen] = useState(false);
   const [delScripts, setDelScripts] = useState(true);
   const [delDesktop, setDelDesktop] = useState(true);
+  const [delPrefix, setDelPrefix] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<0 | 1 | 2>(0);
   const [openMenu, setOpenMenu] = useState<"import" | "build" | null>(null);
@@ -346,6 +347,32 @@ export function LaunchersPage({
   const toolbarRef = useRef<HTMLDivElement>(null);
 
   const revFor = (name: string) => artworkRev + (artworkRevs?.[name] ?? 0);
+
+  const normalizePrefixPath = (value?: string | null) =>
+    (value ?? "").trim().replace(/\/+$/, "");
+
+  const isSharedDefaultPrefix = (normalized: string) =>
+    /\/(\.umu|\.proton)$/.test(normalized) || /\/compatdata(\/|$)/.test(normalized);
+
+  const countOtherLaunchersUsingPrefix = (launcher: Launcher) => {
+    const norm = normalizePrefixPath(launcher.info.prefix);
+    if (!norm) return 0;
+    return launchers.filter(
+      (other) => other.name !== launcher.name && normalizePrefixPath(other.info.prefix) === norm,
+    ).length;
+  };
+
+  const openDeleteModal = (launcher: Launcher) => {
+    const norm = normalizePrefixPath(launcher.info.prefix);
+    const sharedCount = countOtherLaunchersUsingPrefix(launcher);
+    setDeleteTarget(launcher);
+    setDelScripts(true);
+    setDelDesktop(true);
+    setDelPrefix(Boolean(norm) && sharedCount === 0 && !isSharedDefaultPrefix(norm));
+  };
+
+  const deletePrefix = deleteTarget ? normalizePrefixPath(deleteTarget.info.prefix) : "";
+  const sharedPrefixCount = deleteTarget ? countOtherLaunchersUsingPrefix(deleteTarget) : 0;
 
   const changeViewMode = (idx: number) => {
     const next = VIEW_MODES[idx] ?? "list";
@@ -687,11 +714,7 @@ export function LaunchersPage({
         kind="danger"
         label={t("common.delete")}
         disabled={busy}
-        onClick={() => {
-          setDeleteTarget(launcher);
-          setDelScripts(true);
-          setDelDesktop(true);
-        }}
+        onClick={() => openDeleteModal(launcher)}
       />
     </>
     );
@@ -809,9 +832,7 @@ export function LaunchersPage({
                 className="mch-popover__item mch-popover__item--danger"
                 onClick={() => {
                   setOpenMoreName(null);
-                  setDeleteTarget(launcher);
-                  setDelScripts(true);
-                  setDelDesktop(true);
+                  openDeleteModal(launcher);
                 }}
               >
                 <span className="mch-popover__item-label">
@@ -1433,7 +1454,7 @@ export function LaunchersPage({
               kind="danger"
               onClick={() => {
                 if (!deleteTarget) return;
-                onDelete(deleteTarget.name, delScripts, delDesktop);
+                onDelete(deleteTarget.name, delScripts, delDesktop, Boolean(deletePrefix) && delPrefix);
                 setDeleteTarget(null);
               }}
             >
@@ -1458,6 +1479,26 @@ export function LaunchersPage({
           checked={delDesktop}
           onChange={setDelDesktop}
         />
+        {deletePrefix && (
+          <>
+            <ToggleSwitch
+              label={t("launchers.deletePrefix")}
+              checked={delPrefix}
+              onChange={setDelPrefix}
+            />
+            <p className="mc-caption" style={{ marginTop: -4, wordBreak: "break-all" }}>
+              {deletePrefix}
+              {sharedPrefixCount > 0 && (
+                <>
+                  {" — "}
+                  <strong style={{ color: "var(--color-danger, #ff6b6b)" }}>
+                    {t("launchers.deletePrefixShared", { count: sharedPrefixCount })}
+                  </strong>
+                </>
+              )}
+            </p>
+          </>
+        )}
       </Modal>
 
       {importOpen && (

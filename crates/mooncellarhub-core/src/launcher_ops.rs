@@ -402,6 +402,70 @@ pub fn remove_generated(paths: &HubPaths, launcher: &Launcher, scripts: bool, de
     }
 }
 
+fn normalize_prefix_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "/" {
+        "/".to_string()
+    } else {
+        trimmed.trim_end_matches('/').to_string()
+    }
+}
+
+fn is_safe_prefix_dir_to_remove(paths: &HubPaths, dir: &Path) -> bool {
+    let candidate = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if candidate.parent().is_none() {
+        return false;
+    }
+    let protected = [
+        paths.home().to_path_buf(),
+        paths.root().to_path_buf(),
+        paths.prefixes_dir(),
+    ];
+    for p in protected {
+        let p_canon = fs::canonicalize(&p).unwrap_or(p);
+        if candidate == p_canon || p_canon.starts_with(&candidate) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Removes a launcher's prefix directory (refusing protected root/home/data
+/// directories) and unregisters matching entries from `prefixes.json`.
+pub fn remove_prefix(paths: &HubPaths, prefix: &str) -> Result<()> {
+    let norm = normalize_prefix_path(prefix);
+    if norm.is_empty() {
+        return Ok(());
+    }
+    let dir = Path::new(&norm);
+    if dir.exists() {
+        if !is_safe_prefix_dir_to_remove(paths, dir) {
+            anyhow::bail!("Refusing to delete protected directory: {norm}");
+        }
+        if dir.is_dir() {
+            fs::remove_dir_all(dir)
+                .with_context(|| format!("Failed to delete prefix directory '{norm}'"))?;
+        }
+    }
+    if let Ok(mut lists) = crate::store::load_prefixes(paths) {
+        let before = lists.wine.len() + lists.proton.len() + lists.umu.len();
+        lists
+            .wine
+            .retain(|item| normalize_prefix_path(&item.path) != norm);
+        lists
+            .proton
+            .retain(|item| normalize_prefix_path(&item.path) != norm);
+        lists
+            .umu
+            .retain(|item| normalize_prefix_path(&item.path) != norm);
+        let after = lists.wine.len() + lists.proton.len() + lists.umu.len();
+        if after != before {
+            crate::store::save_prefixes(paths, &lists)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn update_desktop_database(paths: &HubPaths) {
     let _ = crate::shell::run(&format!(
         "update-desktop-database \"{}\"",
@@ -463,4 +527,74 @@ pub fn first_executable(dir: &Path, wine_like: bool) -> Option<PathBuf> {
         .collect();
     candidates.sort();
     candidates.into_iter().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{NamedPath, PrefixLists};
+    use crate::store;
+
+    fn temp_hub_paths(tag: &str) -> (PathBuf, HubPaths) {
+        let unique = format!(
+            "mooncellarhub-test-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let base = std::env::temp_dir().join(unique);
+        let home = base.join("home");
+        let root = base.join("data");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let paths = HubPaths::detect_with(home, Some(root));
+        (base, paths)
+    }
+
+    #[test]
+    fn remove_prefix_deletes_dir_and_unregisters_from_prefixes_json() {
+        let (base, paths) = temp_hub_paths("remove-prefix");
+        let target_dir = paths.prefixes_dir().join("cyberpunk-2077");
+        let keep_dir = paths.prefixes_dir().join("hades-2");
+        fs::create_dir_all(target_dir.join("drive_c")).unwrap();
+        fs::create_dir_all(&keep_dir).unwrap();
+
+        let mut lists = PrefixLists::default();
+        lists.umu.push(NamedPath {
+            name: "Cyberpunk 2077".into(),
+            path: target_dir.to_string_lossy().into_owned(),
+        });
+        lists.umu.push(NamedPath {
+            name: "Hades 2".into(),
+            path: keep_dir.to_string_lossy().into_owned(),
+        });
+        store::save_prefixes(&paths, &lists).unwrap();
+
+        let target_with_slash = format!("{}/", target_dir.display());
+        remove_prefix(&paths, &target_with_slash).unwrap();
+
+        assert!(!target_dir.exists());
+        assert!(keep_dir.exists());
+        let updated = store::load_prefixes(&paths).unwrap();
+        assert_eq!(updated.umu.len(), 1);
+        assert_eq!(updated.umu[0].name, "Hades 2");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remove_prefix_rejects_protected_directories() {
+        let (base, paths) = temp_hub_paths("protected-prefix");
+        fs::create_dir_all(paths.prefixes_dir()).unwrap();
+
+        assert!(remove_prefix(&paths, &paths.home().to_string_lossy()).is_err());
+        assert!(remove_prefix(&paths, &paths.root().to_string_lossy()).is_err());
+        assert!(remove_prefix(&paths, &paths.prefixes_dir().to_string_lossy()).is_err());
+        assert!(remove_prefix(&paths, "/").is_err());
+        assert!(paths.prefixes_dir().exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

@@ -574,11 +574,23 @@ async fn delete_launcher(
     name: String,
     scripts: bool,
     desktop: bool,
+    prefix: Option<bool>,
 ) -> Result<String, String> {
+    let delete_prefix = prefix.unwrap_or(false);
     let message = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
         let mut launchers = store::load_launchers(&paths).map_err(|e| e.to_string())?;
         let target = launchers.iter().find(|l| l.name == name).cloned();
+        if delete_prefix {
+            if let Some(prefix_path) = target
+                .as_ref()
+                .and_then(|l| l.info.prefix.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                launcher_ops::remove_prefix(&paths, prefix_path).map_err(|e| e.to_string())?;
+            }
+        }
         launchers.retain(|l| l.name != name);
         store::save_launchers(&paths, &launchers).map_err(|e| e.to_string())?;
         if let Some(launcher) = target {
