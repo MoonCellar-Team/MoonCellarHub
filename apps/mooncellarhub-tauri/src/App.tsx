@@ -23,6 +23,7 @@ import {
 } from "./lib/i18n";
 import { invokeOrFallback, isTauriRuntime } from "./lib/tauri";
 import { useTvLibraryView, useUiMode } from "./lib/uiMode";
+import { AppUpdateBanner } from "./components/AppUpdateBanner";
 import { TvDownloadsView } from "./components/tv/TvDownloadsView";
 import { TvLibraryView } from "./components/tv/TvLibraryView";
 import { TvLogsView } from "./components/tv/TvLogsView";
@@ -109,7 +110,10 @@ const HeaderDownloadsButton = memo(function HeaderDownloadsButton({
   );
 });
 import type {
+  AppReleaseInfo,
   AppState,
+  AppUpdateConfig,
+  AppUpdateStatus,
   ArtworkSyncResult,
   DownloadTask,
   ForceKillSummary,
@@ -238,6 +242,11 @@ export function App() {
   const [retroCatalogRev, setRetroCatalogRev] = useState(0);
   const [packageUpdates, setPackageUpdates] = useState<PackageUpdatesReport | null>(null);
   const [checkingPackageUpdates, setCheckingPackageUpdates] = useState(false);
+  const [appUpdateStatus, setAppUpdateStatus] = useState<AppUpdateStatus | null>(null);
+  const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
+  const [appUpdateDismissed, setAppUpdateDismissed] = useState(false);
+  const autoDownloadTriggeredTagRef = useRef<string | null>(null);
   const [retroUpdatesCount, setRetroUpdatesCount] = useState(0);
   const retroUpdatesCountRef = useRef(0);
   retroUpdatesCountRef.current = retroUpdatesCount;
@@ -542,6 +551,189 @@ export function App() {
     }
   }, [pushToast, t]);
 
+  const openExternalUrl = useCallback((url: string) => {
+    if (!url) return;
+    void invokeOrFallback("open_external_url", { url }, () => window.open(url, "_blank"));
+  }, []);
+
+  const refreshAppUpdateLocal = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const local = await invokeOrFallback<AppUpdateStatus | null>(
+        "app_update_get_status",
+        undefined,
+        () => null,
+      );
+      if (!local) return;
+      setAppUpdateStatus((prev) => {
+        if (!prev) return local;
+        return {
+          ...local,
+          latestRelease: prev.latestRelease ?? local.latestRelease,
+          checkedAt: prev.checkedAt ?? local.checkedAt,
+          updateAvailable: local.updateAvailable || prev.updateAvailable,
+        };
+      });
+    } catch {
+      // Ignore transient errors when refreshing local status.
+    }
+  }, []);
+
+  const startAppUpdateDownload = useCallback(
+    async (release: AppReleaseInfo) => {
+      setAppUpdateDismissed(false);
+      try {
+        await invokeOrFallback<DownloadTask>("app_update_download", { release }, () => ({
+          id: "preview",
+          gameSlug: "mooncellarhub-app-update",
+          gameName: `MoonCellarHub ${release.tag}`,
+          releaseTitle: release.assetName,
+          uri: release.assetUrl,
+          kind: "app-update",
+          status: "downloading",
+          installDir: "",
+          executables: [],
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: release.assetSize,
+          speedBps: 0,
+          startedAt: Date.now(),
+        }));
+      } catch (err) {
+        pushToast(
+          t("appUpdate.toastTitle"),
+          t("appUpdate.toastError", { error: String(err) }),
+          "bolt",
+        );
+      }
+    },
+    [pushToast, t],
+  );
+
+  const checkAppUpdate = useCallback(
+    async (manual: boolean) => {
+      if (!isTauriRuntime()) return;
+      setAppUpdateChecking(true);
+      try {
+        const res = await invokeOrFallback<AppUpdateStatus | null>(
+          "app_update_check",
+          undefined,
+          () => null,
+        );
+        if (!res) return;
+        setAppUpdateStatus(res);
+        if (res.error) {
+          if (manual) {
+            pushToast(
+              t("appUpdate.toastTitle"),
+              t("appUpdate.toastError", { error: res.error }),
+              "bolt",
+            );
+          }
+          return;
+        }
+        if (res.updateAvailable && res.latestRelease) {
+          setAppUpdateDismissed(false);
+          const alreadyActive = getDownloadsSnapshot().some(
+            (d) =>
+              d.kind === "app-update" &&
+              (d.status === "queued" || d.status === "downloading" || d.status === "extracting"),
+          );
+          if (
+            !manual &&
+            res.config.autoDownload &&
+            res.canSelfUpdate &&
+            !res.staged &&
+            !alreadyActive &&
+            autoDownloadTriggeredTagRef.current !== res.latestRelease.tag
+          ) {
+            autoDownloadTriggeredTagRef.current = res.latestRelease.tag;
+            void startAppUpdateDownload(res.latestRelease);
+          }
+        } else if (manual) {
+          pushToast(
+            t("appUpdate.toastTitle"),
+            t("appUpdate.toastUpToDate", { version: res.currentVersion }),
+            "check",
+          );
+        }
+      } catch (err) {
+        if (manual) {
+          pushToast(
+            t("appUpdate.toastTitle"),
+            t("appUpdate.toastError", { error: String(err) }),
+            "bolt",
+          );
+        }
+      } finally {
+        setAppUpdateChecking(false);
+      }
+    },
+    [pushToast, startAppUpdateDownload, t],
+  );
+
+  const updateAppUpdateConfig = useCallback(
+    async (next: AppUpdateConfig) => {
+      try {
+        const updated = await invokeOrFallback<AppUpdateStatus | null>(
+          "app_update_set_config",
+          { config: next },
+          () => null,
+        );
+        if (updated) {
+          setAppUpdateStatus((prev) =>
+            prev
+              ? {
+                  ...updated,
+                  latestRelease: prev.latestRelease ?? updated.latestRelease,
+                  checkedAt: prev.checkedAt ?? updated.checkedAt,
+                  updateAvailable: updated.updateAvailable || prev.updateAvailable,
+                }
+              : updated,
+          );
+        }
+      } catch (err) {
+        pushToast(t("appUpdate.toastTitle"), String(err), "bolt");
+      }
+    },
+    [pushToast, t],
+  );
+
+  const installAppUpdateAndRestart = useCallback(async () => {
+    setAppUpdateInstalling(true);
+    try {
+      await invokeOrFallback<void>("app_update_install_and_restart", undefined, () => undefined);
+    } catch (err) {
+      setAppUpdateInstalling(false);
+      pushToast(
+        t("appUpdate.toastTitle"),
+        t("appUpdate.toastInstallError", { error: String(err) }),
+        "bolt",
+      );
+    }
+  }, [pushToast, t]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    void invokeOrFallback<AppUpdateStatus | null>("app_update_get_status", undefined, () => null)
+      .then((local) => {
+        if (cancelled || !local) return;
+        setAppUpdateStatus(local);
+        if (local.config.autoCheck) {
+          timer = window.setTimeout(() => {
+            if (!cancelled) void checkAppUpdate(false);
+          }, 2500);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [checkAppUpdate]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
@@ -594,6 +786,9 @@ export function App() {
         const u = await listen<string>("mooncellarhub-state-changed", (ev) => {
           if (ev.payload === "retroarch") {
             setRetroCatalogRev((r) => r + 1);
+          }
+          if (ev.payload === "app-update") {
+            void refreshAppUpdateLocal();
           }
           if (reloadTimer !== null) {
             window.clearTimeout(reloadTimer);
@@ -1052,6 +1247,14 @@ export function App() {
             setTab(4);
           }}
           onBack={() => setHeaderView(null)}
+          appUpdateStatus={appUpdateStatus}
+          appUpdateChecking={appUpdateChecking}
+          appUpdateInstalling={appUpdateInstalling}
+          onCheckAppUpdate={() => void checkAppUpdate(true)}
+          onUpdateAppUpdateConfig={(next) => void updateAppUpdateConfig(next)}
+          onDownloadAppUpdate={(release) => void startAppUpdateDownload(release)}
+          onInstallAppUpdate={() => void installAppUpdateAndRestart()}
+          onOpenExternalUrl={openExternalUrl}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
           onTvHudChange={updateTvHudPrompts}
@@ -1558,6 +1761,17 @@ export function App() {
           gamepadName={gamepadName}
           runtimeLabel={isTauriRuntime() ? "MoonCellarHub" : t("shell.webMode")}
         >
+          <AppUpdateBanner
+            status={appUpdateStatus}
+            tvMode
+            dismissed={appUpdateDismissed}
+            installing={appUpdateInstalling}
+            onDismiss={() => setAppUpdateDismissed(true)}
+            onDownload={(release) => void startAppUpdateDownload(release)}
+            onCancelDownload={(id) => void cancelDownload(id)}
+            onInstallAndRestart={() => void installAppUpdateAndRestart()}
+            onOpenReleaseUrl={openExternalUrl}
+          />
           {pageContent}
         </TvShell>
         <ToastHost items={toasts} />
@@ -1632,6 +1846,17 @@ export function App() {
           ariaLabel={t("shell.sectionsAria")}
         />
       </div>
+
+      <AppUpdateBanner
+        status={appUpdateStatus}
+        dismissed={appUpdateDismissed}
+        installing={appUpdateInstalling}
+        onDismiss={() => setAppUpdateDismissed(true)}
+        onDownload={(release) => void startAppUpdateDownload(release)}
+        onCancelDownload={(id) => void cancelDownload(id)}
+        onInstallAndRestart={() => void installAppUpdateAndRestart()}
+        onOpenReleaseUrl={openExternalUrl}
+      />
 
       {pageContent}
 

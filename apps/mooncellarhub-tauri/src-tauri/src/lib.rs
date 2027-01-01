@@ -18,9 +18,9 @@ use mooncellarhub_core::model::{
     Launcher, NamedPath, PackagesFile, PrefixLists, ReleaseAsset, SettingGroup,
 };
 use mooncellarhub_core::{
-    command, detect, faugus_import, launcher_ops, legacy_import, legendary, lutris_import,
-    package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu, update,
-    wlib_import, HubPaths, Reporter,
+    app_update, command, detect, faugus_import, launcher_ops, legacy_import, legendary,
+    lutris_import, package_updates, packages, retroarch, sgdb, shell, steam_shortcuts, store, umu,
+    update, wlib_import, HubPaths, Reporter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -1303,6 +1303,108 @@ fn quit_app(app: AppHandle) {
 }
 
 #[tauri::command]
+async fn app_update_get_status(app: AppHandle) -> Result<app_update::AppUpdateStatus, String> {
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(app_update::local_status(&paths, &version))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn app_update_set_config(
+    app: AppHandle,
+    config: app_update::AppUpdateConfig,
+) -> Result<app_update::AppUpdateStatus, String> {
+    let version = app.package_info().version.to_string();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        app_update::save_config(&paths, &config).map_err(|e| format!("{e:#}"))?;
+        Ok::<_, String>(app_update::local_status(&paths, &version))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("mooncellarhub-state-changed", "app-update");
+    Ok(status)
+}
+
+#[tauri::command]
+async fn app_update_check(
+    app: AppHandle,
+    include_prereleases: Option<bool>,
+) -> Result<app_update::AppUpdateStatus, String> {
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        Ok(app_update::check_for_update(
+            &paths,
+            &version,
+            include_prereleases,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn app_update_download(
+    app: AppHandle,
+    release: app_update::AppReleaseInfo,
+) -> Result<download_manager::DownloadTask, String> {
+    let paths = paths_or_err()?;
+    let install_dir = app_update::staging_dir(&paths)
+        .to_string_lossy()
+        .into_owned();
+    let tag = release.tag.clone();
+    let url = release.asset_url.clone();
+    let mgr = app.state::<download_manager::DownloadManager>();
+    mgr.start_managed_job(
+        app.clone(),
+        download_manager::StartManagedJobParams {
+            kind: "app-update".to_string(),
+            slug: "mooncellarhub-app-update".to_string(),
+            title: format!("MoonCellarHub {tag}"),
+            subtitle: format!("AppImage · {}", release.asset_name),
+            uri: url,
+            install_dir,
+        },
+        move |reporter, cancelled| {
+            let staged = app_update::download_release_update(&paths, &release, reporter, cancelled)
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(Some(format!(
+                "MoonCellarHub {} downloaded and ready to install",
+                staged.tag
+            )))
+        },
+    )
+}
+
+#[tauri::command]
+async fn app_update_install_and_restart(app: AppHandle) -> Result<(), String> {
+    let relaunch_path = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths_or_err()?;
+        app_update::apply_staged_update(&paths).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    app.state::<download_manager::DownloadManager>().cancel_all();
+
+    let mut cmd = std::process::Command::new(&relaunch_path);
+    shell::clean_host_command(&mut cmd);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Updated AppImage replaced, but failed to relaunch: {e}"))?;
+
+    tray::request_quit(&app);
+    Ok(())
+}
+
+#[tauri::command]
 async fn umu_install(
     app: AppHandle,
     force: bool,
@@ -1742,6 +1844,11 @@ pub fn run() {
             set_language,
             hide_to_tray,
             quit_app,
+            app_update_get_status,
+            app_update_set_config,
+            app_update_check,
+            app_update_download,
+            app_update_install_and_restart,
             umu_install,
             umu_install_components,
             umu_setup_all,

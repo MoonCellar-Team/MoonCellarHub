@@ -22,6 +22,9 @@ import {
 } from "../mooncellar-ui";
 import type {
   AddToSteamResult,
+  AppReleaseInfo,
+  AppUpdateConfig,
+  AppUpdateStatus,
   Aria2cStatus,
   BrowserCookieImportResult,
   CompatTool,
@@ -89,6 +92,14 @@ export function SettingsPage({
   onNotify,
   onOpenPackagesTools,
   onBack,
+  appUpdateStatus = null,
+  appUpdateChecking = false,
+  appUpdateInstalling = false,
+  onCheckAppUpdate,
+  onUpdateAppUpdateConfig,
+  onDownloadAppUpdate,
+  onInstallAppUpdate,
+  onOpenExternalUrl,
   tvMode = false,
   tvActionSignal = null,
   onTvHudChange,
@@ -119,6 +130,14 @@ export function SettingsPage({
   onNotify: (title: string, text: string) => void;
   onOpenPackagesTools?: () => void;
   onBack: () => void;
+  appUpdateStatus?: AppUpdateStatus | null;
+  appUpdateChecking?: boolean;
+  appUpdateInstalling?: boolean;
+  onCheckAppUpdate?: () => void;
+  onUpdateAppUpdateConfig?: (next: AppUpdateConfig) => void;
+  onDownloadAppUpdate?: (release: AppReleaseInfo) => void;
+  onInstallAppUpdate?: () => void;
+  onOpenExternalUrl?: (url: string) => void;
   tvMode?: boolean;
   tvActionSignal?: { type: string; seq: number } | null;
   onTvHudChange?: (prompts: TvHudPrompt[]) => void;
@@ -1086,6 +1105,138 @@ export function SettingsPage({
           </div>
         )}
       </Box>
+
+      {appUpdateStatus && (
+        <Box>
+          <div className="mc-row mc-row--between">
+            <SectionTitle>{t("appUpdate.title")}</SectionTitle>
+            <div className="mc-row">
+              <StatusBadge tone="neutral">
+                {t("appUpdate.currentVersion", { version: appUpdateStatus.currentVersion })}
+              </StatusBadge>
+              <StatusBadge tone={appUpdateStatus.canSelfUpdate ? "positive" : "attention"}>
+                {appUpdateStatus.canSelfUpdate
+                  ? t("appUpdate.modeAppImage")
+                  : t("appUpdate.modeManual")}
+              </StatusBadge>
+            </div>
+          </div>
+
+          <div className="mch-list-row">
+            <div className="mch-list-row__main">
+              <span className="mch-list-row__title">
+                {appUpdateStatus.staged
+                  ? t("appUpdate.readyTitle", { tag: appUpdateStatus.staged.tag })
+                  : appUpdateStatus.updateAvailable && appUpdateStatus.latestRelease
+                    ? t("appUpdate.availableTitle", { tag: appUpdateStatus.latestRelease.tag })
+                    : t("appUpdate.upToDate", { version: appUpdateStatus.currentVersion })}
+              </span>
+              <span className="mch-list-row__sub">
+                {appUpdateStatus.appimagePath
+                  ? appUpdateStatus.appimagePath
+                  : "GitHub Releases · MoonCellar-Team/MoonCellarHub"}
+              </span>
+            </div>
+            <div className="mc-row">
+              {onCheckAppUpdate && (
+                <Button
+                  kind="ghost"
+                  disabled={appUpdateChecking}
+                  onClick={onCheckAppUpdate}
+                >
+                  {appUpdateChecking ? t("appUpdate.checking") : t("appUpdate.checkBtn")}
+                </Button>
+              )}
+              {appUpdateStatus.staged ? (
+                appUpdateStatus.canSelfUpdate && onInstallAppUpdate ? (
+                  <button
+                    type="button"
+                    className="mc-btn mch-btn--positive"
+                    disabled={appUpdateInstalling}
+                    onClick={onInstallAppUpdate}
+                  >
+                    {appUpdateInstalling ? t("appUpdate.restarting") : t("appUpdate.restartBtn")}
+                  </button>
+                ) : (
+                  appUpdateStatus.staged.releaseUrl &&
+                  onOpenExternalUrl && (
+                    <Button
+                      kind="accent"
+                      onClick={() => onOpenExternalUrl(appUpdateStatus.staged!.releaseUrl)}
+                    >
+                      {t("appUpdate.openGithubBtn")}
+                    </Button>
+                  )
+                )
+              ) : (
+                appUpdateStatus.updateAvailable &&
+                appUpdateStatus.latestRelease &&
+                (appUpdateStatus.canSelfUpdate && onDownloadAppUpdate ? (
+                  <Button
+                    kind="accent"
+                    onClick={() => onDownloadAppUpdate(appUpdateStatus.latestRelease!)}
+                  >
+                    {t("appUpdate.downloadBtn")}
+                  </Button>
+                ) : (
+                  appUpdateStatus.latestRelease.htmlUrl &&
+                  onOpenExternalUrl && (
+                    <Button
+                      kind="accent"
+                      onClick={() => onOpenExternalUrl(appUpdateStatus.latestRelease!.htmlUrl)}
+                    >
+                      {t("appUpdate.openGithubBtn")}
+                    </Button>
+                  )
+                ))
+              )}
+            </div>
+          </div>
+
+          {onUpdateAppUpdateConfig && (
+            <>
+              <ToggleSwitch
+                label={t("appUpdate.autoCheckLabel")}
+                checked={appUpdateStatus.config.autoCheck}
+                onChange={(checked) =>
+                  onUpdateAppUpdateConfig({ ...appUpdateStatus.config, autoCheck: checked })
+                }
+              />
+              <p className="mc-caption">{t("appUpdate.autoCheckHint")}</p>
+
+              <ToggleSwitch
+                label={t("appUpdate.autoDownloadLabel")}
+                checked={appUpdateStatus.config.autoDownload}
+                onChange={(checked) =>
+                  onUpdateAppUpdateConfig({ ...appUpdateStatus.config, autoDownload: checked })
+                }
+              />
+              <p className="mc-caption">{t("appUpdate.autoDownloadHint")}</p>
+
+              <ToggleSwitch
+                label={t("appUpdate.prereleaseLabel")}
+                checked={appUpdateStatus.config.includePrereleases}
+                onChange={(checked) =>
+                  onUpdateAppUpdateConfig({
+                    ...appUpdateStatus.config,
+                    includePrereleases: checked,
+                  })
+                }
+              />
+              <p className="mc-caption">{t("appUpdate.prereleaseHint")}</p>
+            </>
+          )}
+
+          {!appUpdateStatus.canSelfUpdate && (
+            <div className="mch-list-row mch-update-fallback-row">
+              <div className="mch-list-row__main">
+                <span className="mch-list-row__title">{t("appUpdate.manualFallbackTitle")}</span>
+                <span className="mch-list-row__sub">{t("appUpdate.manualFallbackHint")}</span>
+              </div>
+            </div>
+          )}
+        </Box>
+      )}
 
       <Box>
         <div className="mc-row mc-row--between">

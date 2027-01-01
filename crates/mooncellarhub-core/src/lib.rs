@@ -3,6 +3,7 @@
 //! The crate is UI agnostic: long running operations take a [`Reporter`] so a
 //! terminal, a GUI or a test can all show progress.
 
+pub mod app_update;
 pub mod command;
 pub mod ddl;
 pub mod detect;

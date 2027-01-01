@@ -1130,3 +1130,49 @@ export interface IaSearchItem {
   sizeBytes?: number | null;
   downloads?: number | null;
 }
+
+export interface AppUpdateConfig {
+  autoCheck: boolean;
+  autoDownload: boolean;
+  includePrereleases: boolean;
+}
+
+export interface AppReleaseInfo {
+  version: string;
+  tag: string;
+  name: string;
+  body: string;
+  htmlUrl: string;
+  publishedAt?: string | null;
+  prerelease: boolean;
+  assetName: string;
+  assetUrl: string;
+  assetSize: number;
+  sha256Expected?: string | null;
+}
+
+export interface StagedAppUpdate {
+  version: string;
+  tag: string;
+  assetName: string;
+  filePath: string;
+  size: number;
+  sha256: string;
+  sha256Verified: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt?: string | null;
+  downloadedAt: number;
+}
+
+export interface AppUpdateStatus {
+  currentVersion: string;
+  canSelfUpdate: boolean;
+  appimagePath?: string | null;
+  config: AppUpdateConfig;
+  updateAvailable: boolean;
+  latestRelease?: AppReleaseInfo | null;
+  staged?: StagedAppUpdate | null;
+  checkedAt?: number | null;
+  error?: string | null;
+}
