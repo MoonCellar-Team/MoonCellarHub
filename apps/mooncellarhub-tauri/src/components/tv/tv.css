@@ -1309,3 +1309,416 @@ html[data-mch-ui-mode="tv"] #root {
 .mch-tv-inspector__footer > :first-child {
   flex: 1;
 }
+
+/* TV Releases Modal (GameDetailModal in TV mode) */
+.mch-tv-modal-backdrop {
+  position: fixed;
+  inset: 0 0 50px 0;
+  background: rgba(8, 10, 11, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--padding-x4) var(--padding-x5);
+  z-index: 60;
+}
+
+.mch-tv-modal-backdrop--confirm {
+  z-index: 70;
+  background: rgba(8, 10, 11, 0.64);
+}
+
+.mch-tv-releases-modal {
+  width: min(1200px, 100%);
+  height: 100%;
+  max-height: 700px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-x5);
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mch-tv-releases__hero {
+  position: relative;
+  flex-shrink: 0;
+  padding: var(--padding-x4) var(--padding-x5);
+  background: var(--color-bg-tertiary);
+  border-bottom: 1px solid var(--color-border-primary);
+  overflow: hidden;
+}
+
+.mch-tv-releases__hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.mch-tv-releases__hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-bg-secondary) 94%, transparent) 0%,
+    color-mix(in srgb, var(--color-bg-secondary) 78%, transparent) 60%,
+    color-mix(in srgb, var(--color-bg-secondary) 92%, transparent) 100%
+  );
+  pointer-events: none;
+}
+
+.mch-tv-releases__hero-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x4);
+}
+
+.mch-tv-releases__hero-lead {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-x4);
+  min-width: 0;
+  flex: 1;
+}
+
+.mch-tv-releases__cover {
+  width: 54px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-x2);
+  border: 1px solid var(--color-border-primary);
+  flex-shrink: 0;
+  display: block;
+}
+
+.mch-tv-releases__hero-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mch-tv-releases__hero-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mch-tv-releases__title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mch-tv-releases__sub {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mch-tv-releases__hero-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-x2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.mch-tv-releases__hero-actions .mch-tv-cta {
+  min-height: 38px;
+  padding: 0 var(--padding-x3);
+  font-size: 13px;
+}
+
+.mch-tv-releases__hero-actions .mch-tv-cta.is-active {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+.mch-tv-releases__summary {
+  flex-shrink: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  padding: var(--padding-x3) var(--padding-x5);
+  background: var(--color-bg-tertiary);
+  border-bottom: 1px solid var(--color-border-primary);
+}
+
+.mch-tv-releases__strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x4);
+  flex-wrap: wrap;
+  padding: var(--padding-x2) var(--padding-x5);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border-primary);
+}
+
+.mch-tv-releases__install {
+  flex: 1 1 340px;
+  max-width: 480px;
+}
+
+.mch-tv-releases__downloaded {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-x3);
+  min-width: 0;
+  flex: 1 1 320px;
+  justify-content: flex-end;
+}
+
+.mch-tv-releases__downloaded-path {
+  font-size: 12px;
+  font-family: var(--mc-font-mono);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mch-tv-releases__task {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x2);
+  padding: var(--padding-x3) var(--padding-x5);
+  background: var(--color-bg-tertiary);
+  border-bottom: 1px solid var(--color-border-primary);
+}
+
+.mch-tv-releases__workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+
+.mch-tv-releases__rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x1);
+  padding: var(--padding-x3) var(--padding-x3);
+  background: var(--color-bg-secondary);
+  border-right: 1px solid var(--color-border-primary);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.mch-tv-releases__rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x2);
+  padding: var(--padding-x1) var(--padding-x2) var(--padding-x2);
+}
+
+.mch-tv-releases__rail-title,
+.mch-tv-releases__rail-subhead {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.mch-tv-releases__rail-subhead {
+  padding: var(--padding-x1) var(--padding-x2);
+}
+
+.mch-tv-releases__source-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-x2);
+  padding: 0 var(--padding-x3);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mch-tv-releases__source-btn:hover {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+}
+
+.mch-tv-releases__source-btn.is-active {
+  background: color-mix(in srgb, var(--color-accent) 16%, var(--color-bg-tertiary));
+  border-color: color-mix(in srgb, var(--color-accent) 52%, transparent);
+  color: var(--color-text-primary);
+}
+
+.mch-tv-releases__source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mch-tv-releases__pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--padding-x3) var(--padding-x4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x3);
+}
+
+.mch-tv-releases__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x2);
+}
+
+.mch-tv-releases__row {
+  min-height: 62px;
+  padding: 12px 14px;
+  gap: var(--gap-x3);
+  contain: layout style;
+}
+
+.mch-tv-releases__row--multi {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-primary);
+}
+
+.mch-tv-releases__row-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mch-tv-releases__row-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  flex-wrap: wrap;
+}
+
+.mch-tv-releases__dl-pill,
+.mch-tv-releases__dl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-button);
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-bg-secondary));
+  border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mch-tv-releases__dl-btn {
+  cursor: pointer;
+}
+
+.mch-tv-releases__dl-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* TV overrides for live provider lists inside the Releases modal */
+.mch-tv-releases-modal .mch-mc-scroll-list,
+.mch-tv-releases-modal .mch-mc-scroll-list--lg,
+.mch-tv-releases-modal .mch-mc-scroll-list--md {
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
+}
+
+.mch-tv-releases-modal .mch-list-row {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-primary);
+}
+
+.mch-tv-releases-modal .mch-list-row__title {
+  font-size: 14px;
+}
+
+.mch-tv-releases-modal .mch-list-row__sub {
+  font-size: 12px;
+}
+
+/* TV Delete Confirmation Modal */
+.mch-tv-confirm-modal {
+  width: min(520px, 92vw);
+  padding: var(--padding-x5);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-x5);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-x3);
+}
+
+.mch-tv-confirm-modal__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.mch-tv-confirm-modal__text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.mch-tv-confirm-modal__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-x2);
+  margin-top: var(--padding-x1);
+}

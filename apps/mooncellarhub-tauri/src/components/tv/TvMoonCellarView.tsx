@@ -157,6 +157,7 @@ export interface TvMoonCellarViewProps {
   onOpenSettings: () => void;
   onOpenDownloads: () => void;
   onNotify: (title: string, text: string) => void;
+  modalOpen?: boolean;
   tvActionSignal?: { type: string; seq: number } | null;
   onTvHudChange?: (prompts: TvHudPrompt[]) => void;
 }
@@ -187,6 +188,7 @@ export function TvMoonCellarView({
   onOpenSettings,
   onOpenDownloads,
   onNotify,
+  modalOpen = false,
   tvActionSignal,
   onTvHudChange,
 }: TvMoonCellarViewProps) {
@@ -386,7 +388,7 @@ export function TvMoonCellarView({
 
   // Update bottom gamepad HUD prompts
   useEffect(() => {
-    if (!onTvHudChange) return;
+    if (!onTvHudChange || modalOpen) return;
     const primaryLabel = focusedDownloadedDir
       ? t("tv.hudCreateLauncher")
       : releases.length > 0
@@ -398,7 +400,7 @@ export function TvMoonCellarView({
       { key: "Y", label: t("tv.hudSearch") },
       { key: "MENU", label: t("tv.hudSources") },
     ]);
-  }, [focusedDownloadedDir, onTvHudChange, releases.length, t]);
+  }, [focusedDownloadedDir, modalOpen, onTvHudChange, releases.length, t]);
 
   const focusedHeroArt =
     focusedGame?.bannerImage || focusedGame?.backgroundImage || focusedGame?.cover || null;

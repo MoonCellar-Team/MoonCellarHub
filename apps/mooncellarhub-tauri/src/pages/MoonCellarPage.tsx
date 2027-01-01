@@ -475,13 +475,6 @@ export function MoonCellarPage({
     },
   ] as const;
 
-  useEffect(() => {
-    if (!tvMode || !tvActionSignal) return;
-    if (tvActionSignal.type === "back" && selected) {
-      setSelected(null);
-    }
-  }, [tvActionSignal]);
-
   if (tvMode) {
     return (
       <>
@@ -520,6 +513,7 @@ export function MoonCellarPage({
           onOpenSettings={onOpenSettings}
           onOpenDownloads={onOpenDownloads}
           onNotify={onNotify}
+          modalOpen={Boolean(selected)}
           tvActionSignal={selected ? null : tvActionSignal}
           onTvHudChange={onTvHudChange}
         />
@@ -541,6 +535,9 @@ export function MoonCellarPage({
           onRescanDownload={onRescanDownload}
           onDeletedFiles={() => void refreshDownloadedDirs()}
           onNotify={onNotify}
+          tvMode
+          tvActionSignal={selected ? tvActionSignal : null}
+          onTvHudChange={onTvHudChange}
         />
       </>
     );

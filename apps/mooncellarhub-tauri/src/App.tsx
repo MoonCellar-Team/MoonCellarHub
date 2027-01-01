@@ -680,7 +680,7 @@ export function App() {
   useGamepadNav({
     onPrevTab: () => {
       if (isTvMode) {
-        if (tvQuickOpen) return;
+        if (tvQuickOpen || document.querySelector(".mc-modal")) return;
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
         const nextIdx =
           cur < 0 ? tvNavItems.length - 1 : (cur - 1 + tvNavItems.length) % tvNavItems.length;
@@ -693,7 +693,7 @@ export function App() {
     },
     onNextTab: () => {
       if (isTvMode) {
-        if (tvQuickOpen) return;
+        if (tvQuickOpen || document.querySelector(".mc-modal")) return;
         const cur = tvNavItems.findIndex((i) => i.id === activeTvNavId);
         const nextIdx = cur < 0 ? 0 : (cur + 1) % tvNavItems.length;
         const next = tvNavItems[nextIdx];
