@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { useProgress, type ProgressState } from "../lib/liveStore";
-import { isTauriRuntime } from "../lib/tauri";
+import { useLiveLogs } from "../lib/useLiveLogs";
 import { Box, Button, ProgressBar, Scrollbar, SectionTitle } from "../mooncellar-ui";
 
 export function LogsPage({
@@ -16,56 +15,7 @@ export function LogsPage({
   const { t } = useI18n();
   const liveProgress = useProgress();
   const progress = progressProp !== undefined ? progressProp : liveProgress;
-  const [logs, setLogs] = useState<string[]>([]);
-  const pendingRef = useRef<string[]>([]);
-  const flushTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let disposed = false;
-    let unsub: (() => void) | null = null;
-    const flush = () => {
-      flushTimerRef.current = null;
-      if (pendingRef.current.length === 0) return;
-      const batch = pendingRef.current;
-      pendingRef.current = [];
-      setLogs((prev) => {
-        const combined = prev.length === 0 ? batch : prev.concat(batch);
-        return combined.length > 300 ? combined.slice(-300) : combined;
-      });
-    };
-    import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        if (disposed) return;
-        const u = await listen<string>("mooncellarhub-log", (ev) => {
-          if (!ev.payload) return;
-          const lines = ev.payload.includes("\n") ? ev.payload.split("\n") : [ev.payload];
-          for (const line of lines) {
-            pendingRef.current.push(line);
-          }
-          if (flushTimerRef.current === null) {
-            flushTimerRef.current = window.setTimeout(flush, 120);
-          }
-        });
-        if (disposed) {
-          u();
-        } else {
-          unsub = u;
-        }
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unsub?.();
-      if (flushTimerRef.current !== null) {
-        window.clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      pendingRef.current = [];
-    };
-  }, []);
-
-  const logText = useMemo(() => logs.join("\n"), [logs]);
+  const { logs, logText, clear } = useLiveLogs();
 
   return (
     <Box>
@@ -77,10 +27,7 @@ export function LogsPage({
           </Button>
           <Button
             kind="ghost"
-            onClick={() => {
-              pendingRef.current = [];
-              setLogs([]);
-            }}
+            onClick={clear}
             disabled={logs.length === 0}
           >
             {t("logs.clear")}

@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef } from "react";
-import { formatSpeed, isActiveDownload } from "../../lib/downloads";
+import { useRef } from "react";
+import { formatSpeed } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
-import { useDownloads } from "../../lib/liveStore";
+import { useDownloadsSummary } from "../../lib/liveStore";
 import { BrandLogo, GamepadGlyph, TvHud, type TvHudPrompt } from "../../mooncellar-ui";
+import { useTvFocusTrap } from "./useTvFocusTrap";
 import "./tv.css";
 
 export type { TvHudPrompt };
@@ -122,55 +123,11 @@ export function TvShell({
 }) {
   const { t } = useI18n();
   void runtimeLabel;
-  const downloads = useDownloads();
+  const { activeCount, activeSpeed } = useDownloadsSummary();
   const quickPanelRef = useRef<HTMLDivElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   // Move gamepad focus into Quick Menu on open, and restore previous focus on close.
-  useEffect(() => {
-    if (quickOpen) {
-      const prev =
-        document.querySelector<HTMLElement>("[data-mc-focused='true']") ??
-        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      if (prev && !quickPanelRef.current?.contains(prev)) {
-        prevFocusRef.current = prev;
-      }
-      const raf = requestAnimationFrame(() => {
-        const panel = quickPanelRef.current;
-        if (!panel) return;
-        const first = panel.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])");
-        if (!first) return;
-        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-          el.removeAttribute("data-mc-focused");
-        });
-        first.setAttribute("data-mc-focused", "true");
-        first.focus({ preventScroll: true });
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-
-    const prev = prevFocusRef.current;
-    prevFocusRef.current = null;
-    if (prev && prev.isConnected && prev.hasAttribute("data-mc-focusable")) {
-      document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-        el.removeAttribute("data-mc-focused");
-      });
-      prev.setAttribute("data-mc-focused", "true");
-      prev.focus({ preventScroll: true });
-    }
-  }, [quickOpen]);
-
-  const { activeCount, activeSpeed } = useMemo(() => {
-    let count = 0;
-    let speed = 0;
-    for (const d of downloads) {
-      if (isActiveDownload(d)) {
-        count += 1;
-        speed += d.speedBps || 0;
-      }
-    }
-    return { activeCount: count, activeSpeed: speed };
-  }, [downloads]);
+  useTvFocusTrap(quickOpen, quickPanelRef);
   const quickTotalBadge = activeCount + packageUpdatesCount + runningCount;
 
   return (

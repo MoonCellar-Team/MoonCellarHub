@@ -180,9 +180,8 @@ pub fn install_winetricks(
     fs::create_dir_all(&install_dir)
         .with_context(|| format!("failed to create directory {}", install_dir.display()))?;
 
-    let tmp_path = install_dir.join(".winetricks.download.tmp");
     let dest_path = install_dir.join("winetricks");
-    let _ = fs::remove_file(&tmp_path);
+    let tmp_path = crate::util::unique_temp_path(&dest_path, "download");
 
     reporter.log(&format!(
         "Downloading winetricks ({version}) into {}...",
@@ -190,7 +189,7 @@ pub fn install_winetricks(
     ));
     http::download(&download_url, &tmp_path, reporter)?;
 
-    let head = fs::read(&tmp_path)
+    let head = crate::util::read_file_head(&tmp_path, 16)
         .with_context(|| format!("failed to verify downloaded {}", tmp_path.display()))?;
     if !head.starts_with(b"#!") {
         let _ = fs::remove_file(&tmp_path);
@@ -419,18 +418,17 @@ pub fn install_aria2c(
         bail!("aria2c binary not found inside downloaded archive");
     };
 
-    let bytes = fs::read(&extracted_bin)
+    let head = crate::util::read_file_head(&extracted_bin, 16)
         .with_context(|| format!("failed to read {}", extracted_bin.display()))?;
-    if !bytes.starts_with(b"\x7fELF") {
+    if !head.starts_with(b"\x7fELF") {
         let _ = fs::remove_dir_all(&work_dir);
         bail!("downloaded aria2c file is not a valid Linux ELF executable");
     }
 
-    let tmp_dest = install_dir.join(".aria2c.download.tmp");
     let dest_path = install_dir.join("aria2c");
-    let _ = fs::remove_file(&tmp_dest);
-    fs::write(&tmp_dest, &bytes)
-        .with_context(|| format!("failed to write {}", tmp_dest.display()))?;
+    let tmp_dest = crate::util::unique_temp_path(&dest_path, "download");
+    fs::copy(&extracted_bin, &tmp_dest)
+        .with_context(|| format!("failed to copy {} to {}", extracted_bin.display(), tmp_dest.display()))?;
     fs::set_permissions(&tmp_dest, fs::Permissions::from_mode(0o755))
         .with_context(|| format!("failed to chmod {}", tmp_dest.display()))?;
     fs::rename(&tmp_dest, &dest_path)

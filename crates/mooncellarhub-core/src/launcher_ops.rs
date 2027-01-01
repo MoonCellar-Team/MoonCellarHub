@@ -213,7 +213,7 @@ pub fn save_artwork_from_file(
         .map(|e| e.to_lowercase())
         .filter(|e| ARTWORK_EXTENSIONS.contains(&e.as_str()))
         .or_else(|| {
-            fs::read(src)
+            crate::util::read_file_head(src, 64)
                 .ok()
                 .and_then(|b| sniff_image_extension(&b).map(str::to_string))
         })
@@ -223,7 +223,7 @@ pub fn save_artwork_from_file(
     let same_file =
         dest.exists() && fs::canonicalize(src).ok() == fs::canonicalize(&dest).ok();
     if !same_file {
-        let tmp = dir.join(format!(".{}.{}.tmp", name, ext));
+        let tmp = crate::util::unique_temp_path(&dest, "art");
         fs::copy(src, &tmp).with_context(|| format!("cannot copy {}", src.display()))?;
         remove_artwork_for(paths, name, kind);
         if let Err(err) = fs::rename(&tmp, &dest) {

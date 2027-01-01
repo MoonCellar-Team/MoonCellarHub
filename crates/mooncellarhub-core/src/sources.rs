@@ -604,13 +604,8 @@ pub fn download_release_with_options(
         return match torrent_handler {
             TorrentHandler::System => {
                 reporter.log(&format!("Opening torrent/magnet URI with system handler: {}", uri));
-                let mut cmd = Command::new("xdg-open");
-                cmd.arg(uri)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                shell::clean_host_command(&mut cmd);
-                cmd.spawn().context("Failed to launch system torrent handler (xdg-open)")?;
+                crate::util::open_external_detached(uri)
+                    .context("Failed to launch system torrent handler (xdg-open)")?;
                 Ok(DownloadOutcome {
                     status: "handedOff".to_string(),
                     install_dir: dest_dir.to_string_lossy().into_owned(),

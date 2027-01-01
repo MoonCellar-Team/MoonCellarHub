@@ -39,6 +39,24 @@ fn launchers_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, Vec<Launcher
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn settings_catalog_cache() -> &'static Mutex<HashMap<PathBuf, (Option<FileStamp>, Vec<SettingGroup>)>>
+{
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<FileStamp>, Vec<SettingGroup>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn prefixes_cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, PrefixLists)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, PrefixLists)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Process-wide lock serializing read-modify-write updates to `app_config.json`.
+pub fn app_config_io_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
     if !path.exists() {
         return Ok(T::default());
@@ -58,13 +76,22 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Resul
         fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }
     let body = serde_json::to_string_pretty(value)? + "\n";
-    let tmp = path.with_extension("json.tmp");
+    let tmp = crate::util::unique_temp_path(path, "json");
     fs::write(&tmp, body).with_context(|| format!("cannot write {}", tmp.display()))?;
-    fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("cannot replace {}", path.display()));
+    }
     if let Ok(mut map) = app_config_cache().lock() {
         map.remove(path);
     }
     if let Ok(mut map) = launchers_cache().lock() {
+        map.remove(path);
+    }
+    if let Ok(mut map) = settings_catalog_cache().lock() {
+        map.remove(path);
+    }
+    if let Ok(mut map) = prefixes_cache().lock() {
         map.remove(path);
     }
     Ok(())
@@ -72,6 +99,16 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Resul
 
 pub fn load_prefixes(paths: &HubPaths) -> Result<PrefixLists> {
     let path = paths.prefixes_file();
+    let stamp = file_stamp(&path);
+    if let Some(ref st) = stamp {
+        if let Ok(map) = prefixes_cache().lock() {
+            if let Some((cached_stamp, cached)) = map.get(&path) {
+                if cached_stamp == st {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+    }
     if !path.exists() {
         return Ok(PrefixLists::default());
     }
@@ -91,6 +128,11 @@ pub fn load_prefixes(paths: &HubPaths) -> Result<PrefixLists> {
             path: paths.umu_prefix().to_string_lossy().into_owned(),
         });
     }
+    if let Some(st) = stamp {
+        if let Ok(mut map) = prefixes_cache().lock() {
+            map.insert(path, (st, lists.clone()));
+        }
+    }
     Ok(lists)
 }
 
@@ -107,8 +149,21 @@ pub fn save_runners(paths: &HubPaths, value: &PrefixLists) -> Result<()> {
 }
 
 pub fn load_settings_catalog(paths: &HubPaths) -> Result<Vec<SettingGroup>> {
-    let groups: Vec<SettingGroup> = read_json(&paths.settings_file())?;
-    Ok(crate::settings::augment_with_umu_defaults(groups))
+    let file = paths.settings_file();
+    let stamp = file_stamp(&file);
+    if let Ok(map) = settings_catalog_cache().lock() {
+        if let Some((cached_stamp, cached)) = map.get(&file) {
+            if cached_stamp == &stamp {
+                return Ok(cached.clone());
+            }
+        }
+    }
+    let groups: Vec<SettingGroup> = read_json(&file)?;
+    let augmented = crate::settings::augment_with_umu_defaults(groups);
+    if let Ok(mut map) = settings_catalog_cache().lock() {
+        map.insert(file, (stamp, augmented.clone()));
+    }
+    Ok(augmented)
 }
 
 pub fn load_packages(paths: &HubPaths) -> Result<PackagesFile> {
@@ -176,6 +231,18 @@ pub fn load_app_config(paths: &HubPaths) -> Result<AppConfig> {
 
 pub fn save_app_config(paths: &HubPaths, value: &AppConfig) -> Result<()> {
     write_json(&paths.app_config_file(), value)
+}
+
+/// Atomically loads `app_config.json`, applies `mutate`, and saves it back under a shared lock.
+pub fn update_app_config<F>(paths: &HubPaths, mutate: F) -> Result<AppConfig>
+where
+    F: FnOnce(&mut AppConfig),
+{
+    let _guard = app_config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = load_app_config(paths)?;
+    mutate(&mut cfg);
+    save_app_config(paths, &cfg)?;
+    Ok(cfg)
 }
 
 pub fn sort_launchers(launchers: &mut [Launcher]) {

@@ -44,6 +44,7 @@ pub fn spawn(app: tauri::AppHandle) {
         let mut was_active = false;
         let mut last_dir: Option<&'static str> = None;
         let mut last_dir_at = Instant::now();
+        let mut last_activity_at = Instant::now();
 
         loop {
             let mut active = if any_connected {
@@ -51,7 +52,9 @@ pub fn spawn(app: tauri::AppHandle) {
             } else {
                 false
             };
+            let mut saw_event = false;
             while let Some(ev) = gilrs.next_event() {
+                saw_event = true;
                 match ev.event {
                     EventType::Connected | EventType::Disconnected => {
                         any_connected = gilrs.gamepads().any(|(_, pad)| pad.is_connected());
@@ -86,6 +89,9 @@ pub fn spawn(app: tauri::AppHandle) {
                     }
                     _ => {}
                 }
+            }
+            if saw_event {
+                last_activity_at = Instant::now();
             }
 
             if !any_connected {
@@ -172,6 +178,7 @@ pub fn spawn(app: tauri::AppHandle) {
             }
 
             if let Some(dir) = cur_dir {
+                last_activity_at = Instant::now();
                 let repeat_ms = if last_dir == Some(dir) { 180 } else { 0 };
                 if last_dir != Some(dir) || last_dir_at.elapsed() >= Duration::from_millis(repeat_ms)
                 {
@@ -183,7 +190,13 @@ pub fn spawn(app: tauri::AppHandle) {
                 last_dir = None;
             }
 
-            std::thread::sleep(Duration::from_millis(16));
+            // Poll at ~60 Hz during active input, then relax to ~16 Hz when idle to reduce CPU wakeups.
+            let sleep_ms = if last_activity_at.elapsed() < Duration::from_secs(2) {
+                16
+            } else {
+                60
+            };
+            std::thread::sleep(Duration::from_millis(sleep_ms));
         }
     });
 }

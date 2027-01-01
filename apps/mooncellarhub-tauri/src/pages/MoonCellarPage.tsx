@@ -8,7 +8,7 @@ import {
 import { MoonCellarCard } from "../components/mooncellar/MoonCellarCard";
 import { TvMoonCellarView } from "../components/tv/TvMoonCellarView";
 import type { TvHudPrompt } from "../mooncellar-ui";
-import { isActiveDownload } from "../lib/downloads";
+import { getDownloadsCompletionKey, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
 import { invokeOrFallback } from "../lib/tauri";
@@ -107,9 +107,14 @@ export function MoonCellarPage({
     setDownloadedDirs(dirs);
   }, []);
 
+  const downloadsCompletionKey = useMemo(
+    () => getDownloadsCompletionKey(downloads),
+    [downloads],
+  );
+
   useEffect(() => {
     void refreshDownloadedDirs();
-  }, [refreshDownloadedDirs, downloads, config.defaultDownloadDir]);
+  }, [refreshDownloadedDirs, downloadsCompletionKey, config.defaultDownloadDir]);
 
   const installedEntries = useMemo(() => {
     const activeSlugs = new Set<string>();

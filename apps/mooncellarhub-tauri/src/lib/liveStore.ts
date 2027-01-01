@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { DownloadTask } from "../types";
+import { summarizeDownloads, type DownloadsSummary } from "./downloads";
 
 export interface ProgressState {
   fraction: number;
@@ -9,6 +10,7 @@ export interface ProgressState {
 type Listener = () => void;
 
 let downloadsSnapshot: DownloadTask[] = [];
+let downloadsSummarySnapshot: DownloadsSummary = { activeCount: 0, activeSpeed: 0 };
 const downloadListeners = new Set<Listener>();
 
 let progressSnapshot: ProgressState | null = null;
@@ -18,9 +20,20 @@ export function getDownloadsSnapshot(): DownloadTask[] {
   return downloadsSnapshot;
 }
 
+export function getDownloadsSummarySnapshot(): DownloadsSummary {
+  return downloadsSummarySnapshot;
+}
+
 export function setDownloadsSnapshot(next: DownloadTask[]): void {
   if (next === downloadsSnapshot) return;
   downloadsSnapshot = next;
+  const nextSummary = summarizeDownloads(next);
+  if (
+    nextSummary.activeCount !== downloadsSummarySnapshot.activeCount ||
+    nextSummary.activeSpeed !== downloadsSummarySnapshot.activeSpeed
+  ) {
+    downloadsSummarySnapshot = nextSummary;
+  }
   for (const listener of downloadListeners) {
     listener();
   }
@@ -35,6 +48,14 @@ function subscribeDownloads(listener: Listener): () => void {
 
 export function useDownloads(): DownloadTask[] {
   return useSyncExternalStore(subscribeDownloads, getDownloadsSnapshot, getDownloadsSnapshot);
+}
+
+export function useDownloadsSummary(): DownloadsSummary {
+  return useSyncExternalStore(
+    subscribeDownloads,
+    getDownloadsSummarySnapshot,
+    getDownloadsSummarySnapshot,
+  );
 }
 
 export function getProgressSnapshot(): ProgressState | null {

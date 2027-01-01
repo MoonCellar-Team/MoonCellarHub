@@ -119,6 +119,9 @@ impl WindowState {
             Ok(guard) => guard,
             Err(_) => return,
         };
+        let _cfg_guard = store::app_config_io_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         let target = {
             let Ok(guard) = self.inner.lock() else {

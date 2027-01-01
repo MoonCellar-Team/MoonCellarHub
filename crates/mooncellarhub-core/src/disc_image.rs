@@ -431,7 +431,11 @@ pub fn extract_iso(iso_path: &Path, dest_dir: &Path, reporter: &dyn Reporter) ->
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        for entry in WalkDir::new(dest_dir).into_iter().filter_map(Result::ok) {
+        for entry in WalkDir::new(dest_dir)
+            .max_depth(16)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
             if let Ok(meta) = entry.metadata() {
                 let mode = meta.permissions().mode();
                 let desired = if meta.is_dir() {

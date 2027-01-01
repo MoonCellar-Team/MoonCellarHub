@@ -15,6 +15,7 @@ import {
 } from "../../mooncellar-ui";
 import type { DownloadSource, DownloadTask, MatchedRelease, MoonCellarGame } from "../../types";
 import { PathPicker } from "../PathPicker";
+import { useTvFocusTrap } from "../tv/useTvFocusTrap";
 import { ForumResultsList } from "./ForumResultsList";
 import { mooncellarStatusLabel } from "./helpers";
 import { TorrentApiResultsList } from "./TorrentApiResultsList";
@@ -95,8 +96,6 @@ export function GameDetailModal({
   const summaryPopoverRef = useRef<HTMLDivElement | null>(null);
   const tvDialogRef = useRef<HTMLDivElement | null>(null);
   const tvConfirmRef = useRef<HTMLDivElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-  const prevConfirmFocusRef = useRef<HTMLElement | null>(null);
   const [customInstallDir, setCustomInstallDir] = useState("");
   const [startingDownload, setStartingDownload] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -169,81 +168,13 @@ export function GameDetailModal({
   );
 
   // TV mode: auto-focus inside Releases modal on open and restore focus on close
-  useEffect(() => {
-    if (!tvMode) return;
-    if (gameId) {
-      const prev =
-        document.querySelector<HTMLElement>("[data-mc-focused='true']") ??
-        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      if (prev && !tvDialogRef.current?.contains(prev)) {
-        prevFocusRef.current = prev;
-      }
-      const raf = requestAnimationFrame(() => {
-        const dialog = tvDialogRef.current;
-        if (!dialog) return;
-        const first =
-          dialog.querySelector<HTMLElement>(
-            ".mch-tv-releases__pane [data-mc-focusable]:not([disabled])",
-          ) ??
-          dialog.querySelector<HTMLElement>(
-            ".mch-tv-releases__rail [data-mc-focusable]:not([disabled])",
-          ) ??
-          dialog.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])");
-        if (!first) return;
-        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-          el.removeAttribute("data-mc-focused");
-        });
-        first.setAttribute("data-mc-focused", "true");
-        first.focus({ preventScroll: true });
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-
-    const prev = prevFocusRef.current;
-    prevFocusRef.current = null;
-    if (prev && prev.isConnected && prev.hasAttribute("data-mc-focusable")) {
-      document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-        el.removeAttribute("data-mc-focused");
-      });
-      prev.setAttribute("data-mc-focused", "true");
-      prev.focus({ preventScroll: true });
-    }
-  }, [gameId, tvMode]);
+  useTvFocusTrap(Boolean(tvMode && gameId), tvDialogRef, [
+    ".mch-tv-releases__pane [data-mc-focusable]:not([disabled])",
+    ".mch-tv-releases__rail [data-mc-focusable]:not([disabled])",
+  ]);
 
   // TV mode: auto-focus inside Delete confirmation dialog and restore on close
-  useEffect(() => {
-    if (!tvMode || !gameId) return;
-    if (confirmDeleteOpen) {
-      const prev =
-        document.querySelector<HTMLElement>("[data-mc-focused='true']") ??
-        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      if (prev && !tvConfirmRef.current?.contains(prev)) {
-        prevConfirmFocusRef.current = prev;
-      }
-      const raf = requestAnimationFrame(() => {
-        const panel = tvConfirmRef.current;
-        if (!panel) return;
-        const first = panel.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])");
-        if (!first) return;
-        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-          el.removeAttribute("data-mc-focused");
-        });
-        first.setAttribute("data-mc-focused", "true");
-        first.focus({ preventScroll: true });
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-
-    const prev = prevConfirmFocusRef.current;
-    prevConfirmFocusRef.current = null;
-    if (prev && prev.isConnected && prev.hasAttribute("data-mc-focusable")) {
-      document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-        el.removeAttribute("data-mc-focused");
-      });
-      prev.setAttribute("data-mc-focused", "true");
-      prev.focus({ preventScroll: true });
-    }
-  }, [confirmDeleteOpen, gameId, tvMode]);
+  useTvFocusTrap(Boolean(tvMode && gameId && confirmDeleteOpen), tvConfirmRef);
 
   // TV mode: handle gamepad actions (B back, LT/RT source switch, Y summary toggle)
   useEffect(() => {

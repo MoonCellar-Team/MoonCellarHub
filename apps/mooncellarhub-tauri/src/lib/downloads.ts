@@ -56,3 +56,34 @@ export function formatEta(secs: number | null | undefined): string {
   if (m > 0) return `${m}m ${rem}s`;
   return `${rem}s`;
 }
+
+export interface DownloadsSummary {
+  activeCount: number;
+  activeSpeed: number;
+}
+
+export function summarizeDownloads(downloads: readonly DownloadTask[]): DownloadsSummary {
+  let activeCount = 0;
+  let activeSpeed = 0;
+  for (const d of downloads) {
+    if (isActiveDownload(d)) {
+      activeCount += 1;
+      activeSpeed += d.speedBps || 0;
+    }
+  }
+  return { activeCount, activeSpeed };
+}
+
+/**
+ * Stable key that only changes when finished/handed-off/removed downloads change,
+ * avoiding disk/IPC re-scans on every in-flight progress tick.
+ */
+export function getDownloadsCompletionKey(downloads: readonly DownloadTask[]): string {
+  const parts: string[] = [];
+  for (const d of downloads) {
+    if (d.status === "completed" || d.status === "handedOff" || d.status === "cancelled" || d.status === "failed") {
+      parts.push(`${d.id}:${d.status}:${d.installDir ?? ""}`);
+    }
+  }
+  return parts.join("|");
+}

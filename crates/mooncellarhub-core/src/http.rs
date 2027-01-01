@@ -8,7 +8,7 @@ use crate::Reporter;
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -252,29 +252,41 @@ pub fn request_text(
         "--fail-with-body",
         "--max-time",
         &timeout,
-        "-A",
-        UA,
         "-X",
         method,
+        "-K",
+        "-",
     ]);
+
+    let mut header_map = BTreeMap::new();
+    header_map.insert("User-Agent".to_string(), UA.to_string());
     if let Some(token) = authorization {
-        cmd.args(["-H", &format!("Authorization: {}", token)]);
+        header_map.insert("Authorization".to_string(), token.to_string());
     }
     for (k, v) in extra_headers {
-        cmd.args(["-H", &format!("{}: {}", k, v)]);
+        header_map.insert((*k).to_string(), (*v).to_string());
     }
     if let Some(payload) = body {
-        cmd.args(["-H", "Content-Type: application/json", "--data-raw", payload]);
+        header_map.insert("Content-Type".to_string(), "application/json".to_string());
+        cmd.args(["--data-raw", payload]);
     }
+    let config = format_curl_config(&header_map);
+
     cmd.arg(url)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     shell::clean_host_command(&mut cmd);
 
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|err| anyhow::anyhow!("cannot start curl for {}: {}", url, err))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|err| anyhow::anyhow!("curl failed for {}: {}", url, err))?;
     if !out.status.success() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -425,14 +437,18 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
 
 fn remote_size(url: &str, headers: &BTreeMap<String, String>) -> Option<u64> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sIL", "--max-time", "30"]);
-    apply_curl_headers(&mut cmd, headers);
+    cmd.args(["-sIL", "--max-time", "30", "-K", "-"]);
     cmd.arg(url)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     shell::clean_host_command(&mut cmd);
-    let out = cmd.output().ok()?;
+    let config = format_curl_config(headers);
+    let mut child = cmd.spawn().ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let out = child.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -477,36 +493,49 @@ pub fn download_with_headers_and_limit(
     }
     let total = remote_size(url, headers);
     let mut cmd = Command::new("curl");
-    cmd.args(["-sSL", "--fail"]);
+    cmd.args(["-sSL", "--fail", "-K", "-"]);
     if let Some(kbps) = speed_limit_kbps.filter(|&v| v > 0) {
         cmd.args(["--limit-rate", &format!("{kbps}k")]);
     }
-    apply_curl_headers(&mut cmd, headers);
     cmd.args(["-o", &dest.to_string_lossy(), url])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     shell::clean_host_command(&mut cmd);
+    let config = format_curl_config(headers);
     let mut child = cmd
         .spawn()
         .map_err(|err| anyhow::anyhow!("cannot start curl: {}", err))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+
+    // Drain stderr concurrently (capped at 64 KiB) so curl can never deadlock on a full pipe.
+    let stderr_handle = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stderr.by_ref().take(64 * 1024).read_to_end(&mut buf);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
 
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                let stderr_text = stderr_handle
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
                 if status.success() {
                     let size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
                     reporter.progress(1.0, &format!("downloaded {}", human_size(size)));
                     return Ok(());
                 }
                 fs::remove_file(dest).ok();
-                let output = child
-                    .wait_with_output()
-                    .map_err(|err| anyhow::anyhow!("curl failed: {}", err))?;
                 bail!(
                     "download failed for {}: {}",
                     url,
-                    String::from_utf8_lossy(&output.stderr).trim()
+                    stderr_text.trim()
                 );
             }
             Ok(None) => {
@@ -517,7 +546,14 @@ pub fn download_with_headers_and_limit(
                 reporter.progress(fraction, &format!("downloading {}", human_size(size)));
                 std::thread::sleep(Duration::from_millis(150));
             }
-            Err(err) => bail!("curl failed: {}", err),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+                bail!("curl failed: {}", err);
+            }
         }
     }
 }

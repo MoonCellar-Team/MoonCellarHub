@@ -31,6 +31,7 @@ pub mod store;
 pub mod torrent_api;
 pub mod umu;
 pub mod update;
+pub mod util;
 pub mod wine;
 pub mod wlib_import;
 pub mod xenforo;

@@ -4,7 +4,7 @@ import {
   getDownloadsSnapshot,
   setDownloadsSnapshot,
   setProgressSnapshot,
-  useDownloads,
+  useDownloadsSummary,
 } from "./lib/liveStore";
 import {
   buildLauncherDraft,
@@ -73,18 +73,7 @@ const HeaderDownloadsButton = memo(function HeaderDownloadsButton({
   onClick: () => void;
 }) {
   const { t } = useI18n();
-  const downloads = useDownloads();
-  const { activeCount, activeSpeed } = useMemo(() => {
-    let count = 0;
-    let speed = 0;
-    for (const d of downloads) {
-      if (isActiveDownload(d)) {
-        count += 1;
-        speed += d.speedBps || 0;
-      }
-    }
-    return { activeCount: count, activeSpeed: speed };
-  }, [downloads]);
+  const { activeCount, activeSpeed } = useDownloadsSummary();
 
   return (
     <span className={`mch-logs-btn${active ? " mch-logs-btn--active" : ""}`}>
@@ -370,12 +359,26 @@ export function App() {
       : t("tab.packages"),
   ];
 
+  const toastTimersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
   const pushToast = useCallback((title: string, text: string, icon: IconName = "bolt") => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, title, text, icon }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(timer);
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4500);
+    toastTimersRef.current.add(timer);
   }, []);
 
   const copyText = useCallback(

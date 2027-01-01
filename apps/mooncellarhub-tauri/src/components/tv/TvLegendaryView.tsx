@@ -3,6 +3,7 @@ import { formatEta, formatSpeed } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { GamepadGlyph, LoadingState, ProgressBar, type TvHudPrompt } from "../../mooncellar-ui";
 import type { DownloadTask, LegendGame, LegendaryUpdateInfo } from "../../types";
+import { useTvFocusTrap } from "./useTvFocusTrap";
 
 type ListTab = 0 | 1;
 
@@ -95,7 +96,6 @@ export function TvLegendaryView({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const filteredGames = useMemo(() => {
     const list = games ?? [];
@@ -131,38 +131,7 @@ export function TvLegendaryView({
   }, [listTab]);
 
   // Auto-focus first item in Legendary Actions Drawer on open and restore on close
-  useEffect(() => {
-    if (menuOpen) {
-      const prev =
-        document.querySelector<HTMLElement>("[data-mc-focused='true']") ??
-        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      if (prev && !drawerRef.current?.contains(prev)) {
-        prevFocusRef.current = prev;
-      }
-      const raf = requestAnimationFrame(() => {
-        const panel = drawerRef.current;
-        if (!panel) return;
-        const first = panel.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])");
-        if (!first) return;
-        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-          el.removeAttribute("data-mc-focused");
-        });
-        first.setAttribute("data-mc-focused", "true");
-        first.focus({ preventScroll: true });
-      });
-      return () => cancelAnimationFrame(raf);
-    }
-
-    const prev = prevFocusRef.current;
-    prevFocusRef.current = null;
-    if (prev && prev.isConnected && prev.hasAttribute("data-mc-focusable")) {
-      document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
-        el.removeAttribute("data-mc-focused");
-      });
-      prev.setAttribute("data-mc-focused", "true");
-      prev.focus({ preventScroll: true });
-    }
-  }, [menuOpen]);
+  useTvFocusTrap(menuOpen, drawerRef);
 
   const handlePrimaryAction = useCallback(
     (game: LegendGame) => {

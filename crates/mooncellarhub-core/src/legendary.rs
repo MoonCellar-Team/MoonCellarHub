@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 pub const LEGENDARY_LATEST_API: &str =
     "https://api.github.com/repos/legendary-gl/legendary/releases/latest";
@@ -534,13 +533,7 @@ fn extract_code_from_url(url: &str) -> Option<String> {
 
 /// Opens the Epic Games login page in the system browser without blocking.
 pub fn open_auth_url() -> Result<()> {
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(AUTH_URL)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    shell::clean_host_command(&mut cmd);
-    cmd.spawn()
+    crate::util::open_external_detached(AUTH_URL)
         .context("Failed to open browser (xdg-open)")?;
     Ok(())
 }

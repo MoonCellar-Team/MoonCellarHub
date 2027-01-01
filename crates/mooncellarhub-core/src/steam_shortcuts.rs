@@ -546,10 +546,12 @@ fn save_shortcuts_entries(vdf_path: &Path, root: &[(String, VdfValue)]) -> Resul
         }
     }
     let bytes = serialize_binary_vdf(root);
-    let tmp = vdf_path.with_extension("vdf.tmp");
+    let tmp = crate::util::unique_temp_path(vdf_path, "vdf");
     fs::write(&tmp, &bytes).with_context(|| format!("cannot write {}", tmp.display()))?;
-    fs::rename(&tmp, vdf_path)
-        .with_context(|| format!("cannot replace {}", vdf_path.display()))?;
+    if let Err(err) = fs::rename(&tmp, vdf_path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("cannot replace {}", vdf_path.display()));
+    }
     Ok(())
 }
 

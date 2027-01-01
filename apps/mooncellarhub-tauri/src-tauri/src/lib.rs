@@ -223,11 +223,15 @@ pub(crate) fn spawn_launcher_by_name(app: &AppHandle, name: &str) -> Result<Stri
     app.state::<process_manager::ProcessManager>()
         .spawn_launcher(app, paths.clone(), name, &cmd)?;
     let existing: Vec<String> = launchers.iter().map(|l| l.name.clone()).collect();
-    let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-    cfg.record_recent_launcher(name);
-    if let Err(err) = store::save_app_config(&paths, &cfg) {
-        eprintln!("MoonCellarHub: failed to save recent launchers: {err}");
-    }
+    let cfg = match store::update_app_config(&paths, |cfg| {
+        cfg.record_recent_launcher(name);
+    }) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("MoonCellarHub: failed to save recent launchers: {err}");
+            store::load_app_config(&paths).unwrap_or_default()
+        }
+    };
     tray::refresh_menu(app, cfg.recent_existing_launchers(&existing));
     Ok(if tray::is_ru() {
         format!("Запущен {name}")
@@ -514,10 +518,10 @@ async fn save_launcher(
         if let Some(prev) = previous_name.as_deref() {
             if prev != name {
                 launcher_ops::rename_all_artwork(&paths, prev, &name);
-                let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-                cfg.rename_recent_launcher(prev, &name);
-                cfg.rename_launcher_playtime(prev, &name);
-                let _ = store::save_app_config(&paths, &cfg);
+                let _ = store::update_app_config(&paths, |cfg| {
+                    cfg.rename_recent_launcher(prev, &name);
+                    cfg.rename_launcher_playtime(prev, &name);
+                });
             }
         }
         launchers.push(launcher);
@@ -582,9 +586,9 @@ async fn delete_launcher(
                 launcher_ops::remove_generated(&paths, &launcher, scripts, desktop);
             }
         }
-        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-        cfg.remove_launcher_playtime(&name);
-        let _ = store::save_app_config(&paths, &cfg);
+        let _ = store::update_app_config(&paths, |cfg| {
+            cfg.remove_launcher_playtime(&name);
+        });
         let msg = if tray::is_ru() {
             format!("{name} удалён")
         } else {
@@ -1203,9 +1207,11 @@ async fn set_close_to_tray(
 ) -> Result<TrayStatusDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-        cfg.close_to_tray = enabled;
-        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))
+        store::update_app_config(&paths, |cfg| {
+            cfg.close_to_tray = enabled;
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1227,9 +1233,11 @@ async fn set_language(app: AppHandle, language: String) -> Result<String, String
     let norm_for_io = normalized.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-        cfg.language = norm_for_io;
-        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))
+        store::update_app_config(&paths, |cfg| {
+            cfg.language = norm_for_io;
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1243,9 +1251,10 @@ async fn save_default_launcher_executables(
 ) -> Result<BTreeMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = paths_or_err()?;
-        let mut cfg = store::load_app_config(&paths).unwrap_or_default();
-        cfg.set_default_launcher_executables(executables);
-        store::save_app_config(&paths, &cfg).map_err(|e| format!("{e:#}"))?;
+        let cfg = store::update_app_config(&paths, |cfg| {
+            cfg.set_default_launcher_executables(executables);
+        })
+        .map_err(|e| format!("{e:#}"))?;
         Ok(cfg.default_launcher_executables)
     })
     .await

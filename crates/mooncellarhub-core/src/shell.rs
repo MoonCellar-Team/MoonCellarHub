@@ -4,8 +4,12 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+
+/// Upper bound on lines retained in memory by [`spawn_streaming`] to prevent unbounded RAM growth.
+const MAX_STREAM_COLLECTED_LINES: usize = 4096;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Output {
@@ -204,19 +208,23 @@ fn spawn_streaming(cmd: &mut Command, on_line: &mut dyn FnMut(&str)) -> Output {
     }
     drop(tx);
 
-    let mut collected = Vec::new();
+    let mut collected = VecDeque::new();
     for line in rx {
         on_line(&line);
-        collected.push(line);
+        if collected.len() >= MAX_STREAM_COLLECTED_LINES {
+            collected.pop_front();
+        }
+        collected.push_back(line);
     }
     for handle in handles {
         let _ = handle.join();
     }
 
     let status = child.wait();
+    let stdout_text = collected.into_iter().collect::<Vec<_>>().join("\n");
     Output {
         code: status.ok().and_then(|s| s.code()),
-        stdout: collected.join("\n"),
+        stdout: stdout_text,
         stderr: String::new(),
     }
 }

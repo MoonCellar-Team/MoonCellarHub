@@ -13,49 +13,25 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(1100);
 const SEARCH_CACHE_TTL_SECS: u64 = 24 * 3600;
 const MAX_TORRENT_BYTES: usize = 14 * 1024 * 1024;
 
-static LAST_API_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static API_RATE_LIMITER: crate::util::RateLimiter =
+    crate::util::RateLimiter::new(MIN_REQUEST_INTERVAL);
 
 fn pace_request() {
-    let lock = LAST_API_REQUEST.get_or_init(|| Mutex::new(None));
-    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(prev) = *guard {
-        let elapsed = prev.elapsed();
-        if elapsed < MIN_REQUEST_INTERVAL {
-            std::thread::sleep(MIN_REQUEST_INTERVAL - elapsed);
-        }
-    }
-    *guard = Some(Instant::now());
+    API_RATE_LIMITER.wait();
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::util::unix_now()
 }
 
 fn normalize_base_url(base_url: &str) -> Result<(String, String)> {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        bail!("Torrent API source URL is empty");
-    }
-    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{}", trimmed)
-    };
-    let domain = site_auth::normalize_domain(&url);
-    if domain.is_empty() {
-        bail!("Invalid torrent API source URL: {}", base_url);
-    }
-    Ok((url, domain))
+    crate::util::normalize_http_base_url(base_url, "Torrent API")
 }
 
 fn cache_slug(domain: &str) -> String {

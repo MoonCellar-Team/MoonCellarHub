@@ -16,10 +16,9 @@ use mooncellarhub_core::mooncellar::{
 use mooncellarhub_core::sources::{
     self, DownloadOutcome, DownloadSource, MatchedRelease, SourceKind,
 };
-use mooncellarhub_core::{detect, launcher_ops, shell, store, HubPaths};
+use mooncellarhub_core::{detect, launcher_ops, store, HubPaths};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -1115,13 +1114,7 @@ pub async fn mooncellar_remove_rating(rating_id: String) -> Result<(), String> {
 }
 
 fn open_url_in_browser(url: &str) {
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    shell::clean_host_command(&mut cmd);
-    let _ = cmd.spawn();
+    let _ = mooncellarhub_core::util::open_external_detached(url);
 }
 
 const LAUNCHABLE_EXTS: &[&str] = &[

@@ -26,6 +26,32 @@ use tauri::{AppHandle, Emitter};
 
 const LOG_BATCH_INTERVAL: Duration = Duration::from_millis(120);
 const LOG_BATCH_MAX_LINES: usize = 64;
+const LOG_BUFFER_MAX_LINES: usize = 2048;
+const MAX_SEGMENT_BYTES: usize = 64 * 1024;
+const MAX_FINISHED_TASKS: usize = 50;
+
+#[cfg(unix)]
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+fn is_terminal_status(status: &str) -> bool {
+    matches!(status, "completed" | "handedOff" | "cancelled" | "failed")
+}
+
+/// Inserts a new task at the front and trims old finished tasks beyond `MAX_FINISHED_TASKS`
+/// so long-lived sessions cannot grow the download history unboundedly.
+fn push_task_bounded(list: &mut Vec<DownloadTask>, task: DownloadTask) {
+    list.insert(0, task);
+    let mut finished_seen = 0usize;
+    list.retain(|t| {
+        if !is_terminal_status(&t.status) {
+            return true;
+        }
+        finished_seen += 1;
+        finished_seen <= MAX_FINISHED_TASKS
+    });
+}
 
 /// Batches high-frequency subprocess log lines before emitting `mooncellarhub-log`
 /// so verbose installers cannot flood the WebKitGTK IPC bridge.
@@ -69,6 +95,10 @@ fn emit_log(app: &AppHandle, line: String) {
     });
     let (lock, cvar) = &**pair;
     if let Ok(mut buf) = lock.lock() {
+        if buf.len() >= LOG_BUFFER_MAX_LINES {
+            let drop_count = buf.len() + 1 - LOG_BUFFER_MAX_LINES;
+            buf.drain(0..drop_count);
+        }
         buf.push(line);
         if buf.len() == 1 || buf.len() >= LOG_BATCH_MAX_LINES {
             cvar.notify_one();
@@ -252,13 +282,7 @@ impl DownloadManager {
         let is_torrent = sources::is_torrent_uri(&uri);
 
         if is_torrent && params.torrent_handler == TorrentHandler::System {
-            let mut cmd = Command::new("xdg-open");
-            cmd.arg(&uri)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            shell::clean_host_command(&mut cmd);
-            cmd.spawn()
+            mooncellarhub_core::util::open_external_detached(&uri)
                 .map_err(|e| format!("Failed to launch system torrent handler (xdg-open): {}", e))?;
 
             let task = DownloadTask {
@@ -287,7 +311,7 @@ impl DownloadManager {
                 finished_at: Some(unix_now()),
             };
             if let Ok(mut list) = self.tasks.lock() {
-                list.insert(0, task.clone());
+                push_task_bounded(&mut list, task.clone());
             }
             emit_snapshot(&app, &self.tasks);
             return Ok(task);
@@ -336,7 +360,7 @@ impl DownloadManager {
         let pid_slot = Arc::new(Mutex::new(None));
 
         if let Ok(mut list) = self.tasks.lock() {
-            list.insert(0, task.clone());
+            push_task_bounded(&mut list, task.clone());
         }
         if let Ok(mut ctrls) = self.controls.lock() {
             ctrls.insert(
@@ -637,7 +661,7 @@ impl DownloadManager {
         let pid_slot = Arc::new(Mutex::new(None));
 
         if let Ok(mut list) = self.tasks.lock() {
-            list.insert(0, task.clone());
+            push_task_bounded(&mut list, task.clone());
         }
         if let Ok(mut ctrls) = self.controls.lock() {
             ctrls.insert(
@@ -775,7 +799,7 @@ impl DownloadManager {
         let pid_slot = Arc::new(Mutex::new(None));
 
         if let Ok(mut list) = self.tasks.lock() {
-            list.insert(0, task.clone());
+            push_task_bounded(&mut list, task.clone());
         }
         if let Ok(mut ctrls) = self.controls.lock() {
             ctrls.insert(
@@ -1316,7 +1340,9 @@ fn read_stream_segments<R: Read, F: FnMut(&str)>(mut reader: R, mut on_segment: 
                             pending.clear();
                         }
                     } else {
-                        pending.push(b);
+                        if pending.len() < MAX_SEGMENT_BYTES {
+                            pending.push(b);
+                        }
                     }
                 }
             }
@@ -1356,20 +1382,44 @@ fn emit_snapshot(app: &AppHandle, tasks: &Arc<Mutex<Vec<DownloadTask>>>) {
 }
 
 fn kill_pid(pid: u32) {
-    let mut cmd = Command::new("kill");
-    cmd.args(["-TERM", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    shell::clean_host_command(&mut cmd);
-    let _ = cmd.status();
+    #[cfg(unix)]
+    {
+        let pid_i32 = pid as i32;
+        if pid_i32 <= 1 {
+            return;
+        }
+        unsafe {
+            // Signal both the direct process and its process group if it leads one.
+            let _ = kill(-pid_i32, 15); // SIGTERM
+            let _ = kill(pid_i32, 15); // SIGTERM
+        }
+        let _ = std::thread::Builder::new()
+            .name("mch-dl-sigkill".to_string())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                unsafe {
+                    // If still alive (kill(pid, 0) == 0), escalate to SIGKILL.
+                    if kill(pid_i32, 0) == 0 {
+                        let _ = kill(-pid_i32, 9);
+                        let _ = kill(pid_i32, 9);
+                    }
+                }
+            });
+    }
+    #[cfg(not(unix))]
+    {
+        let mut cmd = Command::new("kill");
+        cmd.args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        shell::clean_host_command(&mut cmd);
+        let _ = cmd.status();
+    }
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    mooncellarhub_core::util::unix_now()
 }
 
 fn unix_now_ms() -> u128 {

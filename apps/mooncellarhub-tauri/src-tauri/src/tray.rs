@@ -174,6 +174,8 @@ pub fn toggle_main_window(app: &AppHandle) {
 pub fn request_quit(app: &AppHandle) {
     crate::window_state::flush(app);
     crate::flush_running_playtime(app);
+    app.state::<crate::download_manager::DownloadManager>()
+        .cancel_all();
     app.state::<TrayState>().mark_exiting();
     app.exit(0);
 }
@@ -384,6 +386,10 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
             let state = window.app_handle().state::<TrayState>();
             if !state.should_hide_on_close() {
                 crate::flush_running_playtime(window.app_handle());
+                window
+                    .app_handle()
+                    .state::<crate::download_manager::DownloadManager>()
+                    .cancel_all();
                 state.mark_exiting();
                 window.app_handle().exit(0);
             }

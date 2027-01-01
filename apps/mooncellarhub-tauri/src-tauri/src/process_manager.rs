@@ -14,7 +14,7 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 pub const ENV_RUN_ID: &str = "MOONCELLARHUB_RUN_ID";
@@ -141,11 +141,11 @@ impl ProcessManager {
         if deltas.is_empty() {
             return;
         }
-        let mut cfg = store::load_app_config(paths).unwrap_or_default();
-        for (name, delta) in deltas {
-            cfg.add_playtime(&name, delta);
-        }
-        let _ = store::save_app_config(paths, &cfg);
+        let _ = store::update_app_config(paths, |cfg| {
+            for (name, delta) in &deltas {
+                cfg.add_playtime(name, *delta);
+            }
+        });
         clear_presence_sync(paths);
     }
 
@@ -511,14 +511,19 @@ fn flush_entry_playtime(
 }
 
 fn persist_playtime_delta(paths: &HubPaths, name: &str, delta: u64) -> u64 {
-    let mut cfg = store::load_app_config(paths).unwrap_or_default();
     if delta > 0 {
-        cfg.add_playtime(name, delta);
-        if let Err(err) = store::save_app_config(paths, &cfg) {
-            eprintln!("MoonCellarHub: failed to save launcher playtime: {err}");
+        match store::update_app_config(paths, |cfg| {
+            cfg.add_playtime(name, delta);
+        }) {
+            Ok(cfg) => return cfg.playtime_for(name),
+            Err(err) => {
+                eprintln!("MoonCellarHub: failed to save launcher playtime: {err}");
+            }
         }
     }
-    cfg.playtime_for(name)
+    store::load_app_config(paths)
+        .unwrap_or_default()
+        .playtime_for(name)
 }
 
 fn emit_running_snapshot(app: &AppHandle, inner: &Arc<Mutex<BTreeMap<String, RunningEntry>>>) {
@@ -530,10 +535,7 @@ fn emit_running_snapshot(app: &AppHandle, inner: &Arc<Mutex<BTreeMap<String, Run
 }
 
 fn unix_now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    mooncellarhub_core::util::unix_now()
 }
 
 #[cfg(unix)]
