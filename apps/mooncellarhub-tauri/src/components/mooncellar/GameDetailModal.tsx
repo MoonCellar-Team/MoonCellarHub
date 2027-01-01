@@ -283,6 +283,43 @@ export function GameDetailModal({
     }
   }, [tvActionSignal]);
 
+  // TV mode: keep active source scrolled into view and sync focus on LT/RT switch
+  useEffect(() => {
+    if (!tvMode || !gameId) return;
+    const raf = requestAnimationFrame(() => {
+      const dialog = tvDialogRef.current;
+      if (!dialog) return;
+      const rail = dialog.querySelector<HTMLElement>(".mch-tv-releases__rail");
+      const activeBtn = rail?.querySelector<HTMLElement>(
+        ".mch-tv-releases__source-btn.is-active",
+      );
+      if (activeBtn) {
+        activeBtn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+      }
+      const pane = dialog.querySelector<HTMLElement>(".mch-tv-releases__pane");
+      if (pane) pane.scrollTop = 0;
+
+      const curFocused = dialog.querySelector<HTMLElement>("[data-mc-focused='true']");
+      const focusInRail = Boolean(curFocused && rail?.contains(curFocused));
+      const focusMissing = !curFocused || !curFocused.isConnected;
+
+      const target = focusInRail
+        ? activeBtn
+        : focusMissing
+          ? (pane?.querySelector<HTMLElement>("[data-mc-focusable]:not([disabled])") ?? activeBtn)
+          : null;
+
+      if (target) {
+        document.querySelectorAll("[data-mc-focused='true']").forEach((el) => {
+          el.removeAttribute("data-mc-focused");
+        });
+        target.setAttribute("data-mc-focused", "true");
+        target.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [gameId, selectedPane, tvMode]);
+
   // TV mode: update bottom HUD prompts while modal is open
   useEffect(() => {
     if (!tvMode || !game || !onTvHudChange) return;

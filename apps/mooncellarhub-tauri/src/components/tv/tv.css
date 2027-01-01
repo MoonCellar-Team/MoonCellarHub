@@ -1615,6 +1615,7 @@ html[data-mch-ui-mode="tv"] #root {
   -webkit-appearance: none;
   width: 100%;
   min-height: 44px;
+  scroll-margin-block: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
