@@ -42,7 +42,7 @@ const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
         const downloadedDir = getDownloadedDir(game);
         const communityRating = game.rating ?? game.averageRating;
         const userRating = ratingByGame.get(game.id)?.rating;
-        const artSrc = game.bannerImage || game.backgroundImage || game.cover;
+        const artSrc = game.cover || game.bannerImage || game.backgroundImage;
         const dlTask = downloadsBySlug.get(game.slug);
         const dlActive = dlTask ? isActiveDownload(dlTask) : false;
 
@@ -50,7 +50,7 @@ const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
           <button
             key={game.id}
             type="button"
-            className="mch-tv-card mch-tv-catalog-card mch-tv-focusable"
+            className="mch-tv-card mch-tv-catalog-card mch-tv-catalog-card--poster mch-tv-focusable"
             data-mc-focusable=""
             onFocus={() => onFocusGame(game.id)}
             onClick={(e) => {

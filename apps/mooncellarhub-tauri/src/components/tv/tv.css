@@ -1075,6 +1075,10 @@ html[data-mch-ui-mode="tv"] #root {
   aspect-ratio: 16 / 9;
 }
 
+.mch-tv-catalog-card--poster .mch-tv-card__art {
+  aspect-ratio: 2 / 3;
+}
+
 .mch-tv-catalog-card__meta {
   min-width: 0;
   white-space: nowrap;
