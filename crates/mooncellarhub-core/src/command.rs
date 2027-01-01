@@ -372,6 +372,30 @@ pub fn build(launcher: &Launcher, paths: &HubPaths) -> String {
             complete.extend(post.clone());
             complete.push(debug);
         }
+        "duckstation" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec = resolve_with_default(
+                &info.executable,
+                app_cfg.default_executable_for("duckstation"),
+            );
+            let bin = format_emulator_bin(&exec, "duckstation-qt", &[&rom], &pre_env);
+            complete.push(format!("{} -batch -fullscreen", bin));
+            complete.extend(post.clone());
+            complete.push(format!("-- \"{}\"", rom));
+            complete.push(debug);
+        }
+        "ppsspp" => {
+            complete.extend(pre.clone());
+            let rom = opt(&info.rom);
+            let exec =
+                resolve_with_default(&info.executable, app_cfg.default_executable_for("ppsspp"));
+            let bin = format_emulator_bin(&exec, "PPSSPPSDL", &[&rom], &pre_env);
+            complete.push(format!("{} --fullscreen", bin));
+            complete.extend(post.clone());
+            complete.push(format!("\"{}\"", rom));
+            complete.push(debug);
+        }
         other => {
             complete.push(format!("# unknown launcher type: {}", other));
         }
@@ -1004,6 +1028,62 @@ mod tests {
             &paths(),
         );
         assert!(r_cmd.contains("\"rpcs3\" --no-gui \"/roms/ps3/BLUS/PS3_GAME/USRDIR/EBOOT.BIN\""));
+
+        let mut duckstation = LauncherInfo::new("duckstation");
+        duckstation.executable = Some("flatpak run org.duckstation.DuckStation".into());
+        duckstation.rom = Some("/roms/ps1/MetalGearSolid.chd".into());
+        let ds_cmd = build(
+            &Launcher {
+                name: "MGS".into(),
+                info: duckstation,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(ds_cmd.contains(
+            "flatpak run org.duckstation.DuckStation -batch -fullscreen -- \"/roms/ps1/MetalGearSolid.chd\""
+        ));
+
+        let mut duckstation_native = LauncherInfo::new("duckstation");
+        duckstation_native.rom = Some("/roms/ps1/Castlevania.cue".into());
+        let ds_native_cmd = build(
+            &Launcher {
+                name: "SOTN".into(),
+                info: duckstation_native,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(ds_native_cmd.contains(
+            "\"duckstation-qt\" -batch -fullscreen -- \"/roms/ps1/Castlevania.cue\""
+        ));
+
+        let mut ppsspp = LauncherInfo::new("ppsspp");
+        ppsspp.executable = Some("flatpak run org.ppsspp.PPSSPP".into());
+        ppsspp.rom = Some("/roms/psp/Persona3.iso".into());
+        let psp_cmd = build(
+            &Launcher {
+                name: "P3P".into(),
+                info: ppsspp,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(psp_cmd.contains(
+            "flatpak run org.ppsspp.PPSSPP --fullscreen \"/roms/psp/Persona3.iso\""
+        ));
+
+        let mut ppsspp_native = LauncherInfo::new("ppsspp");
+        ppsspp_native.rom = Some("/roms/psp/CrisisCore.cso".into());
+        let psp_native_cmd = build(
+            &Launcher {
+                name: "Crisis Core".into(),
+                info: ppsspp_native,
+                settings: vec![],
+            },
+            &paths(),
+        );
+        assert!(psp_native_cmd.contains("\"PPSSPPSDL\" --fullscreen \"/roms/psp/CrisisCore.cso\""));
     }
 
     #[test]
@@ -1114,6 +1194,47 @@ mod tests {
         assert_eq!(
             cmd,
             "\"/usr/bin/pcsx2-qt\" -batch -fullscreen -slowboot -nogui -- \"/roms/ps2/Shadow.iso\" &> /dev/null"
+        );
+    }
+
+    #[test]
+    fn duckstation_and_ppsspp_place_add_arguments_before_rom() {
+        let mut ds = LauncherInfo::new("duckstation");
+        ds.executable = Some("/usr/bin/duckstation-qt".into());
+        ds.rom = Some("/roms/ps1/FF7.chd".into());
+        let ds_cmd = build(
+            &Launcher {
+                name: "FF7".into(),
+                info: ds,
+                settings: vec![LauncherSetting {
+                    name: "Add arguments".into(),
+                    value: "-fastboot -nogui".into(),
+                }],
+            },
+            &paths(),
+        );
+        assert_eq!(
+            ds_cmd,
+            "\"/usr/bin/duckstation-qt\" -batch -fullscreen -fastboot -nogui -- \"/roms/ps1/FF7.chd\" &> /dev/null"
+        );
+
+        let mut psp = LauncherInfo::new("ppsspp");
+        psp.executable = Some("/usr/bin/PPSSPPSDL".into());
+        psp.rom = Some("/roms/psp/GodOfWar.iso".into());
+        let psp_cmd = build(
+            &Launcher {
+                name: "GoW".into(),
+                info: psp,
+                settings: vec![LauncherSetting {
+                    name: "Add arguments".into(),
+                    value: "--escape-exits".into(),
+                }],
+            },
+            &paths(),
+        );
+        assert_eq!(
+            psp_cmd,
+            "\"/usr/bin/PPSSPPSDL\" --fullscreen --escape-exits \"/roms/psp/GodOfWar.iso\" &> /dev/null"
         );
     }
 

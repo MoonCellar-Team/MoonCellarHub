@@ -17,7 +17,7 @@ Open the **Packages** tab to install and update components:
 
 ## Standalone Emulators (Native & Flatpak)
 
-MoonCellarHub supports **RetroArch**, **PCSX2**, **Dolphin**, **RPCS3**, and **Eden** out of the box:
+MoonCellarHub supports **RetroArch**, **PCSX2**, **Dolphin**, **RPCS3**, **Eden**, **DuckStation**, and **PPSSPP** out of the box:
 
 - Both **native** system binaries and **Flatpak** installations (`flatpak run ...`) are detected automatically.
 - When launching a Flatpak emulator, MoonCellarHub automatically forwards configured environment variables via `--env=` and exposes ROM/directory paths with `--filesystem=` flags when needed (including symlinked ROM paths).

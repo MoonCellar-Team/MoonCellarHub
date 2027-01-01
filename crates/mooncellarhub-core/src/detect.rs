@@ -394,7 +394,7 @@ pub fn scan_tools() -> Tools {
 }
 
 /// Auto-detects installed emulator launch commands (native binary, AppImage, or Flatpak)
-/// for `pcsx2`, `retroarch`, `dolphin`, `eden`, and `rpcs3`.
+/// for `pcsx2`, `retroarch`, `dolphin`, `eden`, `rpcs3`, `duckstation`, and `ppsspp`.
 pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     let has_flatpak = shell::which("flatpak").is_some();
@@ -419,7 +419,7 @@ pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
         flatpak_ids: &'static [&'static str],
     }
 
-    const SPECS: [EmulatorSpec; 5] = [
+    const SPECS: [EmulatorSpec; 7] = [
         EmulatorSpec {
             kind: "pcsx2",
             binaries: &["pcsx2-qt", "pcsx2"],
@@ -449,6 +449,18 @@ pub fn detect_emulators(paths: &HubPaths) -> BTreeMap<String, String> {
             binaries: &["rpcs3"],
             appimage_hints: &["rpcs3"],
             flatpak_ids: &["net.rpcs3.RPCS3"],
+        },
+        EmulatorSpec {
+            kind: "duckstation",
+            binaries: &["duckstation-qt", "duckstation", "duckstation-nogui"],
+            appimage_hints: &["duckstation"],
+            flatpak_ids: &["org.duckstation.DuckStation"],
+        },
+        EmulatorSpec {
+            kind: "ppsspp",
+            binaries: &["PPSSPPSDL", "ppsspp", "PPSSPPQt", "ppsspp-sdl", "ppsspp-qt"],
+            appimage_hints: &["ppsspp"],
+            flatpak_ids: &["org.ppsspp.PPSSPP"],
         },
     ];
 

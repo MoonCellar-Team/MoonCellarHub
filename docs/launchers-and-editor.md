@@ -41,6 +41,8 @@ Click **New launcher** or the **Edit** icon on any game to open the Unified Edit
 | `dolphin` | GameCube & Wii | ROM / RVZ / ISO path, optional emulator override |
 | `rpcs3` | PlayStation 3 | `EBOOT.BIN` / game path, optional emulator override |
 | `eden` | Nintendo Switch | ROM path, optional emulator override |
+| `duckstation` | PlayStation (PS1) | ROM / CHD / CUE / ISO path, optional emulator override |
+| `ppsspp` | PlayStation Portable (PSP) | ROM / ISO / CSO / PBP path, optional emulator override |
 
 ### Game Files Sidebar & Disc Installer Assistant
 

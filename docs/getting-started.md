@@ -41,7 +41,7 @@ cd MoonCellarHub_<version>_amd64
    - **Winetricks** (for installing Windows DLLs/fonts into prefixes),
    - **Luxtorpeda** (for running classic Steam games via native Linux engines),
    - **aria2c** (for multi-connection HTTP/torrent downloads).
-4. **Configure default emulator executables** in **Settings** if you use Flatpak or custom paths for PCSX2, Dolphin, RPCS3, Eden, or RetroArch.
+4. **Configure default emulator executables** in **Settings** if you use Flatpak or custom paths for PCSX2, Dolphin, RPCS3, Eden, DuckStation, PPSSPP, or RetroArch.
 5. **Import existing libraries** (optional): open **Launchers → Import** to import launchers from **Lutris**, **Faugus Launcher**, **wLib**, or legacy **HLU**.
 
 ## System Tray & Background Behavior

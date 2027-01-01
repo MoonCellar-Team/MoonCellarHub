@@ -15,7 +15,7 @@ where
 }
 
 /// Launcher types understood by the engine.
-pub const LAUNCHER_TYPES: [&str; 10] = [
+pub const LAUNCHER_TYPES: [&str; 12] = [
     "wine",
     "proton",
     "umu",
@@ -25,6 +25,8 @@ pub const LAUNCHER_TYPES: [&str; 10] = [
     "dolphin",
     "eden",
     "rpcs3",
+    "duckstation",
+    "ppsspp",
     "linux",
 ];
 
@@ -434,7 +436,7 @@ pub struct AppConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub launcher_playtime: BTreeMap<String, u64>,
     /// User-configured default executable / runner path per launcher type
-    /// (e.g. `"pcsx2"`, `"retroarch"`, `"dolphin"`, `"eden"`, `"rpcs3"`, `"wine"`, `"proton"`, `"umu"`).
+    /// (e.g. `"pcsx2"`, `"retroarch"`, `"dolphin"`, `"eden"`, `"rpcs3"`, `"duckstation"`, `"ppsspp"`, `"wine"`, `"proton"`, `"umu"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub default_launcher_executables: BTreeMap<String, String>,
 }
