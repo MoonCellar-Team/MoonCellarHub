@@ -183,6 +183,7 @@ const en = {
   "tv.activeRunningCount": "{count} active",
   "tv.logsCount": "Open system logs",
   "tv.updatesCount": "{count} updates",
+  "tv.noGamepad": "No gamepad connected",
 
   // Settings page
   "settings.title": "Application settings",
@@ -1062,6 +1063,7 @@ const ru: Record<MessageKey, string> = {
   "tv.activeRunningCount": "{count} актив.",
   "tv.logsCount": "Открыть системные логи",
   "tv.updatesCount": "{count} обновл.",
+  "tv.noGamepad": "Геймпад не подключён",
 
   // Settings page
   "settings.title": "Настройки программы",

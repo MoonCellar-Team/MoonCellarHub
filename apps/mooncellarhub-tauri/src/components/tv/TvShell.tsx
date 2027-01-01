@@ -54,6 +54,7 @@ export function TvShell({
   children: ReactNode;
 }) {
   const { t } = useI18n();
+  void runtimeLabel;
   const downloads = useDownloads();
   const quickPanelRef = useRef<HTMLDivElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -269,7 +270,7 @@ export function TvShell({
 
       <TvHud
         prompts={hudPrompts}
-        deviceLabel={gamepadName ? gamepadName.slice(0, 32) : runtimeLabel}
+        deviceLabel={gamepadName ? gamepadName.slice(0, 32) : t("tv.noGamepad")}
         connected={Boolean(gamepadName)}
       />
     </div>
