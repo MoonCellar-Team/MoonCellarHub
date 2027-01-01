@@ -2,12 +2,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatEta, formatSpeed, isActiveDownload } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { formatPlatformShort } from "../../lib/platforms";
-import { invokeOrFallback } from "../../lib/tauri";
 import { GamepadGlyph, ProgressBar, type TvHudPrompt } from "../../mooncellar-ui";
 import type {
   DownloadSource,
   DownloadTask,
-  MatchedRelease,
   MoonCellarGame,
   MoonCellarPlaythrough,
   MoonCellarUserRating,
@@ -201,15 +199,9 @@ export function TvMoonCellarView({
 }: TvMoonCellarViewProps) {
   const { t } = useI18n();
   const [focusedGameId, setFocusedGameId] = useState<string | null>(null);
-  const [matchedState, setMatchedState] = useState<{
-    gameId: string | null;
-    items: MatchedRelease[];
-  }>({ gameId: null, items: [] });
-  const [startingDownload, setStartingDownload] = useState(false);
-
-  const releasesCacheRef = useRef<Map<string, MatchedRelease[]>>(new Map());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  void onNotify;
 
   const downloadsBySlug = useMemo(() => {
     const map = new Map<string, DownloadTask>();
@@ -234,21 +226,12 @@ export function TvMoonCellarView({
   const focusedStatusKey = focusedGame
     ? primaryStatusKey(playthroughsByGame.get(focusedGame.id))
     : null;
+  const focusedUserRating = focusedGame ? ratingByGame.get(focusedGame.id)?.rating : undefined;
   const focusedTask = useMemo(() => {
     if (!focusedGame) return null;
     return downloadsBySlug.get(focusedGame.slug) ?? null;
   }, [downloadsBySlug, focusedGame]);
   const focusedActiveDownload = focusedTask !== null && isActiveDownload(focusedTask);
-  const cachedFocusedReleases = focusedGame
-    ? releasesCacheRef.current.get(focusedGame.id)
-    : undefined;
-  const releases =
-    cachedFocusedReleases ??
-    (focusedGame && matchedState.gameId === focusedGame.id ? matchedState.items : []);
-  const matchingLoading =
-    Boolean(focusedGame) &&
-    cachedFocusedReleases === undefined &&
-    matchedState.gameId !== focusedGame?.id;
 
   const enabledSourcesCount = useMemo(
     () => sources.filter((s) => s.enabled).length,
@@ -266,74 +249,6 @@ export function TvMoonCellarView({
     }
   }, [activeTab, page]);
 
-  // Debounced release matching with in-memory cache per game
-  useEffect(() => {
-    if (!focusedGame) return;
-    const cached = releasesCacheRef.current.get(focusedGame.id);
-    if (cached) {
-      return;
-    }
-
-    let cancelled = false;
-    const targetGame = focusedGame;
-    const timer = window.setTimeout(() => {
-      void invokeOrFallback<MatchedRelease[]>(
-        "mooncellar_match_releases",
-        { game: targetGame },
-        () => [],
-      )
-        .then((matched) => {
-          if (cancelled) return;
-          releasesCacheRef.current.set(targetGame.id, matched);
-          setMatchedState({ gameId: targetGame.id, items: matched });
-        })
-        .catch(() => {
-          if (!cancelled) {
-            releasesCacheRef.current.set(targetGame.id, []);
-            setMatchedState({ gameId: targetGame.id, items: [] });
-          }
-        });
-    }, 300);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [focusedGame?.id]);
-
-  const startReleaseDownload = useCallback(
-    async (game: MoonCellarGame, item: MatchedRelease) => {
-      const uri = item.release.uris[0];
-      if (!uri || startingDownload) return;
-      setStartingDownload(true);
-      try {
-        await invokeOrFallback<DownloadTask>(
-          "mooncellar_start_download",
-          {
-            gameId: game.id,
-            gameSlug: game.slug,
-            gameName: game.name,
-            gameCover: game.cover ?? null,
-            releaseTitle: item.release.title,
-            uri,
-            destDir: null,
-            executableHint: item.release.executableHint ?? null,
-            headers: item.release.headers ?? item.headers ?? null,
-          },
-          () => {
-            throw new Error("Downloads require Tauri runtime.");
-          },
-        );
-        onNotify("MoonCellar", `${game.name} — ${t("downloads.statusDownloading")}`);
-      } catch (err) {
-        onNotify("MoonCellar", String(err));
-      } finally {
-        setStartingDownload(false);
-      }
-    },
-    [onNotify, startingDownload, t],
-  );
-
   const handlePrimaryAction = useCallback(
     (game: MoonCellarGame) => {
       const dir = getDownloadedDir(game);
@@ -341,15 +256,9 @@ export function TvMoonCellarView({
         onCreateLauncher(game, dir);
         return;
       }
-      const cached = releasesCacheRef.current.get(game.id) ?? (focusedGame?.id === game.id ? releases : []);
-      const best = cached[0];
-      if (best && best.release.uris[0]) {
-        void startReleaseDownload(game, best);
-        return;
-      }
       onSelectGameModal(game);
     },
-    [focusedGame?.id, getDownloadedDir, onCreateLauncher, onSelectGameModal, releases, startReleaseDownload],
+    [getDownloadedDir, onCreateLauncher, onSelectGameModal],
   );
 
   const handlePrimaryActionRef = useRef(handlePrimaryAction);
@@ -390,18 +299,18 @@ export function TvMoonCellarView({
   // Update bottom gamepad HUD prompts
   useEffect(() => {
     if (!onTvHudChange || modalOpen) return;
-    const primaryLabel = focusedDownloadedDir
-      ? t("tv.hudCreateLauncher")
-      : releases.length > 0
-        ? t("tv.hudDownload")
-        : t("tv.hudSelect");
-    onTvHudChange([
-      { key: "A", label: primaryLabel },
-      { key: "X", label: t("tv.hudReleases") },
+    const prompts: TvHudPrompt[] = focusedDownloadedDir
+      ? [
+          { key: "A", label: t("tv.hudCreateLauncher") },
+          { key: "X", label: t("tv.hudReleases") },
+        ]
+      : [{ key: "A", label: t("tv.openReleases") }];
+    prompts.push(
       { key: "Y", label: t("tv.hudSearch") },
       { key: "MENU", label: t("tv.hudSources") },
-    ]);
-  }, [focusedDownloadedDir, modalOpen, onTvHudChange, releases.length, t]);
+    );
+    onTvHudChange(prompts);
+  }, [focusedDownloadedDir, modalOpen, onTvHudChange, t]);
 
   const focusedHeroArt =
     focusedGame?.bannerImage || focusedGame?.backgroundImage || focusedGame?.cover || null;
@@ -567,6 +476,9 @@ export function TvMoonCellarView({
                     {focusedCommunityRating != null && (
                       <span className="mch-tv-chip">★ {focusedCommunityRating.toFixed(1)}</span>
                     )}
+                    {focusedUserRating != null && (
+                      <span className="mch-tv-chip mch-tv-chip--accent">★ {focusedUserRating}</span>
+                    )}
                   </div>
                   <h2 className="mch-tv-inspector-hero__title">{focusedGame.name}</h2>
                   <p className="mch-tv-inspector-hero__meta">
@@ -581,16 +493,7 @@ export function TvMoonCellarView({
                 </div>
               </div>
 
-              <div className="mch-tv-inspector__section-head">
-                <span className="mch-tv-inspector__section-title">
-                  {t("tv.availableReleases")}
-                </span>
-                <span className="mch-tv-inspector__dest" title={destLabel}>
-                  {destLabel}
-                </span>
-              </div>
-
-              <div className="mch-tv-inspector__releases">
+              <div className="mch-tv-inspector__info">
                 {focusedActiveDownload && focusedTask && (
                   <div className="mch-tv-inspector__active-dl">
                     <div className="mch-tv-inspector__active-dl-row">
@@ -614,62 +517,63 @@ export function TvMoonCellarView({
                   </div>
                 )}
 
-                {matchingLoading ? (
-                  <div className="mch-tv-inspector__hint">{t("tv.matchingReleases")}</div>
-                ) : releases.length > 0 ? (
-                  releases.slice(0, 6).map((item, idx) => (
-                    <button
-                      key={`${item.sourceId}-${item.release.title}-${idx}`}
-                      type="button"
-                      className="mch-tv-release-row mch-tv-focusable"
-                      data-mc-focusable=""
-                      disabled={startingDownload || !item.release.uris[0]}
-                      onClick={() => void startReleaseDownload(focusedGame, item)}
-                    >
-                      <div className="mch-tv-release-row__info">
-                        <div className="mch-tv-release-row__title">{item.release.title}</div>
-                        <div className="mch-tv-release-row__sub">
-                          {[item.release.fileSize, item.sourceName, item.release.version]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </div>
-                      </div>
-                      <span
-                        className={`mch-tv-chip${idx === 0 ? " mch-tv-chip--positive" : ""}`}
-                      >
-                        {idx === 0 ? t("tv.recommended") : item.sourceName.slice(0, 12)}
+                {focusedGame.platforms && focusedGame.platforms.length > 0 && (
+                  <div className="mch-tv-inspector__chips">
+                    {focusedGame.platforms.slice(0, 6).map((platform) => (
+                      <span className="mch-tv-card__runner" key={platform} title={platform}>
+                        {formatPlatformShort(platform)}
                       </span>
-                    </button>
-                  ))
+                    ))}
+                  </div>
+                )}
+
+                {focusedGame.genres && focusedGame.genres.length > 0 && (
+                  <div className="mch-tv-inspector__chips">
+                    {focusedGame.genres.map((genre) => (
+                      <span className="mch-tv-chip" key={genre}>
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {focusedGame.summary ? (
+                  <p className="mch-tv-inspector__summary">{focusedGame.summary}</p>
                 ) : (
                   <div className="mch-tv-inspector__hint">
-                    {enabledSourcesCount > 0 ? t("tv.noMatchedReleases") : t("mc.noSources")}
+                    {enabledSourcesCount > 0 ? destLabel : t("mc.noSources")}
+                  </div>
+                )}
+
+                {focusedDownloadedDir && (
+                  <div className="mch-tv-inspector__path" title={focusedDownloadedDir}>
+                    {t("mc.downloadedFolder")}: {focusedDownloadedDir}
                   </div>
                 )}
               </div>
 
               <div className="mch-tv-inspector__footer">
                 {focusedDownloadedDir ? (
-                  <button
-                    type="button"
-                    className="mch-tv-cta mch-tv-cta--play mch-tv-focusable"
-                    data-mc-focusable=""
-                    onClick={() => onCreateLauncher(focusedGame, focusedDownloadedDir)}
-                  >
-                    <GamepadGlyph button="A" />
-                    <span>{t("tv.hudCreateLauncher")}</span>
-                  </button>
-                ) : releases[0]?.release.uris[0] ? (
-                  <button
-                    type="button"
-                    className="mch-tv-cta mch-tv-cta--accent mch-tv-focusable"
-                    data-mc-focusable=""
-                    disabled={startingDownload}
-                    onClick={() => void startReleaseDownload(focusedGame, releases[0])}
-                  >
-                    <GamepadGlyph button="A" />
-                    <span>{t("tv.downloadRecommended")}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="mch-tv-cta mch-tv-cta--play mch-tv-focusable"
+                      data-mc-focusable=""
+                      onClick={() => onCreateLauncher(focusedGame, focusedDownloadedDir)}
+                    >
+                      <GamepadGlyph button="A" />
+                      <span>{t("tv.hudCreateLauncher")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mch-tv-cta mch-tv-cta--secondary mch-tv-focusable"
+                      data-mc-focusable=""
+                      onClick={() => onSelectGameModal(focusedGame)}
+                    >
+                      <GamepadGlyph button="X" />
+                      <span>{t("tv.hudReleases")}</span>
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -681,16 +585,6 @@ export function TvMoonCellarView({
                     <span>{t("tv.openReleases")}</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  className="mch-tv-cta mch-tv-cta--secondary mch-tv-focusable"
-                  data-mc-focusable=""
-                  onClick={() => onSelectGameModal(focusedGame)}
-                >
-                  <GamepadGlyph button="X" />
-                  <span>{t("tv.hudReleases")}</span>
-                </button>
               </div>
             </>
           ) : (
