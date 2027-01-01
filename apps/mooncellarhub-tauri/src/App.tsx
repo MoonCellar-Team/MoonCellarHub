@@ -626,6 +626,17 @@ export function App() {
     { key: "B", label: t("tv.hudBack") },
     { key: "VIEW", label: t("tv.hudQuickMenu") },
   ]);
+  const updateTvHudPrompts = useCallback((next: TvHudPrompt[]) => {
+    setTvHudPrompts((prev) => {
+      if (
+        prev.length === next.length &&
+        prev.every((p, i) => p.key === next[i]?.key && p.label === next[i]?.label)
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
   const emitTvAction = useCallback((type: string) => {
     tvActionSeqRef.current += 1;
     setTvActionSignal({ type, seq: tvActionSeqRef.current });
@@ -1033,7 +1044,7 @@ export function App() {
           onBack={() => setHeaderView(null)}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1043,7 +1054,7 @@ export function App() {
           <TvLogsView
             onCopy={copyText}
             onBack={() => setHeaderView(null)}
-            onHudChange={setTvHudPrompts}
+            onHudChange={updateTvHudPrompts}
             actionSignal={tvActionSignal}
           />
         ) : (
@@ -1066,7 +1077,7 @@ export function App() {
             onCreateLauncher={(task) =>
               openLauncherCreator(inputFromDownloadTask(task), "downloads")
             }
-            onHudChange={setTvHudPrompts}
+            onHudChange={updateTvHudPrompts}
             actionSignal={tvActionSignal}
           />
         ) : (
@@ -1111,7 +1122,7 @@ export function App() {
             onDelete={(name, scripts, desktop) =>
               void runTask(t("task.delete"), "delete_launcher", { name, scripts, desktop })
             }
-            onHudChange={setTvHudPrompts}
+            onHudChange={updateTvHudPrompts}
             actionSignal={tvActionSignal}
           />
         ) : (
@@ -1279,7 +1290,7 @@ export function App() {
           }}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1352,7 +1363,7 @@ export function App() {
           onNotify={(title, text) => pushToast(title, text)}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1400,7 +1411,7 @@ export function App() {
           onOpenPackages={() => setTab(4)}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1478,7 +1489,7 @@ export function App() {
           onNotify={(title, text) => pushToast(title, text)}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}
@@ -1501,7 +1512,7 @@ export function App() {
           onNotify={(title, text) => pushToast(title, text)}
           tvMode={isTvMode}
           tvActionSignal={tvActionSignal}
-          onTvHudChange={setTvHudPrompts}
+          onTvHudChange={updateTvHudPrompts}
         />
         </Suspense>
       )}

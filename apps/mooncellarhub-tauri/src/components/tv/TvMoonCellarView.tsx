@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatEta, formatSpeed, isActiveDownload } from "../../lib/downloads";
 import { useI18n } from "../../lib/i18n";
 import { formatPlatformShort } from "../../lib/platforms";
@@ -15,6 +15,121 @@ import type {
 import { mooncellarStatusLabel, primaryStatusKey } from "../mooncellar/helpers";
 
 export type MoonCellarTabKey = "all" | "installed" | "playing" | "wishlist" | "backlog";
+
+interface TvMoonCellarGridProps {
+  visibleGames: MoonCellarGame[];
+  playthroughsByGame: Map<string, MoonCellarPlaythrough[]>;
+  ratingByGame: Map<string, MoonCellarUserRating>;
+  downloadsBySlug: Map<string, DownloadTask>;
+  getDownloadedDir: (game: MoonCellarGame) => string | null;
+  onFocusGame: (gameId: string) => void;
+  onHoverGame: (gameId: string) => void;
+  onActivateGame: (game: MoonCellarGame) => void;
+}
+
+const TvMoonCellarGrid = memo(function TvMoonCellarGrid({
+  visibleGames,
+  playthroughsByGame,
+  ratingByGame,
+  downloadsBySlug,
+  getDownloadedDir,
+  onFocusGame,
+  onHoverGame,
+  onActivateGame,
+}: TvMoonCellarGridProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="mch-tv-catalog__grid">
+      {visibleGames.map((game) => {
+        const statusKey = primaryStatusKey(playthroughsByGame.get(game.id));
+        const downloadedDir = getDownloadedDir(game);
+        const communityRating = game.rating ?? game.averageRating;
+        const userRating = ratingByGame.get(game.id)?.rating;
+        const artSrc = game.bannerImage || game.backgroundImage || game.cover;
+        const dlTask = downloadsBySlug.get(game.slug);
+        const dlActive = dlTask ? isActiveDownload(dlTask) : false;
+
+        return (
+          <button
+            key={game.id}
+            type="button"
+            className="mch-tv-card mch-tv-catalog-card mch-tv-focusable"
+            data-mc-focusable=""
+            onFocus={() => onFocusGame(game.id)}
+            onMouseEnter={() => onHoverGame(game.id)}
+            onClick={() => onActivateGame(game)}
+          >
+            <div className="mch-tv-card__art">
+              {artSrc && (
+                <img
+                  className="mch-tv-card__img"
+                  src={artSrc}
+                  alt=""
+                  decoding="async"
+                />
+              )}
+              <div className="mch-tv-card__art-top">
+                {downloadedDir ? (
+                  <span className="mch-tv-chip mch-tv-chip--positive">
+                    {t("mc.tabInstalled")}
+                  </span>
+                ) : statusKey ? (
+                  <span className="mch-tv-chip mch-tv-chip--accent">
+                    {mooncellarStatusLabel(statusKey, t)}
+                  </span>
+                ) : game.platforms?.[0] ? (
+                  <span className="mch-tv-card__runner">
+                    {formatPlatformShort(game.platforms[0])}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                {(communityRating != null || game.releaseYear) && (
+                  <span className="mch-tv-card__runner">
+                    {communityRating != null
+                      ? `★ ${communityRating.toFixed(1)}`
+                      : game.releaseYear}
+                  </span>
+                )}
+              </div>
+              {!artSrc && (
+                <div className="mch-tv-card__emblem">
+                  {game.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+            </div>
+
+            <div className="mch-tv-card__body">
+              <div className="mch-tv-card__title">{game.name}</div>
+              <div className="mch-tv-card__sub">
+                <span className="mch-tv-catalog-card__meta">
+                  {[game.releaseYear, ...(game.genres?.slice(0, 2) ?? [])]
+                    .filter(Boolean)
+                    .join(" · ") || game.slug}
+                </span>
+                <span
+                  className={
+                    dlActive || downloadedDir ? "mch-tv-card__running" : undefined
+                  }
+                  style={{ fontFamily: "var(--mc-font-mono)", flexShrink: 0 }}
+                >
+                  {dlActive && dlTask
+                    ? `${Math.round(dlTask.progress * 100)}%`
+                    : userRating != null
+                      ? `★ ${userRating}`
+                      : downloadedDir
+                        ? "Ready"
+                        : ""}
+                </span>
+              </div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
 
 export interface TvMoonCellarViewProps {
   activeTab: MoonCellarTabKey;
@@ -77,13 +192,26 @@ export function TvMoonCellarView({
 }: TvMoonCellarViewProps) {
   const { t } = useI18n();
   const [focusedGameId, setFocusedGameId] = useState<string | null>(null);
-  const [releases, setReleases] = useState<MatchedRelease[]>([]);
-  const [matchingLoading, setMatchingLoading] = useState(false);
+  const [matchedState, setMatchedState] = useState<{
+    gameId: string | null;
+    items: MatchedRelease[];
+  }>({ gameId: null, items: [] });
   const [startingDownload, setStartingDownload] = useState(false);
 
   const releasesCacheRef = useRef<Map<string, MatchedRelease[]>>(new Map());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastPointerMoveRef = useRef(0);
+
+  const downloadsBySlug = useMemo(() => {
+    const map = new Map<string, DownloadTask>();
+    for (const d of downloads) {
+      if (d.gameSlug && !map.has(d.gameSlug)) {
+        map.set(d.gameSlug, d);
+      }
+    }
+    return map;
+  }, [downloads]);
 
   const focusedGame = useMemo(() => {
     if (visibleGames.length === 0) return null;
@@ -100,9 +228,19 @@ export function TvMoonCellarView({
     : null;
   const focusedTask = useMemo(() => {
     if (!focusedGame) return null;
-    return downloads.find((d) => d.gameSlug === focusedGame.slug) ?? null;
-  }, [downloads, focusedGame]);
+    return downloadsBySlug.get(focusedGame.slug) ?? null;
+  }, [downloadsBySlug, focusedGame]);
   const focusedActiveDownload = focusedTask !== null && isActiveDownload(focusedTask);
+  const cachedFocusedReleases = focusedGame
+    ? releasesCacheRef.current.get(focusedGame.id)
+    : undefined;
+  const releases =
+    cachedFocusedReleases ??
+    (focusedGame && matchedState.gameId === focusedGame.id ? matchedState.items : []);
+  const matchingLoading =
+    Boolean(focusedGame) &&
+    cachedFocusedReleases === undefined &&
+    matchedState.gameId !== focusedGame?.id;
 
   const enabledSourcesCount = useMemo(
     () => sources.filter((s) => s.enabled).length,
@@ -122,38 +260,32 @@ export function TvMoonCellarView({
 
   // Debounced release matching with in-memory cache per game
   useEffect(() => {
-    if (!focusedGame) {
-      setReleases([]);
-      setMatchingLoading(false);
-      return;
-    }
+    if (!focusedGame) return;
     const cached = releasesCacheRef.current.get(focusedGame.id);
     if (cached) {
-      setReleases(cached);
-      setMatchingLoading(false);
       return;
     }
 
     let cancelled = false;
-    setMatchingLoading(true);
+    const targetGame = focusedGame;
     const timer = window.setTimeout(() => {
       void invokeOrFallback<MatchedRelease[]>(
         "mooncellar_match_releases",
-        { game: focusedGame },
+        { game: targetGame },
         () => [],
       )
         .then((matched) => {
           if (cancelled) return;
-          releasesCacheRef.current.set(focusedGame.id, matched);
-          setReleases(matched);
+          releasesCacheRef.current.set(targetGame.id, matched);
+          setMatchedState({ gameId: targetGame.id, items: matched });
         })
         .catch(() => {
-          if (!cancelled) setReleases([]);
-        })
-        .finally(() => {
-          if (!cancelled) setMatchingLoading(false);
+          if (!cancelled) {
+            releasesCacheRef.current.set(targetGame.id, []);
+            setMatchedState({ gameId: targetGame.id, items: [] });
+          }
         });
-    }, 220);
+    }, 300);
 
     return () => {
       cancelled = true;
@@ -211,6 +343,22 @@ export function TvMoonCellarView({
     },
     [focusedGame?.id, getDownloadedDir, onCreateLauncher, onSelectGameModal, releases, startReleaseDownload],
   );
+
+  const handlePrimaryActionRef = useRef(handlePrimaryAction);
+  handlePrimaryActionRef.current = handlePrimaryAction;
+
+  const handleFocusGame = useCallback((gameId: string) => {
+    setFocusedGameId((prev) => (prev === gameId ? prev : gameId));
+  }, []);
+
+  const handleHoverGame = useCallback((gameId: string) => {
+    if (Date.now() - lastPointerMoveRef.current > 160) return;
+    setFocusedGameId((prev) => (prev === gameId ? prev : gameId));
+  }, []);
+
+  const handleActivateGame = useCallback((game: MoonCellarGame) => {
+    handlePrimaryActionRef.current(game);
+  }, []);
 
   // Handle gamepad action signals
   useEffect(() => {
@@ -322,7 +470,13 @@ export function TvMoonCellarView({
 
       <div className="mch-tv-catalog__body">
         <div className="mch-tv-catalog__left">
-          <div ref={scrollRef} className="mch-tv-catalog__scroll">
+          <div
+            ref={scrollRef}
+            className="mch-tv-catalog__scroll"
+            onPointerMove={() => {
+              lastPointerMoveRef.current = Date.now();
+            }}
+          >
             {activeTab !== "all" && activeTab !== "installed" && !isSignedIn ? (
               <div className="mch-tv-catalog__empty">
                 <p>{t("mc.signInForLists")}</p>
@@ -347,95 +501,16 @@ export function TvMoonCellarView({
                 </p>
               </div>
             ) : (
-              <div className="mch-tv-catalog__grid">
-                {visibleGames.map((game) => {
-                  const statusKey = primaryStatusKey(playthroughsByGame.get(game.id));
-                  const downloadedDir = getDownloadedDir(game);
-                  const communityRating = game.rating ?? game.averageRating;
-                  const userRating = ratingByGame.get(game.id)?.rating;
-                  const artSrc = game.bannerImage || game.backgroundImage || game.cover;
-                  const dlTask = downloads.find((d) => d.gameSlug === game.slug);
-                  const dlActive = dlTask ? isActiveDownload(dlTask) : false;
-
-                  return (
-                    <button
-                      key={game.id}
-                      type="button"
-                      className="mch-tv-card mch-tv-catalog-card mch-tv-focusable"
-                      data-mc-focusable=""
-                      onFocus={() => setFocusedGameId(game.id)}
-                      onMouseEnter={() => setFocusedGameId(game.id)}
-                      onClick={() => handlePrimaryAction(game)}
-                    >
-                      <div className="mch-tv-card__art">
-                        {artSrc && (
-                          <img
-                            className="mch-tv-card__img"
-                            src={artSrc}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        )}
-                        <div className="mch-tv-card__art-top">
-                          {downloadedDir ? (
-                            <span className="mch-tv-chip mch-tv-chip--positive">
-                              {t("mc.tabInstalled")}
-                            </span>
-                          ) : statusKey ? (
-                            <span className="mch-tv-chip mch-tv-chip--accent">
-                              {mooncellarStatusLabel(statusKey, t)}
-                            </span>
-                          ) : game.platforms?.[0] ? (
-                            <span className="mch-tv-card__runner">
-                              {formatPlatformShort(game.platforms[0])}
-                            </span>
-                          ) : (
-                            <span />
-                          )}
-                          {(communityRating != null || game.releaseYear) && (
-                            <span className="mch-tv-card__runner">
-                              {communityRating != null
-                                ? `★ ${communityRating.toFixed(1)}`
-                                : game.releaseYear}
-                            </span>
-                          )}
-                        </div>
-                        {!artSrc && (
-                          <div className="mch-tv-card__emblem">
-                            {game.name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mch-tv-card__body">
-                        <div className="mch-tv-card__title">{game.name}</div>
-                        <div className="mch-tv-card__sub">
-                          <span className="mch-tv-catalog-card__meta">
-                            {[game.releaseYear, ...(game.genres?.slice(0, 2) ?? [])]
-                              .filter(Boolean)
-                              .join(" · ") || game.slug}
-                          </span>
-                          <span
-                            className={
-                              dlActive || downloadedDir ? "mch-tv-card__running" : undefined
-                            }
-                            style={{ fontFamily: "var(--mc-font-mono)", flexShrink: 0 }}
-                          >
-                            {dlActive && dlTask
-                              ? `${Math.round(dlTask.progress * 100)}%`
-                              : userRating != null
-                                ? `★ ${userRating}`
-                                : downloadedDir
-                                  ? "Ready"
-                                  : ""}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <TvMoonCellarGrid
+                visibleGames={visibleGames}
+                playthroughsByGame={playthroughsByGame}
+                ratingByGame={ratingByGame}
+                downloadsBySlug={downloadsBySlug}
+                getDownloadedDir={getDownloadedDir}
+                onFocusGame={handleFocusGame}
+                onHoverGame={handleHoverGame}
+                onActivateGame={handleActivateGame}
+              />
             )}
 
             {total > pageSize && (
@@ -476,6 +551,7 @@ export function TvMoonCellarView({
                     src={focusedHeroArt}
                     alt=""
                     aria-hidden="true"
+                    decoding="async"
                   />
                 )}
                 <div className="mch-tv-inspector-hero__scrim" />

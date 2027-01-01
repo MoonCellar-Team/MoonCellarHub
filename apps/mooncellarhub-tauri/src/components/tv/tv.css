@@ -221,7 +221,6 @@ html[data-mch-ui-mode="tv"] #root {
   position: relative;
   scroll-margin-block: 24px;
   transition:
-    transform var(--duration-fast) var(--easing-out),
     border-color var(--duration-fast) var(--easing-out),
     background var(--duration-fast) var(--easing-out),
     box-shadow var(--duration-fast) var(--easing-out);
@@ -557,15 +556,11 @@ html[data-mch-ui-mode="tv"] #root {
   padding: 0;
   color: inherit;
   font: inherit;
+  contain: layout style;
 }
 
 .mch-tv-card:hover {
   border-color: var(--color-neutral-50);
-}
-
-.mch-tv-card[data-mc-focused="true"],
-.mch-tv-card:focus-visible {
-  transform: translateY(-2px);
 }
 
 .mch-tv-card__art {
@@ -590,11 +585,6 @@ html[data-mch-ui-mode="tv"] #root {
   gap: var(--gap-x4);
   min-height: 66px;
   border-radius: var(--radius-button);
-}
-
-.mch-tv-grid.is-list .mch-tv-card[data-mc-focused="true"],
-.mch-tv-grid.is-list .mch-tv-card:focus-visible {
-  transform: none;
 }
 
 .mch-tv-grid.is-list .mch-tv-card__art {
@@ -1150,7 +1140,6 @@ html[data-mch-ui-mode="tv"] #root {
   height: 100%;
   object-fit: cover;
   opacity: 0.32;
-  filter: blur(1px) saturate(1.1);
   pointer-events: none;
 }
 
