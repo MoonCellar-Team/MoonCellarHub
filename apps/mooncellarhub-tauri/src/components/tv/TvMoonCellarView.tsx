@@ -287,8 +287,6 @@ export function TvMoonCellarView({
     } else if (tvActionSignal.type === "action_y") {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
-    } else if (tvActionSignal.type === "menu") {
-      onOpenSettings();
     } else if (tvActionSignal.type === "back") {
       if (document.activeElement === searchInputRef.current) {
         searchInputRef.current?.blur();
@@ -305,10 +303,7 @@ export function TvMoonCellarView({
           { key: "X", label: t("tv.hudReleases") },
         ]
       : [{ key: "A", label: t("tv.openReleases") }];
-    prompts.push(
-      { key: "Y", label: t("tv.hudSearch") },
-      { key: "MENU", label: t("tv.hudSources") },
-    );
+    prompts.push({ key: "Y", label: t("tv.hudSearch") });
     onTvHudChange(prompts);
   }, [focusedDownloadedDir, modalOpen, onTvHudChange, t]);
 
