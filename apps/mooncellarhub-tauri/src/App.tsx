@@ -697,6 +697,19 @@ export function App() {
         setTvQuickOpen(false);
         return;
       }
+      if (isTvMode) {
+        if (
+          document.activeElement instanceof HTMLInputElement &&
+          document.activeElement.classList.contains("mch-tv-search-pill__input")
+        ) {
+          document.activeElement.blur();
+          return;
+        }
+        if (document.querySelector(".mc-modal")) {
+          emitTvAction("back");
+          return;
+        }
+      }
       if (isTvMode && !headerView && tab === 0) {
         emitTvAction("back");
         return;

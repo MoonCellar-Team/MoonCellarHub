@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeBox } from "../components/CodeBox";
 import { PathPicker } from "../components/PathPicker";
-import { GamepadGlyph, type TvHudPrompt } from "../mooncellar-ui";
+import { TvLegendaryView } from "../components/tv/TvLegendaryView";
+import type { TvHudPrompt } from "../mooncellar-ui";
 import { formatEta, formatSpeed, isActiveDownload } from "../lib/downloads";
 import { useI18n } from "../lib/i18n";
 import { useDownloads } from "../lib/liveStore";
@@ -341,58 +342,58 @@ export function LegendaryPage({
 
   useEffect(() => {
     if (!tvMode || !tvActionSignal) return;
-    if (tvActionSignal.type === "prev_subtab" || tvActionSignal.type === "next_subtab") {
-      setListTab((cur) => (cur === 0 ? 1 : 0));
-    } else if (tvActionSignal.type === "action_x" && canLoadCurrent && !isLoadingCurrent && !busy) {
-      void loadTab(listTab);
-    } else if (tvActionSignal.type === "action_y" && available && signedIn && !checkingUpdates) {
-      void runUpdateCheck(false);
-    } else if (tvActionSignal.type === "back" && infoGame) {
-      closeInfoModal();
+    if (tvActionSignal.type === "back") {
+      if (infoGame) {
+        closeInfoModal();
+      } else if (authModalOpen && !busy) {
+        setAuthModalOpen(false);
+      }
     }
   }, [tvActionSignal]);
 
-  useEffect(() => {
-    if (!tvMode || !onTvHudChange) return;
-    onTvHudChange([
-      { key: "A", label: t("tv.hudSelect") },
-      { key: "X", label: t("legendary.refreshList") },
-      ...(available && signedIn
-        ? [{ key: "Y" as const, label: t("legendary.checkUpdates") }]
-        : []),
-      { key: "VIEW", label: t("tv.hudQuickMenu") },
-    ]);
-  }, [tvMode, onTvHudChange, available, signedIn, t]);
-
   return (
     <>
-      {tvMode && (
-        <div className="mch-tv-subbar">
-          <div className="mch-tv-subtabs">
-            <GamepadGlyph button="LT" />
-            {tabLabels.map((label, idx) => (
-              <button
-                key={label}
-                type="button"
-                className={`mch-tv-subtab${listTab === idx ? " is-active" : ""}`}
-                onClick={() => setListTab(idx as ListTab)}
-              >
-                {label}
-              </button>
-            ))}
-            <GamepadGlyph button="RT" />
-          </div>
-          <div className="mch-tv-subbar-right">
-            <Button
-              onClick={() => void loadTab(listTab)}
-              disabled={busy || !canLoadCurrent || isLoadingCurrent}
-            >
-              {isLoadingCurrent ? t("common.loading") : t("legendary.refreshList")}
-            </Button>
-          </div>
-        </div>
-      )}
-    <Box>
+      {tvMode ? (
+        <TvLegendaryView
+          available={available}
+          signedIn={signedIn}
+          accountId={accountId}
+          busy={busy}
+          listTab={listTab}
+          onSelectTab={setListTab}
+          installedCount={gamesByTab[0]?.length ?? null}
+          libraryCount={gamesByTab[1]?.length ?? null}
+          games={currentGames}
+          isLoading={isLoadingCurrent}
+          error={currentError}
+          installedAppSet={installedAppSet}
+          updatesByApp={updatesByApp}
+          updatesAvailableCount={updatesAvailableCount}
+          checkingUpdates={checkingUpdates}
+          activeTaskByApp={activeTaskByApp}
+          installDir={installDir}
+          onInstallDirChange={setInstallDir}
+          onRefreshList={() => void loadTab(listTab)}
+          onCheckUpdates={() => void runUpdateCheck(false)}
+          onUploadSaves={() => void runAction("upload_saves")}
+          onOpenAuthModal={() => {
+            setAuthCode("");
+            setAuthModalOpen(true);
+          }}
+          onSignOut={() => void runAction("sign_out")}
+          onOpenPackages={onOpenPackages}
+          onOpenDownloads={onOpenDownloads}
+          onStartDownload={(action, game, basePath) => void onStartDownload(action, game, basePath)}
+          onCancelDownload={(id) => void onCancelDownload(id)}
+          onCreateLauncher={onCreateLauncher}
+          onOpenInfo={(game) => void openInfoModal(game)}
+          onUninstall={(appName) => void runAction("uninstall", appName)}
+          modalOpen={infoGame !== null || authModalOpen}
+          tvActionSignal={tvActionSignal}
+          onTvHudChange={onTvHudChange}
+        />
+      ) : (
+        <Box>
       <div className="mc-row">
         <StatusBadge tone={available ? "positive" : "negative"}>
           {available ? t("legendary.found") : t("legendary.notInstalled")}
@@ -651,6 +652,8 @@ export function LegendaryPage({
           })}
         </div>
       ) : null}
+        </Box>
+      )}
 
       <Modal
         open={infoGame !== null}
@@ -787,7 +790,6 @@ export function LegendaryPage({
           />
         </div>
       </Modal>
-    </Box>
     </>
   );
 }
